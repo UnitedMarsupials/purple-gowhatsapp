@@ -39,7 +39,7 @@ add_custom_target(clean-modcache
 # but compiler invocation is handled by go build
 # so we need to put the information into the CGO environment variables
 # this is so dirty
-set(INCLUDE_DIRS ${PURPLE_INCLUDE_DIRS} ${PIXBUF_INCLUDE_DIRS} ${OPUSFILE_INCLUDE_DIRS} ${MAGIC_INCLUDE_DIRS})
+set(INCLUDE_DIRS ${PURPLE_INCLUDE_DIRS} ${PIXBUF_INCLUDE_DIRS} ${OPUSFILE_INCLUDE_DIRS})
 set(LIBRARY_DIRS ${PURPLE_LIBRARY_DIRS})
 set(LIBRARIES ${PURPLE_LIBRARIES} ${PIXBUF_LIBRARIES} ${OPUSFILE_LINK_LIBRARIES})
 
@@ -89,8 +89,7 @@ set(GO_SRCS
   ${CMAKE_SOURCE_DIR}/groups.go
   ${CMAKE_SOURCE_DIR}/media.go
   ${CMAKE_SOURCE_DIR}/inspect.go
-  ${CMAKE_SOURCE_DIR}/identify_magic.go
-  ${CMAKE_SOURCE_DIR}/identify_mimetype.go
+  ${CMAKE_SOURCE_DIR}/identify.go
   ${CMAKE_SOURCE_DIR}/mark_windows.go
   ${CMAKE_SOURCE_DIR}/mark_darwin.go
   ${CMAKE_SOURCE_DIR}/mark_linux.go

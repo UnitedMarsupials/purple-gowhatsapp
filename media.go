@@ -558,8 +558,21 @@ func media_family(mimetype string) string {
 		return "text/vcard"
 	case base == "application/msword" || base == "application/vnd.ms-excel" || base == "application/vnd.ms-powerpoint" ||
 		base == "application/vnd.ms-outlook" || base == "application/x-ole-storage" || base == "application/cdfv2":
-		// documents of old office suites, which magic(3) is not let to look into
+		// documents of old office suites
 		return "ole"
+	case strings.HasSuffix(base, "+ogg"):
+		// as shared-mime-info names Ogg files by what they hold: audio/x-opus+ogg, audio/x-vorbis+ogg
+		return "ogg"
+	case base == "audio/vnd.wave":
+		return "wav"
+	case base == "video/x-matroska" || base == "video/matroska" || base == "application/x-matroska" || base == "audio/x-matroska":
+		return "matroska"
+	case base == "image/x-icon" || base == "image/vnd.microsoft.icon":
+		return "image/x-icon"
+	case base == "text/html" || base == "application/xhtml+xml":
+		return "text/html"
+	case base == "text/xml" || base == "application/xml" || strings.HasSuffix(base, "+xml"):
+		return "xml"
 	case base == "audio/mp4" || base == "audio/x-m4a" || base == "audio/m4a" || base == "video/mp4":
 		return "mp4"
 	case base == "audio/ogg" || base == "video/ogg" || base == "application/ogg" || base == "audio/opus":
@@ -569,7 +582,8 @@ func media_family(mimetype string) string {
 	case base == "audio/wav" || base == "audio/wave" || base == "audio/x-wav":
 		return "wav"
 	case base == "application/zip" || base == "application/x-zip-compressed" || strings.HasSuffix(base, "+zip") ||
-		strings.Contains(base, "openxmlformats") || strings.Contains(base, "opendocument") || strings.Contains(base, "epub"):
+		strings.Contains(base, "openxmlformats") || strings.Contains(base, "opendocument") || strings.Contains(base, "epub") ||
+		base == "application/java-archive" || base == "application/x-java-archive" || base == "application/vnd.android.package-archive":
 		// documents of office suites and e-books are ZIP archives
 		return "zip"
 	}
@@ -670,7 +684,7 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 
 // download_variant writes the variant into the file reserved for it, which the caller closes
 func (handler *Handler) download_variant(file *os.File, entry *media_entry, variant *media_variant, on_start func([]byte)) error {
-	if variant.length <= magic_bytes_max {
+	if variant.length <= inspect_bytes {
 		// inspected once it is all here
 		on_start = nil
 	}

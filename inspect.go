@@ -20,15 +20,13 @@ import (
 /*
  * What a medium's file is, as its contents say, against what its sender says it is.
  *
- * Only pictures are decoded in Pidgin, and only those found to be what they are said to be.
- * Everything else is offered by a link, for the desktop's program for it: what is found is said
+ * Pictures shown in Pidgin are decoded only by the loader of the type their sender says (see
+ * pidgin_ui.c), which is their check. Everything else is offered by a link, for the desktop's program for it: what is found is said
  * next to the link, and a file just downloaded with something found against it is not opened,
  * until its link is clicked once more. A program said to be something else gets no link at all,
  * only its path, to be copied by whoever wants to.
  *
- * What a file is, magic(3) tells, or, on Windows, which has no magic(3) of its own, the
- * mimetype module, which knows fewer types; there, files downloaded are also marked as come from
- * the Internet, for Windows' own warnings. More inspectors, such as a virus scanner, can be
+ * What a file is, GIO tells (see identify.go). More inspectors, such as a virus scanner, can be
  * added to the list below: each says what it finds, and what is to be done about it.
  */
 
@@ -42,8 +40,8 @@ type finding struct {
 // what is known of a file being inspected
 type inspection struct {
 	claimed     string // the MIME type its sender says
-	detected    string // the MIME type its contents say, as magic(3) tells; empty if not known
-	description string // magic(3)'s description, of a program
+	detected    string // the MIME type its contents say; empty if not known
+	description string // what the program is, where that can be told
 	path        string // the file, once downloaded in full; empty while only its start is here
 	findings    []finding
 }
@@ -60,7 +58,6 @@ type verdict struct {
 	note        string
 	withhold    bool
 	unclickable bool
-	picture     bool // a picture, as its sender says: it may be shown
 }
 
 func (inspected *inspection) verdict() verdict {
@@ -74,11 +71,10 @@ func (inspected *inspection) verdict() verdict {
 		result.unclickable = result.unclickable || found.unclickable
 	}
 	result.note = strings.Join(notes, "; ")
-	result.picture = strings.HasPrefix(inspected.detected, "image/") && media_family(inspected.claimed) == media_family(inspected.detected)
 	return result
 }
 
-// MIME types of programs and scripts, as magic(3) and senders' apps name them
+// MIME types of programs and scripts, as shared-mime-info, libmagic and senders' apps name them
 var program_types = map[string]bool{
 	"application/x-executable": true, "application/x-elf": true, "application/x-pie-executable": true, "application/x-sharedlib": true,
 	"application/x-dosexec": true, "application/vnd.microsoft.portable-executable": true,
@@ -88,7 +84,9 @@ var program_types = map[string]bool{
 	"application/x-shellscript": true, "text/x-shellscript": true, "text/x-msdos-batch": true,
 	"application/x-bat": true, "text/x-perl": true, "text/x-python": true, "text/x-ruby": true,
 	"text/x-php": true, "text/x-tcl": true, "text/x-lua": true, "text/x-awk": true,
-	"application/vnd.android.package-archive": true,
+	"application/vnd.android.package-archive": true, "application/x-ms-dos-executable": true,
+	"application/x-java-archive": true, "application/x-perl": true,
+	"application/x-ruby": true, "application/x-php": true, "text/x-python3": true, "application/x-desktop": true,
 }
 
 func mime_base(mimetype string) string {
@@ -150,18 +148,16 @@ func same_type(claimed string, detected string) bool {
 	switch {
 	case claimed_family == detected_family:
 		return true
-	case detected_family == "text/plain" && strings.HasPrefix(claimed_family, "text/"):
-		// text of a kind magic(3) does not tell apart, such as CSV
-		return true
-	case claimed_family == "ole" && is_generic(detected):
-		// documents of old office suites, which magic(3) is not let to parse
+	case detected_family == "text/plain" && (strings.HasPrefix(claimed_family, "text/") || claimed_family == "application/json" ||
+		strings.HasSuffix(claimed_family, "+json") || claimed_family == "xml" || claimed_family == "application/javascript"):
+		// text of a kind not told apart by its contents, such as CSV or JSON
 		return true
 	}
 	return false
 }
 
 // so much of a file is read to tell what it is; a bigger one is looked at while the rest still comes
-const magic_bytes_max = 100 * 1024 * 1024
+const inspect_bytes = 1024 * 1024
 
 // inspect runs the inspectors on the file downloaded, or on the start of one still coming
 func inspect(path string, data []byte, claimed string) verdict {
@@ -225,8 +221,8 @@ func name_note(extension string, claimed string) string {
 }
 
 /*
- * A file being downloaded, whose start is inspected as soon as so much of it is here as magic(3)
- * reads, while the rest is still coming: a file bigger than that is otherwise inspected only once
+ * A file being downloaded, whose start is inspected as soon as so much of it is here as is
+ * read to tell what it is, while the rest is still coming: a file bigger than that is otherwise inspected only once
  * it is all here. whatsmeow writes what comes, encrypted, then checks it and decrypts it in place:
  * the start is decrypted here as it is written, with the keys whatsmeow derives from the message.
  * What is found then cannot be trusted to be so (the file is not checked yet), only reported.
@@ -275,9 +271,9 @@ func (file *inspecting_file) take(data []byte) {
 			file.pending = append([]byte(nil), file.pending[whole:]...)
 		}
 	}
-	if len(file.start) >= magic_bytes_max {
+	if len(file.start) >= inspect_bytes {
 		file.done = true
-		start := file.start[:magic_bytes_max]
+		start := file.start[:inspect_bytes]
 		file.start, file.pending = nil, nil
 		// inspected while the rest still comes
 		go file.on_start(start)
