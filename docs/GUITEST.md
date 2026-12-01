@@ -89,8 +89,10 @@ Conversation > More), and send the group another photo.
 
 Open the test group's log (Conversation > View Log) after P1 and P2.
 
-* Each message is there once. One whose photo was downloaded as it came has the photo itself,
-  not the blurred stand-in. One not downloaded has the stand-in.
+* Each message is there once, with its links as they ended up. Pidgin's log viewer shows no
+  pictures; the log's directory has them, as files the log's HTML names: one whose photo was
+  downloaded as it came has the photo itself, not the blurred stand-in, one not downloaded the
+  stand-in.
 * A message whose photo did not come before the tab was closed, or Pidgin quit, is logged with
   its stand-in.
 
