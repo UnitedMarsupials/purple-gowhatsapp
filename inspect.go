@@ -143,7 +143,23 @@ func inspect_type(inspected *inspection) {
 	})
 }
 
+/*
+ * A file is of the type its sender says if what is found is that type, or a kind of it (a Word
+ * document said to be a ZIP archive), or if what is found is less than what is said, as when the
+ * contents show only a ZIP archive of a Word document, or only text of CSV: GIO looks into
+ * neither. That nothing could be told is never taken for a match. The aliases below are for where
+ * GIO cannot relate the two.
+ */
 func same_type(claimed string, detected string) bool {
+	claimed_base, detected_base := mime_base(claimed), mime_base(detected)
+	if is, _ := type_is_a(detected_base, claimed_base); is {
+		return true
+	}
+	if !is_generic(detected_base) {
+		if is, _ := type_is_a(claimed_base, detected_base); is {
+			return true
+		}
+	}
 	claimed_family, detected_family := media_family(claimed), media_family(detected)
 	switch {
 	case claimed_family == detected_family:
