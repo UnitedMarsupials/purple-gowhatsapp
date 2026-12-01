@@ -66,7 +66,8 @@ typedef struct {
     gboolean waits_picture;
     int log_image; // the picture for the log, once here
     char *log_who;
-    char *log_rest; // the message after its picture
+    char *log_links; // the message's links, after its picture, and those of forms come later
+    char *log_caption; // and its caption
     char *log_who_always; // the chat's member who sent the message, or the contact, for logging links added later
     gboolean sent; // the message is ours, sent from another device
     char *followups_mark; // marks where the links of other forms, come later, end
@@ -93,7 +94,8 @@ static void media_item_free(gpointer data) {
         log_message(item, item->log_image, NULL);
     }
     g_free(item->log_who);
-    g_free(item->log_rest);
+    g_free(item->log_links);
+    g_free(item->log_caption);
     g_free(item->log_who_always);
     g_free(item->followups_mark);
     g_free(item->chat);
@@ -415,7 +417,7 @@ static void log_message(media_item *item, int image_id, PurpleConversation *conv
             conv->logs = g_list_append(NULL, purple_log_new(type, purple_conversation_get_name(conv), item->account, conv, time(NULL), NULL));
         }
         char *alias = log_alias(conv, item->account, item->log_who, item->log_flags);
-        char *html = g_strdup_printf("<img id=\"%d\">%s", image_id, item->log_rest ? item->log_rest : "");
+        char *html = g_strdup_printf("<img id=\"%d\">%s%s", image_id, item->log_links ? item->log_links : "", item->log_caption ? item->log_caption : "");
         for (GList *log = conv->logs; log != NULL; log = log->next) {
             purple_log_write(log->data, item->log_flags, alias, item->timestamp, html);
         }
@@ -503,6 +505,7 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
         }
         g_strfreev(fields);
     }
+    gsize links_end = html->len;
     if (gwamsg->text && gwamsg->text[0]) {
         if (html->len > 0) {
             g_string_append(html, "<br>");
@@ -516,7 +519,10 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     item->sent = purple_strequal(purple_account_get_username(account), gwamsg->senderJid);
     if (item->log_pending) {
         item->log_who = g_strdup(gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid);
-        item->log_rest = g_strdup(html->str + strcspn(html->str, ">") + 1);
+        // the picture's stand-in is first: what follows it, the links apart from the caption
+        gsize links_start = strcspn(html->str, ">") + 1;
+        item->log_links = g_strndup(html->str + links_start, links_end > links_start ? links_end - links_start : 0);
+        item->log_caption = g_strdup(html->str + MAX(links_end, links_start));
         item->log_flags = flags | (purple_strequal(purple_account_get_username(account), gwamsg->senderJid) ? PURPLE_MESSAGE_SEND : PURPLE_MESSAGE_RECV);
         item->timestamp = gwamsg->timestamp;
         flags |= PURPLE_MESSAGE_NO_LOG;
@@ -702,9 +708,10 @@ void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
     }
     if (item->log_pending) {
         // logged with the message, once its picture is here
-        char *rest = g_strconcat(html, item->log_rest ? item->log_rest : "", NULL);
-        g_free(item->log_rest);
-        item->log_rest = rest;
+        // after the links before it, as it is shown
+        char *links = g_strconcat(item->log_links ? item->log_links : "", html, NULL);
+        g_free(item->log_links);
+        item->log_links = links;
     } else {
         char *line = g_strdup_printf("For an earlier message: %s", link);
         log_line(item, conv, line);

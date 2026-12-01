@@ -175,7 +175,8 @@ char * gowhatsapp_attachment_fill_template(const char *template, time_t timestam
     g_hash_table_insert(replacements, "$sender", (char *)sender);
     g_hash_table_insert(replacements, "$name", (char *)buddy_alias);
     g_hash_table_insert(replacements, "$title", (char *)chat_alias);
-    g_hash_table_insert(replacements, "$messageid", (char *)messageid);
+    // the id is chosen by the sender's app: one that would climb out of the directory is not used
+    g_hash_table_insert(replacements, "$messageid", (char *)(gowhatsapp_alias_fits_path(messageid) ? messageid : "_"));
     g_hash_table_insert(replacements, "$extension", (char *)extension);
     g_hash_table_insert(replacements, "$filename", (char *)filename);
 

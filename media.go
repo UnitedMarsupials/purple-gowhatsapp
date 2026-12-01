@@ -110,6 +110,7 @@ func (handler *Handler) fetch_cover(chat string, id string) ([]byte, int, int, e
 type media_entry struct {
 	media_key  []byte
 	media_type whatsmeow.MediaType
+	sender     string // only the medium's own sender may give it in other forms
 	original   whatsmeow.DownloadableMessage
 	cover      *media_cover // nil if there is none to download
 	variants   []media_variant
@@ -167,12 +168,12 @@ func (store *media_store) variant(chat string, id string, key string) (media_var
 	return media_variant{}, false
 }
 
-// add_variant adds a form the message's medium came in later; false if the message is not known
-func (store *media_store) add_variant(chat string, id string, variant media_variant) bool {
+// add_variant adds a form the message's medium came in later; false if the message is not known, or not the sender's
+func (store *media_store) add_variant(chat string, id string, sender string, variant media_variant) bool {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	entry := store.entries[media_entry_key(chat, id)]
-	if entry == nil {
+	if entry == nil || entry.sender != sender {
 		return false
 	}
 	for i := range entry.variants {
@@ -718,9 +719,10 @@ func associated_medium(child *waE2E.Message, key string, id string) *media_varia
 /*
  * handle_associated_media makes the medium the message carries a form of the earlier message's,
  * telling whether it did. One whose earlier message is not known here, such as an album's photos,
- * whose earlier message carries none, or one come before it, is shown as a message of its own.
+ * whose earlier message carries none, or one come before it, or one from another sender, is shown
+ * as a message of its own.
  */
-func (handler *Handler) handle_associated_media(message *waE2E.Message, child *waE2E.Message, chat string, id string) bool {
+func (handler *Handler) handle_associated_media(message *waE2E.Message, child *waE2E.Message, chat string, sender string, id string) bool {
 	association := child.GetMessageContextInfo().GetMessageAssociation()
 	if association == nil {
 		association = message.GetMessageContextInfo().GetMessageAssociation()
@@ -730,7 +732,8 @@ func (handler *Handler) handle_associated_media(message *waE2E.Message, child *w
 		return false
 	}
 	variant := associated_medium(child, media_variant_associated+id, id)
-	if variant == nil || !handler.media.add_variant(chat, parent, *variant) {
+	// a group's member cannot give another's medium in a form of their own
+	if variant == nil || !handler.media.add_variant(chat, parent, sender, *variant) {
 		handler.log.Infof("Message %s, of association %v to %s, is shown on its own.", id, association.GetAssociationType(), parent)
 		return false
 	}
