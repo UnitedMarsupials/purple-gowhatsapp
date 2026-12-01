@@ -49,7 +49,7 @@
 
   No picture is shown taller than 23 lines of the conversation's text, nor wider than the conversation: a bigger one is shrunk as it is decoded. The files, and their links, are as sent.
 
-  Videos, recordings and documents get links, one for each form they can be had in: a video sent in HD has its original and the one in standard quality, and WhatsApp may have encoded it in others too. Clicking a link (or a video's cover) downloads the file, unless it is here already, and opens it with the desktop's program for it. Nothing asks where to save it: files go where `attachment-path-template` says, else to `$purple/whatsapp-media/$title/$filename$extension`. A file downloaded once is found again by its hash, listed in `whatsmeow-media.index` in the purple directory, and not downloaded twice.
+  Every medium gets links, one for each form it can be had in, saying only what its messages say of it: size, length, file size, a document's name. A photo or video sent in HD comes in standard quality and in HD, and WhatsApp may have encoded a video in other forms too. Clicking a link (or a video's cover) downloads the file, unless it is here already, and opens it with the desktop's program for it. Nothing asks where to save it: files go where `attachment-path-template` says, else to `$purple/whatsapp-media/$title/$filename$extension`. A file downloaded once is found again by its hash, listed in `whatsmeow-media.index` in the purple directory, and not downloaded twice.
 
   The links (`whatsmeow://...`) are handled by the plug-in. They also work in the conversation log, after Pidgin restarts, for files downloaded before. The media of a message are remembered while Pidgin runs, for the most recent messages; older ones can no longer be downloaded.
 

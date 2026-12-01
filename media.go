@@ -427,21 +427,22 @@ func describe(what string, width uint32, height uint32, seconds uint32, extra st
 	if length > 0 {
 		parts = append(parts, format_size(length))
 	}
-	if len(parts) == 0 {
+	switch {
+	case len(parts) == 0 && what == "":
+		return "Download"
+	case len(parts) == 0:
 		return what
+	case what == "":
+		return strings.Join(parts, ", ")
 	}
 	return what + ": " + strings.Join(parts, ", ")
 }
 
 // video_variants lists a video as sent and the other encodings WhatsApp made of it
 func video_variants(vm *waE2E.VideoMessage) []media_variant {
-	what := "Video"
-	if hd_follows(vm.GetContextInfo()) {
-		what = standard_quality
-	}
 	variants := []media_variant{{
 		key:         media_variant_original,
-		label:       describe(what, vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength()),
+		label:       describe("", vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength()),
 		direct_path: vm.GetDirectPath(),
 		sha256:      vm.GetFileSHA256(),
 		enc_sha256:  vm.GetFileEncSHA256(),
@@ -461,7 +462,7 @@ func video_variants(vm *waE2E.VideoMessage) []media_variant {
 		}
 		variants = append(variants, media_variant{
 			key:         fmt.Sprintf("%s%d", media_variant_processed, i),
-			label:       describe("Video, "+quality+" quality", processed.GetWidth(), processed.GetHeight(), vm.GetSeconds(), bitrate, processed.GetFileLength()),
+			label:       describe("", processed.GetWidth(), processed.GetHeight(), vm.GetSeconds(), bitrate, processed.GetFileLength()),
 			direct_path: processed.GetDirectPath(),
 			sha256:      processed.GetFileSHA256(),
 			length:      processed.GetFileLength(),
@@ -675,15 +676,12 @@ func (handler *Handler) download_variant(file *os.File, entry *media_entry, vari
 }
 
 /*
- * A photo or video sent in HD comes as one in standard quality, as WhatsApp calls it,
- * followed by the original, in a message of its own.
+ * A photo or video sent in HD comes twice: as usual, and then in HD, in a message of its own,
+ * which the first says is to follow. Links say only what the messages say of them.
  */
-const (
-	standard_quality = "Standard quality"
-	original_quality = "Original"
-)
+const hd_quality = "HD"
 
-// hd_follows tells whether the medium says its original follows in a message of its own
+// hd_follows tells whether the medium says it follows in HD, in a message of its own
 func hd_follows(context_info *waE2E.ContextInfo) bool {
 	switch context_info.GetPairedMediaType() {
 	case waE2E.ContextInfo_SD_IMAGE_PARENT, waE2E.ContextInfo_SD_VIDEO_PARENT:
@@ -692,12 +690,12 @@ func hd_follows(context_info *waE2E.ContextInfo) bool {
 	return false
 }
 
-// hd_announced is the link to the original of a medium, whose size comes with the message to follow, if one will
+// hd_announced is the link to a medium in HD, whose size comes with the message to follow, if one will
 func hd_announced(context_info *waE2E.ContextInfo) []media_variant {
 	if !hd_follows(context_info) {
 		return nil
 	}
-	return []media_variant{{key: media_variant_hd, label: original_quality, extension: " (HD)", pending: true}}
+	return []media_variant{{key: media_variant_hd, label: hd_quality, extension: " (HD)", pending: true}}
 }
 
 /*
@@ -719,7 +717,7 @@ func (handler *Handler) handle_associated_media(message *waE2E.Message, child *w
 		}
 		variant = media_variant{
 			key:          media_variant_hd,
-			label:        describe(original_quality, im.GetWidth(), im.GetHeight(), 0, "", im.GetFileLength()),
+			label:        describe(hd_quality, im.GetWidth(), im.GetHeight(), 0, "", im.GetFileLength()),
 			sha256:       im.GetFileSHA256(),
 			length:       im.GetFileLength(),
 			extension:    " (HD)",
@@ -733,7 +731,7 @@ func (handler *Handler) handle_associated_media(message *waE2E.Message, child *w
 		}
 		variant = media_variant{
 			key:          media_variant_hd,
-			label:        describe(original_quality, vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength()),
+			label:        describe(hd_quality, vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength()),
 			sha256:       vm.GetFileSHA256(),
 			length:       vm.GetFileLength(),
 			extension:    " (HD)",

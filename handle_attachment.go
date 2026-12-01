@@ -95,11 +95,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			caption = im.GetCaption()
 			width, height, thumbnail = im.GetWidth(), im.GetHeight(), im.GetJPEGThumbnail()
 			kind = "IMG"
-			what := "Photo"
-			if hd_follows(im.GetContextInfo()) {
-				what = standard_quality
-			}
-			variants = []media_variant{{key: media_variant_original, label: describe(what, width, height, 0, "", length)}}
+			variants = []media_variant{{key: media_variant_original, label: describe("", width, height, 0, "", length)}}
 			variants = append(variants, hd_announced(im.GetContextInfo())...)
 			paired = im.GetContextInfo().GetPairedMediaType()
 		}
@@ -147,13 +143,11 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			data_type = C.gowhatsapp_attachment_type_audio
 			mimetype = am.GetMimetype()
 			length = am.GetFileLength()
-			what := "Audio"
 			kind = "AUD"
 			if am.GetPTT() {
-				what = "Voice message"
 				kind = "PTT"
 			}
-			variants = []media_variant{{key: media_variant_original, label: describe(what, 0, 0, am.GetSeconds(), "", length)}}
+			variants = []media_variant{{key: media_variant_original, label: describe("", 0, 0, am.GetSeconds(), "", length)}}
 		}
 	}
 	{
@@ -167,7 +161,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			length = sm.GetFileLength()
 			width, height, thumbnail = sm.GetWidth(), sm.GetHeight(), sm.GetPngThumbnail()
 			kind = "STK"
-			variants = []media_variant{{key: media_variant_original, label: describe("Sticker", width, height, 0, "", length)}}
+			variants = []media_variant{{key: media_variant_original, label: describe("", width, height, 0, "", length)}}
 		}
 	}
 	{
