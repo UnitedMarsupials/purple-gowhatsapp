@@ -817,18 +817,26 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     PurpleMessageFlags flags = item->standin_id ? PURPLE_MESSAGE_IMAGES : 0;
     item->waits_picture = automatic && item->standin_id && picture;
     // logged with the picture, rather than its stand-in, once it is here; one here already is logged with it at once
-    item->log_pending = item->waits_picture || item->shown;
+    // Held from the log while the conversation is written to, as Pidgin writes a message flagged
+    // PURPLE_MESSAGE_NO_LOG without its header (time, sender). A message opening its conversation
+    // cannot be held so: it is logged as it is shown, with its stand-in.
+    PurpleConversation *logged = find_conversation(account, gwamsg->remoteJid, gwamsg->isGroup);
+    item->log_pending = (item->waits_picture || item->shown) && logged != NULL && logged->logging;
     item->log_who_always = g_strdup(gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid);
     item->sent = purple_strequal(purple_account_get_username(account), gwamsg->senderJid);
     if (item->log_pending) {
         item->log_who = g_strdup(gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid);
         item->log_flags = flags | (item->sent ? PURPLE_MESSAGE_SEND : PURPLE_MESSAGE_RECV);
         item->timestamp = gwamsg->timestamp;
-        flags |= PURPLE_MESSAGE_NO_LOG;
+        // the field itself, not purple_conversation_set_logging(), which tells the window and saves the setting
+        logged->logging = FALSE;
     }
     char *html = render(item, item->standin_id);
     gowhatsapp_display_text_message(account, gwamsg->senderJid, gwamsg->remoteJid, html, gwamsg->timestamp, gwamsg->isGroup, gwamsg->isOutgoing, gwamsg->name, flags, gwamsg->messageId);
     g_free(html);
+    if (item->log_pending) {
+        logged->logging = TRUE;
+    }
 
     // the conversation holds the message now, if it was opened for it
     conv = find_conversation(account, gwamsg->remoteJid, gwamsg->isGroup);
@@ -840,7 +848,7 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
         attach_picture(item, conv);
     }
     add_item(item);
-    if (item->shown) {
+    if (item->shown && item->log_pending) {
         // as here already, its file in the log
         log_message(item, add_picture(item->downloaded, NULL, 0), conv);
     }
@@ -922,6 +930,9 @@ void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg) {
     int what = GPOINTER_TO_INT(g_hash_table_lookup(fetches, key));
     g_hash_table_remove(fetches, key);
     g_free(key);
+    if (what & FETCH_DRAG) {
+        gowhatsapp_pidgin_drag_file(NULL, NULL);
+    }
     // an account gone may have left its conversations, and their logs
     media_item *item = gowhatsapp_account_exists(gwamsg->account) ? find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId) : NULL;
     if (item != NULL && item->waits_picture && (what & FETCH_SHOW) && purple_strequal(gwamsg->filename, VARIANT_ORIGINAL)) {
@@ -930,9 +941,6 @@ void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg) {
         try_log(item);
     }
 }
-    if (what & FETCH_DRAG) {
-        gowhatsapp_pidgin_drag_file(NULL, NULL);
-    }
 
 /*
  * A medium fetched, or not: written over its stand-in, or opened, as was asked.
@@ -952,6 +960,9 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
             item->waits_picture = FALSE;
             try_log(item);
         }
+        if (what & FETCH_DRAG) {
+            gowhatsapp_pidgin_drag_file(NULL, NULL);
+        }
         if (what & FETCH_ASKED) {
             purple_notify_error(NULL, "WhatsApp", "Cannot download the file", gwamsg->text);
         }
@@ -960,9 +971,6 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
     }
     if (purple_strequal(variant, VARIANT_COVER)) {
         // shown in the size the thumbnail would be, in its place
-        if (what & FETCH_DRAG) {
-            gowhatsapp_pidgin_drag_file(NULL, NULL);
-        }
         GdkPixbuf *cover = pixbuf_from_rgba(gwamsg->blob, gwamsg->blobsize, gwamsg->width, gwamsg->height);
         if (item != NULL && item->standin_id && !item->shown && !item->cover_shown && cover != NULL) {
             PurpleConversation *conv = find_conversation(item->account, item->chat, item->isGroup);
@@ -1049,6 +1057,12 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
     if (gives && (what & FETCH_OPEN)) {
         open_file(path);
     }
+    if (gives && (what & FETCH_COPY)) {
+        gowhatsapp_pidgin_copy_file(path, mimetype);
+    }
+    if (gives && (what & FETCH_SAVE)) {
+        gowhatsapp_pidgin_save_file(path, item != NULL ? item->name : NULL);
+    }
     g_free(gwamsg->blob);
 }
 
@@ -1057,12 +1071,6 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
  * so that it still works from the log after Pidgin is started again.
  */
 static void log_line(media_item *item, PurpleConversation *conv, const char *html) {
-    if (gives && (what & FETCH_COPY)) {
-        gowhatsapp_pidgin_copy_file(path, mimetype);
-    }
-    if (gives && (what & FETCH_SAVE)) {
-        gowhatsapp_pidgin_save_file(path, item != NULL ? item->name : NULL);
-    }
     if (conv == NULL || !purple_conversation_is_logging(conv)) {
         return;
     }
