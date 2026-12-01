@@ -29,7 +29,7 @@ jobs:
     - name: vcpkg
       uses: johnwason/vcpkg-action@v6
       with:
-        pkgs: opusfile
+        pkgs: opusfile libmagic
         triplet: 'x86-mingw-static'
         token: ${{ github.token }}
 

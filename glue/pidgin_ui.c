@@ -49,6 +49,13 @@ static gboolean (*p_gtk_text_iter_forward_char)(GtkTextIter *iter);
 static gboolean (*p_gtk_text_iter_forward_lines)(GtkTextIter *iter, gint count);
 static gboolean (*p_gtk_text_iter_forward_to_line_end)(GtkTextIter *iter);
 static gboolean (*p_gtk_text_iter_ends_line)(const GtkTextIter *iter);
+static gboolean (*p_gtk_text_iter_backward_to_tag_toggle)(GtkTextIter *iter, GtkTextTag *tag);
+static gboolean (*p_gtk_text_iter_forward_to_tag_toggle)(GtkTextIter *iter, GtkTextTag *tag);
+static GSList *(*p_gtk_text_iter_get_toggled_tags)(const GtkTextIter *iter, gboolean toggled_on);
+static gint (*p_gtk_text_iter_compare)(const GtkTextIter *lhs, const GtkTextIter *rhs);
+static void (*p_gtk_text_buffer_get_end_iter)(GtkTextBuffer *buffer, GtkTextIter *iter);
+static void (*p_gtk_text_buffer_delete)(GtkTextBuffer *buffer, GtkTextIter *start, GtkTextIter *end);
+static void (*p_gtk_text_buffer_delete_mark)(GtkTextBuffer *buffer, GtkTextMark *mark);
 static GtkTextMark *(*p_gtk_text_buffer_create_mark)(GtkTextBuffer *buffer, const gchar *mark_name, const GtkTextIter *where, gboolean left_gravity);
 static GtkTextMark *(*p_gtk_text_buffer_get_mark)(GtkTextBuffer *buffer, const gchar *name);
 
@@ -93,6 +100,13 @@ gboolean gowhatsapp_pidgin_ui_init(gowhatsapp_link_clicked_cb link_clicked) {
         LOOK_UP(self, gtk_text_iter_forward_lines) &&
         LOOK_UP(self, gtk_text_iter_forward_to_line_end) &&
         LOOK_UP(self, gtk_text_iter_ends_line) &&
+        LOOK_UP(self, gtk_text_iter_backward_to_tag_toggle) &&
+        LOOK_UP(self, gtk_text_iter_forward_to_tag_toggle) &&
+        LOOK_UP(self, gtk_text_iter_get_toggled_tags) &&
+        LOOK_UP(self, gtk_text_iter_compare) &&
+        LOOK_UP(self, gtk_text_buffer_get_end_iter) &&
+        LOOK_UP(self, gtk_text_buffer_delete) &&
+        LOOK_UP(self, gtk_text_buffer_delete_mark) &&
         LOOK_UP(self, gtk_text_buffer_create_mark) &&
         LOOK_UP(self, gtk_text_buffer_get_mark);
     g_module_close(self);
@@ -217,6 +231,111 @@ gboolean gowhatsapp_pidgin_insert_after_marked(PurpleConversation *conv, const c
     GtkTextIter iter;
     p_gtk_text_buffer_get_iter_at_mark(imhtml->text_buffer, &iter, end);
     insert_marked(imhtml, &iter, html, mark_name);
+    return TRUE;
+}
+
+/*
+ * A link, found by its URL among the links GtkIMHtml tags (each tag has its URL as "link_url"),
+ * gets marks: "-start" and "-end" around it, and "-notes" right after it, where notes on it go,
+ * one after another (other forms' links are inserted at the end of the line, after them).
+ */
+static void put_mark(GtkTextBuffer *buffer, const char *mark_name, const char *suffix, const GtkTextIter *where, gboolean left_gravity) {
+    char *name = mark_name_with(mark_name, suffix);
+    GtkTextMark *old = p_gtk_text_buffer_get_mark(buffer, name);
+    if (old != NULL) {
+        p_gtk_text_buffer_delete_mark(buffer, old);
+    }
+    p_gtk_text_buffer_create_mark(buffer, name, where, left_gravity);
+    g_free(name);
+}
+
+// so many tag toggles are looked at, back from the end, for a link just shown
+#define LINK_SEARCH_TOGGLES 512
+
+gboolean gowhatsapp_pidgin_mark_link(PurpleConversation *conv, const char *url, const char *within_mark_name, const char *mark_name) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    if (imhtml == NULL || url == NULL) {
+        return FALSE;
+    }
+    GtkTextBuffer *buffer = imhtml->text_buffer;
+    GtkTextIter iter, limit;
+    gboolean limited = FALSE;
+    if (within_mark_name != NULL) {
+        // what was inserted between the marks of that name
+        char *start_name = mark_name_with(within_mark_name, "-start");
+        char *end_name = mark_name_with(within_mark_name, "-end");
+        GtkTextMark *start = p_gtk_text_buffer_get_mark(buffer, start_name);
+        GtkTextMark *end = p_gtk_text_buffer_get_mark(buffer, end_name);
+        g_free(start_name);
+        g_free(end_name);
+        if (start == NULL || end == NULL) {
+            return FALSE;
+        }
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &limit, start);
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &iter, end);
+        limited = TRUE;
+    } else {
+        p_gtk_text_buffer_get_end_iter(buffer, &iter);
+    }
+    for (int toggles = 0; toggles < LINK_SEARCH_TOGGLES && p_gtk_text_iter_backward_to_tag_toggle(&iter, NULL); toggles++) {
+        if (limited && p_gtk_text_iter_compare(&iter, &limit) < 0) {
+            break;
+        }
+        GSList *tags = p_gtk_text_iter_get_toggled_tags(&iter, TRUE);
+        GtkTextTag *found = NULL;
+        for (GSList *tag = tags; tag != NULL && found == NULL; tag = tag->next) {
+            if (purple_strequal(g_object_get_data(G_OBJECT(tag->data), "link_url"), url)) {
+                found = tag->data;
+            }
+        }
+        g_slist_free(tags);
+        if (found != NULL) {
+            GtkTextIter end = iter;
+            p_gtk_text_iter_forward_to_tag_toggle(&end, found);
+            // what is inserted after the link stays out of it; notes go after notes before
+            put_mark(buffer, mark_name, "-start", &iter, TRUE);
+            put_mark(buffer, mark_name, "-end", &end, TRUE);
+            put_mark(buffer, mark_name, "-notes", &end, FALSE);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+gboolean gowhatsapp_pidgin_note_link(PurpleConversation *conv, const char *mark_name, const char *html) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    char *notes_name = imhtml ? mark_name_with(mark_name, "-notes") : NULL;
+    GtkTextMark *notes = notes_name ? p_gtk_text_buffer_get_mark(imhtml->text_buffer, notes_name) : NULL;
+    g_free(notes_name);
+    if (notes == NULL) {
+        return FALSE;
+    }
+    GtkTextIter iter;
+    p_gtk_text_buffer_get_iter_at_mark(imhtml->text_buffer, &iter, notes);
+    p_gtk_imhtml_insert_html_at_iter(imhtml, html, GTK_IMHTML_NO_SCROLL, &iter);
+    return TRUE;
+}
+
+gboolean gowhatsapp_pidgin_replace_link(PurpleConversation *conv, const char *mark_name, const char *html) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    if (imhtml == NULL) {
+        return FALSE;
+    }
+    char *start_name = mark_name_with(mark_name, "-start");
+    char *end_name = mark_name_with(mark_name, "-end");
+    GtkTextMark *start_mark = p_gtk_text_buffer_get_mark(imhtml->text_buffer, start_name);
+    GtkTextMark *end_mark = p_gtk_text_buffer_get_mark(imhtml->text_buffer, end_name);
+    g_free(start_name);
+    g_free(end_name);
+    if (start_mark == NULL || end_mark == NULL) {
+        return FALSE;
+    }
+    GtkTextIter start, end;
+    p_gtk_text_buffer_get_iter_at_mark(imhtml->text_buffer, &start, start_mark);
+    p_gtk_text_buffer_get_iter_at_mark(imhtml->text_buffer, &end, end_mark);
+    p_gtk_text_buffer_delete(imhtml->text_buffer, &start, &end);
+    p_gtk_text_buffer_get_iter_at_mark(imhtml->text_buffer, &start, start_mark);
+    p_gtk_imhtml_insert_html_at_iter(imhtml, html, GTK_IMHTML_NO_SCROLL, &start);
     return TRUE;
 }
 
@@ -427,6 +546,18 @@ gboolean gowhatsapp_pidgin_insert_after_picture(PurpleConversation *conv, int im
 }
 
 gboolean gowhatsapp_pidgin_insert_after_marked(PurpleConversation *conv, const char *after_mark_name, const char *html, const char *mark_name) {
+    return FALSE;
+}
+
+gboolean gowhatsapp_pidgin_mark_link(PurpleConversation *conv, const char *url, const char *within_mark_name, const char *mark_name) {
+    return FALSE;
+}
+
+gboolean gowhatsapp_pidgin_note_link(PurpleConversation *conv, const char *mark_name, const char *html) {
+    return FALSE;
+}
+
+gboolean gowhatsapp_pidgin_replace_link(PurpleConversation *conv, const char *mark_name, const char *html) {
     return FALSE;
 }
 

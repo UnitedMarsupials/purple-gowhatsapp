@@ -54,5 +54,14 @@ gboolean gowhatsapp_pidgin_insert_after_picture(PurpleConversation *conv, int im
 gboolean gowhatsapp_pidgin_insert_after_marked(PurpleConversation *conv, const char *after_mark_name, const char *html, const char *mark_name);
 
 
+// Marks the link to the URL, the last one shown, or the one inserted between marks of the name given, for notes on it and for replacing it
+gboolean gowhatsapp_pidgin_mark_link(PurpleConversation *conv, const char *url, const char *within_mark_name, const char *mark_name);
+
+// Inserts html right after the marked link, after notes inserted before
+gboolean gowhatsapp_pidgin_note_link(PurpleConversation *conv, const char *mark_name, const char *html);
+
+// Writes html over the marked link
+gboolean gowhatsapp_pidgin_replace_link(PurpleConversation *conv, const char *mark_name, const char *html);
+
 // Changes the tooltip set by gowhatsapp_pidgin_picture_on_click
 void gowhatsapp_pidgin_picture_set_tooltip(PurpleConversation *conv, int image_id, const char *tooltip);

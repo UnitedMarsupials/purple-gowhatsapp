@@ -10,10 +10,11 @@ Dependencies:
 * gcc (9.2.0 or newer)
 * libgdk-pixbuf-2.0 (optional)
 * libopusfile (optional)
+* libmagic, the library of file(1), with its headers
 
 For Ubuntu, or Debian compliant Linux flavors, use the apt package manager to install these dependencies first:
 
-    sudo apt install libpurple-dev pkg-config cmake make gcc libgdk-pixbuf2.0-dev libopusfile-dev
+    sudo apt install libpurple-dev pkg-config cmake make gcc libgdk-pixbuf2.0-dev libopusfile-dev libmagic-dev
 
 In case your distribution is fairly recent or rolling, you can use the go compiler shipped with your distribution (e.g. Arch Linux). All others need to obtain the current version from https://golang.org/dl/.
 
@@ -50,9 +51,9 @@ Additional dependencies (must be 32 bit aka. win32 aka. x86 aka. 386 aka. i686):
 This is known to work with MSYS make and CMake generator "MSYS Makefiles". go and gcc must be in `%PATH%`.  
 At time of writing, cgo does not support MSVC.
 
-For sending opus in ogg audio files as voice messages, add a static win32 build of opusfile to CMake's prefix path or use vcpkg's toolchain file:
+libmagic is needed too, and for sending opus in ogg audio files as voice messages, opusfile: add static win32 builds of them to CMake's prefix path or use vcpkg's toolchain file:
 
-    vcpkg.exe install opusfile:x86-mingw-static
+    vcpkg.exe install opusfile:x86-mingw-static libmagic:x86-mingw-static
     cmake -DCMAKE_TOOLCHAIN_FILE="wherever/vcpkg/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x86-mingw-static -DVCPKG_MANIFEST_MODE=OFF -G "MSYS Makefiles" -S . -B build
     
 #### Updates

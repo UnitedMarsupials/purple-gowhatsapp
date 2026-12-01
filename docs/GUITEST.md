@@ -198,3 +198,20 @@ preferences), and send another photo.
   fetched`), the thumbnail stays.
 
 Since: pictures were shown as big as the window, and decoded in full however big they were.
+
+### P12. Files not what they are said to be
+
+Send the group, as documents, from the phone: a PNG picture renamed `photo.jpg`, a shell script
+renamed `notes.txt`, a program for Windows (any `.exe`), and a PDF renamed `report.exe`.
+
+* The PDF's link says, from the start, "said to be application/pdf, but named .exe".
+* Clicking the PNG's link downloads it, says "image/jpeg, but seems like image/png; not opened:
+  click again to open it anyway" next to the link, and opens nothing; a second click opens it.
+* Clicking the script's link downloads it, and its link becomes the plain path of the file, with
+  "said to be text/plain, but a program (POSIX shell script ...): not linked" next to it. Nothing
+  is opened, then or later; the log has the path on a line of its own.
+* The program's link, clicked, gets "a program (PE32 ...): do not open programs from strangers";
+  a second click opens it, as the desktop opens such files.
+* After a restart, the script's link, followed in the log, opens nothing: a notice gives its path.
+
+Since: files were opened, and pictures decoded, whatever their contents were.

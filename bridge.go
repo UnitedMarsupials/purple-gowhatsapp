@@ -154,7 +154,7 @@ func gowhatsapp_go_fetch_media(account *PurpleAccount, who *C.char, id *C.char, 
 	chat, message_id, variant_key := C.GoString(who), C.GoString(id), C.GoString(variant)
 	handler, ok := handlers[account]
 	if !ok {
-		purple_media_fetched(account, chat, message_id, variant_key, "", "", errors.New("Not connected."))
+		purple_media_fetched(account, chat, message_id, variant_key, "", verdict{}, errors.New("Not connected."))
 		return
 	}
 	handler.fetch_media(chat, message_id, variant_key, C.GoString(local_file_path), C.GoString(sha256_hex))
@@ -523,7 +523,7 @@ func variants_to_ntcstrarray(variants []media_variant) **C.char {
 	view := unsafe.Slice((**C.char)(cvariants), len(variants))
 	for i, variant := range variants {
 		// the fields are separated by tabs: none is in them
-		fields := []string{variant.key, variant.label, hex.EncodeToString(variant.sha256), variant.mimetype, variant.extension}
+		fields := []string{variant.key, variant.label, hex.EncodeToString(variant.sha256), variant.mimetype, variant.extension, variant.note}
 		for f := range fields {
 			fields[f] = strings.ReplaceAll(fields[f], "\t", " ")
 		}
@@ -574,7 +574,7 @@ func purple_media_variant(account *PurpleAccount, remoteJid string, id string, v
 /*
  * Tells purple the outcome of fetching a medium: where its file is, or its data, or why it failed.
  */
-func purple_media_fetched(account *PurpleAccount, remoteJid string, id string, variant string, path string, warning string, err error) {
+func purple_media_fetched(account *PurpleAccount, remoteJid string, id string, variant string, path string, found verdict, err error) {
 	cmessage := C.struct_gowhatsapp_message{
 		account:   account,
 		msgtype:   C.char(C.gowhatsapp_message_type_media),
@@ -587,12 +587,40 @@ func purple_media_fetched(account *PurpleAccount, remoteJid string, id string, v
 		cmessage.text = C.CString(err.Error())
 	} else {
 		cmessage.text = C.CString(path)
-	}
-	if warning != "" {
-		// why the file is neither shown nor opened
-		cmessage.name = C.CString(warning)
+		set_verdict(&cmessage, found)
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * Tells purple what was found in the start of a medium's file, while the rest is still coming.
+ */
+func purple_media_verdict(account *PurpleAccount, remoteJid string, id string, variant string, found verdict) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_media_verdict),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
+		filename:  C.CString(variant),
+	}
+	set_verdict(&cmessage, found)
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+func set_verdict(cmessage *C.struct_gowhatsapp_message, found verdict) {
+	if found.note != "" {
+		// what was found, said next to the link
+		cmessage.name = C.CString(found.note)
+	}
+	if found.withhold {
+		cmessage.verdict |= C.GOWHATSAPP_VERDICT_WITHHOLD
+	}
+	if found.unclickable {
+		cmessage.verdict |= C.GOWHATSAPP_VERDICT_UNCLICKABLE
+	}
+	if found.picture {
+		cmessage.verdict |= C.GOWHATSAPP_VERDICT_PICTURE
+	}
 }
 
 /*

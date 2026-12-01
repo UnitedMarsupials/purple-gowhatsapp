@@ -10,7 +10,7 @@ jobs:
     - name: install deps
       run: |
         sudo apt update
-        sudo apt install -y libglib2.0-dev libopusfile-dev
+        sudo apt install -y libglib2.0-dev libopusfile-dev libmagic-dev
         # We only need these to build, not to run.  Skip the dependency check.
         sudo apt download libpurple0 libpurple-dev libgdk-pixbuf2.0-dev
         sudo dpkg --force-depends -i libpurple0*.deb libpurple-dev*.deb libgdk-pixbuf2.0-dev*.deb

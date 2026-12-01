@@ -73,6 +73,8 @@ typedef struct {
     gboolean sent; // the message is ours, sent from another device
     char *followups_mark; // marks where the links of other forms, come later, end
     int links; // the message's own links, each on a line of its own below the picture
+    GHashTable *said; // what was found in its files, said already, by variant and note
+    gboolean not_shown; // the picture downloaded is not shown: too big, or not what it is said to be
     PurpleMessageFlags log_flags;
 } media_item;
 
@@ -100,6 +102,9 @@ static void media_item_free(gpointer data) {
     g_free(item->log_caption);
     g_free(item->log_who_always);
     g_free(item->followups_mark);
+    if (item->said != NULL) {
+        g_hash_table_destroy(item->said);
+    }
     g_free(item->chat);
     g_free(item->id);
     g_free(item->path);
@@ -199,6 +204,9 @@ static const char *picture_tooltip(media_item *item) {
     if (item->shown) {
         return "Click to open the picture";
     }
+    if (item->not_shown) {
+        return "Not shown here: click to open the file";
+    }
     return "Click to download the picture";
 }
 
@@ -216,8 +224,8 @@ static void picture_clicked(gpointer data) {
         g_free(reason);
         return;
     }
-    if (!item->shows_picture || item->shown) {
-        // the file itself, of which this is a preview, or the picture already shown
+    if (!item->shows_picture || item->shown || item->not_shown) {
+        // the file itself, of which this is a preview, or the picture already shown, or one not to be
         fetch_item(item, VARIANT_ORIGINAL, FETCH_OPEN | FETCH_ASKED);
     } else {
         fetch_item(item, VARIANT_ORIGINAL, FETCH_SHOW | FETCH_ASKED);
@@ -230,19 +238,32 @@ static void picture_clicked(gpointer data) {
  * The hash finds a file downloaded before the plug-in was last started. The file's name is only
  * for whoever looks at the link, or copies it: it is not needed to find the file.
  */
-static char *make_link(PurpleAccount *account, const char *chat, const char *id, const char *variant, const char *sha256_hex, const char *label, const char *file_name) {
+static char *make_url(PurpleAccount *account, const char *chat, const char *id, const char *variant, const char *sha256_hex, const char *file_name) {
     char *escaped_account = g_uri_escape_string(purple_account_get_username(account), NULL, FALSE);
     char *escaped_chat = g_uri_escape_string(chat, NULL, FALSE);
     char *escaped_id = g_uri_escape_string(id, NULL, FALSE);
     char *escaped_name = g_uri_escape_string(file_name ? file_name : "", NULL, TRUE);
-    char *escaped_label = g_markup_escape_text(label, -1);
-    char *link = g_strdup_printf("<a href=\"%s%s/%s/%s/%s/%s/%s\">%s</a>", GOWHATSAPP_MEDIA_LINK_SCHEME, escaped_account, escaped_chat, escaped_id, variant, sha256_hex ? sha256_hex : "", escaped_name, escaped_label);
+    char *url = g_strdup_printf("%s%s/%s/%s/%s/%s/%s", GOWHATSAPP_MEDIA_LINK_SCHEME, escaped_account, escaped_chat, escaped_id, variant, sha256_hex ? sha256_hex : "", escaped_name);
     g_free(escaped_account);
     g_free(escaped_chat);
     g_free(escaped_id);
     g_free(escaped_name);
+    return url;
+}
+
+static char *make_link(PurpleAccount *account, const char *chat, const char *id, const char *variant, const char *sha256_hex, const char *label, const char *file_name) {
+    char *url = make_url(account, chat, id, variant, sha256_hex, file_name);
+    char *escaped_label = g_markup_escape_text(label, -1);
+    // the URL has nothing that needs escaping in HTML: all of it but its scheme is URI-escaped
+    char *link = g_strdup_printf("<a href=\"%s\">%s</a>", url, escaped_label);
+    g_free(url);
     g_free(escaped_label);
     return link;
+}
+
+// the name of the marks around a variant's link in the conversation
+static char *link_mark(media_item *item, const char *variant) {
+    return g_strdup_printf("gowhatsapp-link-%s-%s", item->id, variant);
 }
 
 /*
@@ -594,18 +615,27 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     }
     g_free(gwamsg->blob);
     gwamsg->blob = NULL;
-    // links: each form of the medium, as sent, whether shown or not
+    // links: each form of the medium, as sent, whether shown or not; marked once shown, by their URLs
+    GPtrArray *link_urls = g_ptr_array_new_with_free_func(g_free);
     for (char **variant = gwamsg->variants; variant != NULL && *variant != NULL; variant++) {
-        gchar **fields = g_strsplit(*variant, "\t", 5);
+        gchar **fields = g_strsplit(*variant, "\t", 6);
         if (g_strv_length(fields) >= 3) {
             char *name = form_file_name(item->path, fields[3] ? fields[4] : NULL);
             char *link = make_link(account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1], name);
+            g_ptr_array_add(link_urls, g_strdup(fields[0]));
+            g_ptr_array_add(link_urls, make_url(account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], name));
             g_free(name);
             if (html->len > 0) {
                 g_string_append(html, "<br>");
             }
             g_string_append(html, link);
             g_free(link);
+            if (fields[3] && fields[4] && fields[5] && fields[5][0]) {
+                // how its name does not fit what it is said to be
+                char *note = g_markup_escape_text(fields[5], -1);
+                g_string_append_printf(html, " — <i>%s</i>", note);
+                g_free(note);
+            }
             item->links++;
         }
         g_strfreev(fields);
@@ -637,6 +667,12 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
 
     // the conversation holds the stand-in now, if it was opened for the message
     conv = find_conversation(account, gwamsg->remoteJid, gwamsg->isGroup);
+    for (guint i = 0; conv != NULL && i + 1 < link_urls->len; i += 2) {
+        char *mark = link_mark(item, g_ptr_array_index(link_urls, i));
+        gowhatsapp_pidgin_mark_link(conv, g_ptr_array_index(link_urls, i + 1), NULL, mark);
+        g_free(mark);
+    }
+    g_ptr_array_free(link_urls, TRUE);
     int standin_id = item->standin_id;
     char *key = item_key(account, item->chat, item->id);
     add_item(item);
@@ -654,6 +690,68 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     } else if (automatic && item->standin_id && item->has_cover) {
         fetch_item(item, VARIANT_COVER, FETCH_SHOW);
     }
+}
+
+static void log_line(media_item *item, PurpleConversation *conv, const char *html);
+
+/*
+ * What was found in a medium's file is said next to its link, once; a program said to be
+ * something else has its link replaced by its path, to be copied by whoever wants to.
+ * FALSE if it could not be said in the conversation.
+ */
+static gboolean say_verdict(media_item *item, const char *variant, const char *note, int verdict, const char *path, const char *addition) {
+    if (item == NULL) {
+        return FALSE;
+    }
+    if (item->said == NULL) {
+        item->said = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    }
+    PurpleConversation *conv = find_conversation(item->account, item->chat, item->isGroup);
+    char *mark = link_mark(item, variant);
+    gboolean said = TRUE;
+    char *note_key = g_strdup_printf("%s\t%s", variant, note ? note : "");
+    if (note && note[0] && !g_hash_table_contains(item->said, note_key)) {
+        char *escaped = g_markup_escape_text(note, -1);
+        char *html = g_strdup_printf(" — <i>%s%s</i>", escaped, addition ? addition : "");
+        said = conv != NULL && gowhatsapp_pidgin_note_link(conv, mark, html);
+        if (item->log_pending) {
+            // logged with the message, after its links
+            char *links = g_strconcat(item->log_links ? item->log_links : "", html, NULL);
+            g_free(item->log_links);
+            item->log_links = links;
+        } else {
+            char *line = g_strdup_printf("For an earlier message: <i>%s</i>", escaped);
+            log_line(item, conv, line);
+            g_free(line);
+        }
+        g_hash_table_add(item->said, g_strdup(note_key));
+        g_free(html);
+        g_free(escaped);
+    }
+    char *unlinked_key = g_strdup_printf("%s\tunlinked", variant);
+    if ((verdict & GOWHATSAPP_VERDICT_UNCLICKABLE) && path && path[0] && !g_hash_table_contains(item->said, unlinked_key)) {
+        char *escaped = g_markup_escape_text(path, -1);
+        said = conv != NULL && gowhatsapp_pidgin_replace_link(conv, mark, escaped) && said;
+        char *line = g_strdup_printf("For an earlier message, not linked: %s", escaped);
+        log_line(item, conv, line);
+        g_free(line);
+        g_hash_table_add(item->said, g_strdup(unlinked_key));
+        g_free(escaped);
+    }
+    g_free(unlinked_key);
+    g_free(note_key);
+    g_free(mark);
+    return said;
+}
+
+/*
+ * What was found in the start of a medium's file, while the rest is still coming.
+ */
+void gowhatsapp_media_verdict(gowhatsapp_message_t *gwamsg) {
+    media_item *item = find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
+    purple_debug_info(GOWHATSAPP_NAME, "Medium %s of message %s, still coming: %s\n", gwamsg->filename, gwamsg->messageId, gwamsg->name ? gwamsg->name : "");
+    // its path is said once it is all here
+    say_verdict(item, gwamsg->filename, gwamsg->name, 0, NULL, NULL);
 }
 
 /*
@@ -721,27 +819,18 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
         }
         #endif
     }
+    int verdict = gwamsg->verdict;
     if (gwamsg->name && gwamsg->name[0]) {
-        // not what its sender says it is: neither shown nor opened, but left for whoever wants to look at it
-        purple_debug_warning(GOWHATSAPP_NAME, "Medium %s of message %s, %s, is not shown: %s\n", variant, gwamsg->messageId, path, gwamsg->name);
-        if (item != NULL && item->waits_picture && (what & FETCH_SHOW) && purple_strequal(variant, VARIANT_ORIGINAL)) {
-            // the message's own picture is not coming: logged with its stand-in, unless another form came first
-            item->waits_picture = FALSE;
-            try_log(item);
-        }
-        if (what & FETCH_ASKED) {
-            char *reason = g_strdup_printf("%s\n\nThe file is %s", gwamsg->name, path);
-            purple_notify_warning(NULL, "WhatsApp", "The file was not opened", reason);
-            g_free(reason);
-        }
-        g_free(gwamsg->blob);
-        return;
+        purple_debug_warning(GOWHATSAPP_NAME, "Medium %s of message %s, %s: %s\n", variant, gwamsg->messageId, path, gwamsg->name);
     }
     if ((what & FETCH_SHOW) && item != NULL && item->standin_id && !item->shown) {
         PurpleConversation *conv = find_conversation(item->account, item->chat, item->isGroup);
-        gboolean replaced = gowhatsapp_pidgin_replace_picture(conv, item->standin_id, path, item->name);
+        // only a picture found to be what it is said to be is decoded
+        gboolean replaced = (verdict & GOWHATSAPP_VERDICT_PICTURE) && gowhatsapp_pidgin_replace_picture(conv, item->standin_id, path, item->name);
         if (replaced) {
             item->shown = TRUE;
+        } else if (purple_strequal(variant, VARIANT_ORIGINAL)) {
+            item->not_shown = TRUE;
         }
         // logged with the picture shown, from whichever form came first; one of another form not
         // shown leaves the message waiting for its own
@@ -750,14 +839,28 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
             item->waits_picture = FALSE;
             try_log(item);
         }
-        if (replaced) {
-            gowhatsapp_pidgin_picture_set_tooltip(conv, item->standin_id, picture_tooltip(item));
-        } else if (path && path[0] && (what & FETCH_ASKED)) {
+        gowhatsapp_pidgin_picture_set_tooltip(conv, item->standin_id, picture_tooltip(item));
+        if (!replaced && path && path[0] && (what & FETCH_ASKED)) {
             // no picture Pidgin can show (or the message is no longer shown): opened instead
             what |= FETCH_OPEN;
         }
     }
-    if ((what & FETCH_OPEN) && path && path[0]) {
+    // a file just downloaded with something found against it is not opened: a click once more opens it
+    gboolean opens = (what & FETCH_OPEN) && path && path[0] &&
+        !(verdict & (GOWHATSAPP_VERDICT_WITHHOLD | GOWHATSAPP_VERDICT_UNCLICKABLE));
+    const char *addition = NULL;
+    if ((what & FETCH_OPEN) && !opens && !(verdict & GOWHATSAPP_VERDICT_UNCLICKABLE)) {
+        addition = "; not opened: click again to open it anyway";
+    }
+    gboolean said = say_verdict(item, variant, gwamsg->name, verdict, path, addition);
+    if ((what & FETCH_OPEN) && (what & FETCH_ASKED) && !opens && !said) {
+        // the message is not shown here, as when its link is followed in the log
+        char *reason = g_strdup_printf("%s%s\n\nThe file is %s", gwamsg->name ? gwamsg->name : "",
+            (verdict & GOWHATSAPP_VERDICT_UNCLICKABLE) ? "" : ".\n\nFollow its link again to open it anyway", path);
+        purple_notify_warning(NULL, "WhatsApp", "The file was not opened", reason);
+        g_free(reason);
+    }
+    if (opens) {
         open_file(path);
     }
     g_free(gwamsg->blob);
@@ -789,7 +892,7 @@ static void log_line(media_item *item, PurpleConversation *conv, const char *htm
  * shown, the link is said on its own. Nothing else is done, and nothing waits for such forms.
  */
 void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
-    gchar **fields = gwamsg->variants && gwamsg->variants[0] ? g_strsplit(gwamsg->variants[0], "\t", 5) : NULL;
+    gchar **fields = gwamsg->variants && gwamsg->variants[0] ? g_strsplit(gwamsg->variants[0], "\t", 6) : NULL;
     media_item *item = find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
     if (fields == NULL || g_strv_length(fields) < 3) {
         purple_debug_warning(GOWHATSAPP_NAME, "Another form of message %s is not described.\n", gwamsg->messageId);
@@ -808,6 +911,7 @@ void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
     }
     char *name = form_file_name(item->path, fields[3] ? fields[4] : NULL);
     char *link = make_link(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1], name);
+    char *url = make_url(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], name);
     g_free(name);
     char *html = g_strconcat("<br>", link, NULL);
     PurpleConversation *conv = find_conversation(item->account, item->chat, item->isGroup);
@@ -822,7 +926,15 @@ void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
         char *text = g_strdup_printf("For an earlier message: %s", link);
         gowhatsapp_display_text_message(gwamsg->account, NULL, gwamsg->remoteJid, text, time(NULL), item->isGroup, FALSE, NULL, PURPLE_MESSAGE_SYSTEM, gwamsg->messageId);
         g_free(text);
+        conv = find_conversation(item->account, item->chat, item->isGroup);
     }
+    char *marked = link_mark(item, fields[0]);
+    if (conv != NULL) {
+        // in what was inserted, or else in the line just said
+        gowhatsapp_pidgin_mark_link(conv, url, shown ? mark : NULL, marked);
+    }
+    g_free(marked);
+    g_free(url);
     // a picture in another form may come before the message's own: whichever is here first is shown
     if (item->shows_picture && item->standin_id && !item->shown && fields[3] != NULL && g_str_has_prefix(fields[3], "image/") &&
         downloads_media(item->account, item->chat, item->isGroup)) {
@@ -957,6 +1069,9 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
 }
 
 void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
+}
+
+void gowhatsapp_media_verdict(gowhatsapp_message_t *gwamsg) {
 }
 
 void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg) {
