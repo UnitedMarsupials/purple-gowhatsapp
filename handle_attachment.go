@@ -81,7 +81,6 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 		variants  []media_variant = nil
 		cover     *media_cover    = nil
 		kind                      = ""
-		paired                    = waE2E.ContextInfo_NOT_PAIRED_MEDIA
 	)
 	{
 		im := message.GetImageMessage()
@@ -96,8 +95,6 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			width, height, thumbnail = im.GetWidth(), im.GetHeight(), im.GetJPEGThumbnail()
 			kind = "IMG"
 			variants = []media_variant{{key: media_variant_original, label: describe("", width, height, 0, "", length)}}
-			variants = append(variants, hd_announced(im.GetContextInfo())...)
-			paired = im.GetContextInfo().GetPairedMediaType()
 		}
 	}
 	{
@@ -114,8 +111,6 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			cover = video_cover(vm)
 			kind = "VID"
 			variants = video_variants(vm)
-			variants = append(variants, hd_announced(vm.GetContextInfo())...)
-			paired = vm.GetContextInfo().GetPairedMediaType()
 		}
 	}
 	{
@@ -196,9 +191,6 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 	if data_type != C.gowhatsapp_attachment_type_none {
 		if cover != nil {
 			handler.log.Infof("Medium of message %s has a cover to download.", id)
-		}
-		if paired != waE2E.ContextInfo_NOT_PAIRED_MEDIA {
-			handler.log.Infof("Medium of message %s is paired: %v", id, paired)
 		}
 		if filename == "" {
 			filename = media_file_name(kind, caption, id, timestamp)

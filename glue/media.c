@@ -27,7 +27,6 @@
 
 // the variants of a medium, as media.go names them
 #define VARIANT_ORIGINAL "o"
-#define VARIANT_HD "h" // announced by the message, sent as a message of its own
 #define VARIANT_COVER "c" // a bigger cover of a video or document than its thumbnail
 
 // what is to be done with a variant once it is fetched
@@ -65,11 +64,11 @@ typedef struct {
     // and once the HD version announced is, so the log has the link to it
     gboolean log_pending;
     gboolean waits_picture;
-    gboolean waits_hd;
     int log_image; // the picture for the log, once here
     char *log_who;
     char *log_rest; // the message after its picture
-    char *log_hd; // the link to the HD version, which goes right after the picture
+    char *log_who_always; // who sent the message, for logging links added later
+    char *followups_mark; // marks where the links of other forms, come later, end
     PurpleMessageFlags log_flags;
 } media_item;
 
@@ -94,7 +93,8 @@ static void media_item_free(gpointer data) {
     }
     g_free(item->log_who);
     g_free(item->log_rest);
-    g_free(item->log_hd);
+    g_free(item->log_who_always);
+    g_free(item->followups_mark);
     g_free(item->chat);
     g_free(item->id);
     g_free(item->path);
@@ -396,7 +396,7 @@ static void log_message(media_item *item, int image_id, PurpleConversation *conv
             conv->logs = g_list_append(NULL, purple_log_new(type, purple_conversation_get_name(conv), item->account, conv, time(NULL), NULL));
         }
         char *alias = log_alias(conv, item->account, item->log_who, item->log_flags);
-        char *html = g_strdup_printf("<img id=\"%d\">%s%s", image_id, item->log_hd ? item->log_hd : "", item->log_rest ? item->log_rest : "");
+        char *html = g_strdup_printf("<img id=\"%d\">%s", image_id, item->log_rest ? item->log_rest : "");
         for (GList *log = conv->logs; log != NULL; log = log->next) {
             purple_log_write(log->data, item->log_flags, alias, item->timestamp, html);
         }
@@ -407,21 +407,9 @@ static void log_message(media_item *item, int image_id, PurpleConversation *conv
 }
 
 static void try_log(media_item *item) {
-    if (item->log_pending && !item->waits_picture && !item->waits_hd) {
+    if (item->log_pending && !item->waits_picture) {
         log_message(item, item->log_image, NULL);
     }
-}
-
-// so long the log waits for the message with the HD version's size, if it does not come
-#define HD_WAIT_SECONDS 60
-
-static gboolean hd_wait_over(gpointer data) {
-    media_item *item = g_hash_table_lookup(items, data);
-    if (item != NULL && item->waits_hd) {
-        item->waits_hd = FALSE;
-        try_log(item);
-    }
-    return FALSE;
 }
 
 /*
@@ -481,16 +469,10 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     }
     g_free(gwamsg->blob);
     gwamsg->blob = NULL;
-    // links: each form of the medium, as sent, whether shown or not;
-    // the one to an HD version goes after the picture, to be written over once it is here
-    char *hd_link = NULL;
+    // links: each form of the medium, as sent, whether shown or not
     for (char **variant = gwamsg->variants; variant != NULL && *variant != NULL; variant++) {
-        gchar **fields = g_strsplit(*variant, "\t", 3);
-        if (g_strv_length(fields) == 3 && purple_strequal(fields[0], VARIANT_HD) && item->standin_id) {
-            g_free(hd_link);
-            hd_link = make_link(account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1]);
-        } else if (g_strv_length(fields) == 3) {
-            // every form, also one shown: the links give them as sent
+        gchar **fields = g_strsplit(*variant, "\t", 4);
+        if (g_strv_length(fields) >= 3) {
             char *link = make_link(account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1]);
             if (html->len > 0) {
                 g_string_append(html, "<br>");
@@ -508,13 +490,12 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     }
     PurpleMessageFlags flags = item->standin_id ? PURPLE_MESSAGE_IMAGES : 0;
     item->waits_picture = automatic && item->standin_id && picture;
-    item->waits_hd = hd_link != NULL;
-    item->log_pending = item->waits_picture || item->waits_hd;
+    item->log_pending = item->waits_picture;
+    item->log_who_always = g_strdup(gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid);
     if (item->log_pending) {
         item->log_who = g_strdup(gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid);
         item->log_rest = g_strdup(html->str + strcspn(html->str, ">") + 1);
         item->log_flags = flags | (purple_strequal(purple_account_get_username(account), gwamsg->senderJid) ? PURPLE_MESSAGE_SEND : PURPLE_MESSAGE_RECV);
-        item->log_hd = hd_link ? g_strconcat("<br>", hd_link, NULL) : NULL;
         item->timestamp = gwamsg->timestamp;
         flags |= PURPLE_MESSAGE_NO_LOG;
     }
@@ -526,17 +507,6 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     int standin_id = item->standin_id;
     char *key = item_key(account, item->chat, item->id);
     add_item(item);
-    if (standin_id && hd_link) {
-        char *html = g_strconcat("<br>", hd_link, NULL);
-        char *mark = g_strdup_printf("gowhatsapp-hd-%s", item->id);
-        gowhatsapp_pidgin_insert_after_picture(conv, standin_id, html, mark);
-        g_free(mark);
-        g_free(html);
-    }
-    if (hd_link) {
-        g_timeout_add_seconds_full(G_PRIORITY_DEFAULT, HD_WAIT_SECONDS, hd_wait_over, g_strdup(key), g_free);
-    }
-    g_free(hd_link);
     if (standin_id) {
         gowhatsapp_pidgin_picture_on_click(conv, standin_id, picture_tooltip(item), picture_clicked, key, g_free);
         if (!item->log_pending) {
@@ -566,7 +536,8 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
 
     if (gwamsg->subtype != 0) {
         purple_debug_warning(GOWHATSAPP_NAME, "Medium %s of message %s not fetched: %s\n", variant, gwamsg->messageId, gwamsg->text);
-        if (item != NULL && item->waits_picture && (what & FETCH_SHOW)) {
+        if (item != NULL && item->waits_picture && (what & FETCH_SHOW) && purple_strequal(variant, VARIANT_ORIGINAL)) {
+            // the message's own picture is not coming: logged with its stand-in, unless another form came first
             item->waits_picture = FALSE;
             try_log(item);
         }
@@ -602,7 +573,8 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
     if (gwamsg->name && gwamsg->name[0]) {
         // not what its sender says it is: neither shown nor opened, but left for whoever wants to look at it
         purple_debug_warning(GOWHATSAPP_NAME, "Medium %s of message %s, %s, is not shown: %s\n", variant, gwamsg->messageId, path, gwamsg->name);
-        if (item != NULL && item->waits_picture && (what & FETCH_SHOW)) {
+        if (item != NULL && item->waits_picture && (what & FETCH_SHOW) && purple_strequal(variant, VARIANT_ORIGINAL)) {
+            // the message's own picture is not coming: logged with its stand-in, unless another form came first
             item->waits_picture = FALSE;
             try_log(item);
         }
@@ -620,7 +592,9 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
         if (replaced) {
             item->shown = TRUE;
         }
-        if (item->waits_picture) {
+        // logged with the picture shown, from whichever form came first; one of another form not
+        // shown leaves the message waiting for its own
+        if (item->waits_picture && (replaced || purple_strequal(variant, VARIANT_ORIGINAL))) {
             item->log_image = replaced ? add_picture(path, gwamsg->blob, gwamsg->blobsize) : 0;
             item->waits_picture = FALSE;
             try_log(item);
@@ -639,34 +613,68 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
 }
 
 /*
- * Another form of a message's medium has come, as a message of its own: the link to it is written
- * over the one that announced it, or put after the picture, or, failing that, said on its own.
+ * A link added to a message after it was shown and logged is logged on a line of its own,
+ * so that it still works from the log after Pidgin is started again.
+ */
+static void log_line(media_item *item, PurpleConversation *conv, const char *html) {
+    if (conv == NULL || !purple_conversation_is_logging(conv)) {
+        return;
+    }
+    if (conv->logs == NULL) {
+        PurpleLogType type = purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT ? PURPLE_LOG_CHAT : PURPLE_LOG_IM;
+        conv->logs = g_list_append(NULL, purple_log_new(type, purple_conversation_get_name(conv), item->account, conv, time(NULL), NULL));
+    }
+    PurpleMessageFlags flags = purple_strequal(purple_account_get_username(item->account), item->log_who_always) ? PURPLE_MESSAGE_SEND : PURPLE_MESSAGE_RECV;
+    char *alias = log_alias(conv, item->account, item->log_who_always, flags);
+    for (GList *log = conv->logs; log != NULL; log = log->next) {
+        purple_log_write(log->data, flags, alias, time(NULL), html);
+    }
+    g_free(alias);
+}
+
+/*
+ * Another form of a message's medium has come, in a message of its own: a link to it is added
+ * to the message, after the links of the forms come before; where the message is no longer
+ * shown, the link is said on its own. Nothing else is done, and nothing waits for such forms.
  */
 void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
-    gchar **fields = gwamsg->variants && gwamsg->variants[0] ? g_strsplit(gwamsg->variants[0], "\t", 3) : NULL;
-    if (fields == NULL || g_strv_length(fields) != 3) {
+    gchar **fields = gwamsg->variants && gwamsg->variants[0] ? g_strsplit(gwamsg->variants[0], "\t", 4) : NULL;
+    media_item *item = find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
+    if (fields == NULL || g_strv_length(fields) < 3 || item == NULL) {
+        // whether the chat is a group is not known without the message: an IM opened for a group would not work
+        purple_debug_info(GOWHATSAPP_NAME, "Not linking another form of message %s, which is no longer known.\n", gwamsg->messageId);
         g_strfreev(fields);
         return;
     }
     char *link = make_link(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1]);
     char *html = g_strconcat("<br>", link, NULL);
-    media_item *item = find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
-    PurpleConversation *conv = item ? find_conversation(item->account, item->chat, item->isGroup) : NULL;
-    char *mark = g_strdup_printf("gowhatsapp-hd-%s", gwamsg->messageId);
-    gboolean shown = conv != NULL && (gowhatsapp_pidgin_replace_marked(conv, mark, html) || gowhatsapp_pidgin_insert_after_picture(conv, item->standin_id, html, mark));
-    if (item != NULL && item->log_pending) {
-        g_free(item->log_hd);
-        item->log_hd = g_strdup(html);
-        item->waits_hd = FALSE;
-        try_log(item);
-    }
-    if (!shown && item != NULL) {
+    PurpleConversation *conv = find_conversation(item->account, item->chat, item->isGroup);
+    char *mark = g_strdup_printf("gowhatsapp-form-%s-%s", item->id, fields[0]);
+    gboolean shown = conv != NULL && (item->followups_mark
+        ? gowhatsapp_pidgin_insert_after_marked(conv, item->followups_mark, html, mark)
+        : gowhatsapp_pidgin_insert_after_picture(conv, item->standin_id, html, mark));
+    if (shown) {
+        g_free(item->followups_mark);
+        item->followups_mark = g_strdup(mark);
+    } else {
         char *text = g_strdup_printf("For an earlier message: %s", link);
         gowhatsapp_display_text_message(gwamsg->account, NULL, gwamsg->remoteJid, text, time(NULL), item->isGroup, FALSE, NULL, PURPLE_MESSAGE_SYSTEM, gwamsg->messageId);
         g_free(text);
-    } else if (!shown) {
-        // whether the chat is a group is not known without the message: an IM opened for a group would not work
-        purple_debug_info(GOWHATSAPP_NAME, "Not showing the HD medium of message %s, which is no longer known.\n", gwamsg->messageId);
+    }
+    // a picture in another form may come before the message's own: whichever is here first is shown
+    if (item->shows_picture && item->standin_id && !item->shown && fields[3] != NULL && g_str_has_prefix(fields[3], "image/") &&
+        downloads_media(item->account, item->chat, item->isGroup)) {
+        fetch_item(item, fields[0], FETCH_SHOW);
+    }
+    if (item->log_pending) {
+        // logged with the message, once its picture is here
+        char *rest = g_strconcat(html, item->log_rest ? item->log_rest : "", NULL);
+        g_free(item->log_rest);
+        item->log_rest = rest;
+    } else {
+        char *line = g_strdup_printf("For an earlier message: %s", link);
+        log_line(item, conv, line);
+        g_free(line);
     }
     g_free(mark);
     g_free(html);

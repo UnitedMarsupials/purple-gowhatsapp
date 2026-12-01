@@ -161,15 +161,21 @@ Run the same account in Finch, or another front-end without Pidgin's window.
 Send the group a photo, and a video, with "HD quality" picked in the phone's editor (its "HD"
 button, shown for pictures bigger than standard quality).
 
-* The message shows at once, the picture in standard quality, as without HD, with a link to the
-  HD one right under it: "HD", at first without its size. The log has `Medium of message ... is
-  paired: SD_IMAGE_PARENT` (or `SD_VIDEO_PARENT`).
-* A moment later, as the HD one's own message comes (`recieved media_variant`), the link says its
-  size too: "HD: 4032×3024, 3.1 MB". The other link gives the one in standard quality, by its size
-  alone. Nothing is downloaded for either.
-* The log viewer has the message once, with the link as it ended up.
-* Clicking "HD" downloads it, next to the other, " (HD)" added to its name, and opens it;
-  clicked before its message came, it waits for it.
+* The message shows at once, the picture in standard quality, as without HD, with its link.
+  Nothing is said of an HD version to come, even if the message says one will.
+* A moment later, as the HD one's own message comes (`recieved media_variant`), a link to it is
+  added under the picture: "HD: 4032×3024, 3.1 MB", the kind its message declares, and its size.
+  Nothing is downloaded for it. A second such message (another kind, as `ORIGINAL` or `HEVC`)
+  adds its link after the first.
+* The log has the message, and then the added link on a line of its own, "For an earlier
+  message".
+* Clicking the link downloads the HD one, next to the other, " (HD)" added to its name, and opens
+  it.
+* Where media are downloaded automatically and the HD picture's message comes before the photo
+  in standard quality is downloaded (a slow connection shows it), the HD picture is downloaded
+  too, and whichever is here first, and not too big to decode, takes the stand-in's place.
+* A message of another form whose earlier message is not known here, as an album's photos are,
+  is shown as a message of its own (`... is shown on its own` in the log), not dropped.
 
 Since: the HD one's message was dropped, and the HD version could not be had at all.
 

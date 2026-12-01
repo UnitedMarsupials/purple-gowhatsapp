@@ -509,13 +509,13 @@ func purple_handle_attachment(account *PurpleAccount, remoteJid string, isGroup 
 	C.gowhatsapp_process_message_bridge(cmessage)
 }
 
-// variants_to_ntcstrarray lists a medium's variants as "key<TAB>label<TAB>sha256 in hex"
+// variants_to_ntcstrarray lists a medium's variants as "key<TAB>label<TAB>sha256 in hex<TAB>MIME type"
 func variants_to_ntcstrarray(variants []media_variant) **C.char {
 	var cvariants **C.char = nil
 	cvariants = (**C.char)(C.calloc(C.size_t(len(variants)+1), C.size_t(unsafe.Sizeof(cvariants))))
 	view := unsafe.Slice((**C.char)(cvariants), len(variants))
 	for i, variant := range variants {
-		view[i] = C.CString(variant.key + "\t" + variant.label + "\t" + hex.EncodeToString(variant.sha256))
+		view[i] = C.CString(variant.key + "\t" + variant.label + "\t" + hex.EncodeToString(variant.sha256) + "\t" + variant.mimetype)
 	}
 	return cvariants
 }

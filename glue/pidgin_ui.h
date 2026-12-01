@@ -47,8 +47,9 @@ gboolean gowhatsapp_pidgin_picture_on_click(PurpleConversation *conv, int image_
 // Inserts html right after the picture shown with the image store's id, between marks of the name given, for replacing it later
 gboolean gowhatsapp_pidgin_insert_after_picture(PurpleConversation *conv, int image_id, const char *html, const char *mark_name);
 
-// Replaces what was inserted between the marks of the name given; FALSE if there are none such
-gboolean gowhatsapp_pidgin_replace_marked(PurpleConversation *conv, const char *mark_name, const char *html);
+// Inserts html right after what was inserted between the marks of the first name, between marks of the second
+gboolean gowhatsapp_pidgin_insert_after_marked(PurpleConversation *conv, const char *after_mark_name, const char *html, const char *mark_name);
+
 
 // Changes the tooltip set by gowhatsapp_pidgin_picture_on_click
 void gowhatsapp_pidgin_picture_set_tooltip(PurpleConversation *conv, int image_id, const char *tooltip);

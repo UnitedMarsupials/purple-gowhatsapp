@@ -41,10 +41,10 @@ import (
 
 // the keys of a message's variants, as the purple part names them in its requests
 const (
-	media_variant_original  = "o" // the file as sent
-	media_variant_processed = "v" // followed by the index of one of a video's other encodings
-	media_variant_hd        = "h" // the photo or video in HD, sent as a message of its own
-	media_variant_cover     = "c" // a bigger cover of a video or document than the one in the message, kept in memory only
+	media_variant_original   = "o" // the file as sent
+	media_variant_processed  = "v" // followed by the index of one of a video's other encodings
+	media_variant_associated = "a" // followed by the id of a message of its own carrying another form of the medium
+	media_variant_cover      = "c" // a bigger cover of a video or document than the one in the message, kept in memory only
 )
 
 type media_variant struct {
@@ -57,8 +57,6 @@ type media_variant struct {
 	extension   string // put into the name of the file, before the dot
 	// a medium sent as a message of its own has keys of its own
 	downloadable whatsmeow.DownloadableMessage
-	// announced by the first message, not here yet
-	pending bool
 	// what its sender says it is
 	mimetype string
 }
@@ -116,9 +114,6 @@ type media_entry struct {
 	cover      *media_cover // nil if there is none to download
 	variants   []media_variant
 }
-
-// so long a click on the link to a medium announced but not here yet waits for it
-const media_pending_wait = 2 * time.Minute
 
 // so many media are remembered for each account before the oldest are forgotten
 const media_entries_max = 2000
@@ -620,16 +615,8 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 		return "", errors.New("This message's media are no longer known. They are remembered only while Pidgin runs, for the most recent messages.")
 	}
 	found, ok := handler.media.variant(chat, id, variant_key)
-	// one announced comes in a message of its own, which may be on its way still
-	for waited := time.Duration(0); ok && found.pending && waited < media_pending_wait; waited += time.Second {
-		time.Sleep(time.Second)
-		found, ok = handler.media.variant(chat, id, variant_key)
-	}
 	if !ok {
 		return "", fmt.Errorf("This message has no medium %q.", variant_key)
-	}
-	if found.pending {
-		return "", errors.New("The HD version has not arrived.")
 	}
 	variant := &found
 	hash := hex.EncodeToString(variant.sha256)
@@ -676,76 +663,71 @@ func (handler *Handler) download_variant(file *os.File, entry *media_entry, vari
 }
 
 /*
- * A photo or video sent in HD comes twice: as usual, and then in HD, in a message of its own,
- * which the first says is to follow. Links say only what the messages say of them.
+ * A message may refer to an earlier one and carry nothing but another form of its medium: a photo
+ * or video in HD, an original, another encoding. That message is not shown: the earlier one gets
+ * a link to the form, labelled with the kind of association it declares. Whether the earlier one
+ * said such a message would follow does not matter: it is not waited for, and need not come.
  */
-const hd_quality = "HD"
 
-// hd_follows tells whether the medium says it follows in HD, in a message of its own
-func hd_follows(context_info *waE2E.ContextInfo) bool {
-	switch context_info.GetPairedMediaType() {
-	case waE2E.ContextInfo_SD_IMAGE_PARENT, waE2E.ContextInfo_SD_VIDEO_PARENT:
-		return true
-	}
-	return false
+// association_label names the kind of association, as its message declares it: HD, ORIGINAL, HEVC…
+func association_label(association waE2E.MessageAssociation_AssociationType) string {
+	label := association.String()
+	label = strings.TrimSuffix(label, "_DUAL_UPLOAD")
+	label = strings.TrimSuffix(strings.TrimSuffix(label, "_IMAGE"), "_VIDEO")
+	return strings.ReplaceAll(label, "_", " ")
 }
 
-// hd_announced is the link to a medium in HD, whose size comes with the message to follow, if one will
-func hd_announced(context_info *waE2E.ContextInfo) []media_variant {
-	if !hd_follows(context_info) {
+// associated_medium is the form of a medium the message carries, or nil if it carries none
+func associated_medium(child *waE2E.Message, key string, label string) *media_variant {
+	variant := media_variant{key: key, extension: " (" + sanitize_file_name(label) + ")"}
+	if im := child.GetImageMessage(); im != nil {
+		variant.downloadable, variant.mimetype = im, im.GetMimetype()
+		variant.label = describe(label, im.GetWidth(), im.GetHeight(), 0, "", im.GetFileLength())
+	} else if vm := child.GetVideoMessage(); vm != nil {
+		variant.downloadable, variant.mimetype = vm, vm.GetMimetype()
+		variant.label = describe(label, vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength())
+	} else if vm := child.GetPtvMessage(); vm != nil {
+		variant.downloadable, variant.mimetype = vm, vm.GetMimetype()
+		variant.label = describe(label, vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength())
+	} else if am := child.GetAudioMessage(); am != nil {
+		variant.downloadable, variant.mimetype = am, am.GetMimetype()
+		variant.label = describe(label, 0, 0, am.GetSeconds(), "", am.GetFileLength())
+	} else if sm := child.GetStickerMessage(); sm != nil {
+		variant.downloadable, variant.mimetype = sm, sm.GetMimetype()
+		variant.label = describe(label, sm.GetWidth(), sm.GetHeight(), 0, "", sm.GetFileLength())
+	} else if dm := child.GetDocumentMessage(); dm != nil {
+		variant.downloadable, variant.mimetype = dm, dm.GetMimetype()
+		variant.label = describe(label+" "+dm.GetFileName(), 0, 0, 0, "", dm.GetFileLength())
+	} else {
 		return nil
 	}
-	return []media_variant{{key: media_variant_hd, label: hd_quality, extension: " (HD)", pending: true}}
+	variant.sha256 = variant.downloadable.GetFileSHA256()
+	variant.length = uint64(0)
+	if sized, ok := variant.downloadable.(interface{ GetFileLength() uint64 }); ok {
+		variant.length = sized.GetFileLength()
+	}
+	return &variant
 }
 
 /*
- * A photo or video sent in HD comes twice: as usual, and then in HD, as a message of its own
- * naming the first. The HD one becomes a form the first can be had in, linked to but not shown.
+ * handle_associated_media makes the medium the message carries a form of the earlier message's,
+ * telling whether it did. One whose earlier message is not known here, such as an album's photos,
+ * whose earlier message carries none, or one come before it, is shown as a message of its own.
  */
-func (handler *Handler) handle_associated_media(message *waE2E.Message, child *waE2E.Message, chat string) {
+func (handler *Handler) handle_associated_media(message *waE2E.Message, child *waE2E.Message, chat string, id string) bool {
 	association := child.GetMessageContextInfo().GetMessageAssociation()
 	if association == nil {
 		association = message.GetMessageContextInfo().GetMessageAssociation()
 	}
 	parent := association.GetParentMessageKey().GetID()
-	var variant media_variant
-	switch association.GetAssociationType() {
-	case waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD:
-		im := child.GetImageMessage()
-		if im == nil {
-			break
-		}
-		variant = media_variant{
-			key:          media_variant_hd,
-			label:        describe(hd_quality, im.GetWidth(), im.GetHeight(), 0, "", im.GetFileLength()),
-			sha256:       im.GetFileSHA256(),
-			length:       im.GetFileLength(),
-			extension:    " (HD)",
-			downloadable: im,
-			mimetype:     im.GetMimetype(),
-		}
-	case waE2E.MessageAssociation_HD_VIDEO_DUAL_UPLOAD, waE2E.MessageAssociation_STREAMED_HD_VIDEO_DUAL_UPLOAD:
-		vm := child.GetVideoMessage()
-		if vm == nil {
-			break
-		}
-		variant = media_variant{
-			key:          media_variant_hd,
-			label:        describe(hd_quality, vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength()),
-			sha256:       vm.GetFileSHA256(),
-			length:       vm.GetFileLength(),
-			extension:    " (HD)",
-			downloadable: vm,
-			mimetype:     vm.GetMimetype(),
-		}
+	if parent == "" {
+		return false
 	}
-	if variant.downloadable == nil {
-		handler.log.Infof("Ignoring associated message of type %v for %s.", association.GetAssociationType(), parent)
-		return
+	variant := associated_medium(child, media_variant_associated+id, association_label(association.GetAssociationType()))
+	if variant == nil || !handler.media.add_variant(chat, parent, *variant) {
+		handler.log.Infof("Message %s, of association %v to %s, is shown on its own.", id, association.GetAssociationType(), parent)
+		return false
 	}
-	if !handler.media.add_variant(chat, parent, variant) {
-		handler.log.Infof("Ignoring the HD medium of message %s, which is not known.", parent)
-		return
-	}
-	purple_media_variant(handler.account, chat, parent, variant)
+	purple_media_variant(handler.account, chat, parent, *variant)
+	return true
 }
