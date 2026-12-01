@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=https://storage.googleapis.com/coderabbit_public_assets/schema.v2.json
+#
+# CodeRabbit's pull-request reviews: somewhat pickier than its defaults.
+# Anything not set here keeps CodeRabbit's default.
+language: en-US
+
+reviews:
+  # `assertive` rather than the default `chill`: every remark is posted
+  # inline on the line it is about, instead of the less certain ones being
+  # folded into a collapsed "nitpicks" section of the summary comment.
+  profile: assertive
+
+  # What this code base gets wrong easily, so that the extra attention goes
+  # where it is worth something.
+  path_instructions:
+    - path: "**/*.go"
+      instructions: |
+        - Code here runs on whatsmeow's goroutines, never on purple's main
+          loop: it must not call libpurple, except the getters bridge.go
+          wraps; everything for purple goes through
+          C.gowhatsapp_process_message_bridge, which hands it to the main
+          loop. State shared with goroutines (handlers, caches, stores) needs
+          a lock.
+        - Strings and buffers handed to C (C.CString, C.CBytes, C.calloc)
+          are freed on the C side (gowhatsapp_free_message); flag any that is
+          not, or that is freed twice.
+        - A new Go source file must be added to GO_SRCS in scripts/go.cmake,
+          or the library is not rebuilt when it changes.
+        - Text from WhatsApp that ends up in conversation markup must be
+          escaped (escape_text).
+    - path: "**/*.c"
+      instructions: &c |
+        - libpurple is single-threaded: C code runs on the main loop only.
+        - Pidgin and GTK are not linked against: their functions are looked
+          up at run time (glue/pidgin_ui.c), and everything that needs them
+          must keep the plug-in working in Finch, Spectrum and BitlBee.
+        - GLib memory: every g_strdup/g_strdup_printf/g_strsplit result is
+          freed exactly once; image-store ids are unreferenced once.
+        - Text inserted into conversation markup (messages, links, captions,
+          names) must be HTML-escaped; text for purple_request_* or
+          purple_notify_* dialogs must not be.
+        - The GLib of Pidgin for Windows is old: flag GLib functions newer
+          than 2.28 (such as g_memdup2) outside of #ifdef'd code.
+        - printf-style calls must match their arguments exactly.
+    - path: "**/*.h"
+      instructions: |
+        struct gowhatsapp_message in bridge.h is compiled by both cgo and the
+        C compiler: fields must keep the same layout in both, and new
+        pointer fields need freeing in gowhatsapp_free_message.
+    - path: "**/CMakeLists.txt"
+      instructions: &cmake |
+        Optional libraries (gdk-pixbuf, opusfile, Pidgin's headers) are
+        found with pkg-config where available, and the build must keep
+        working without them, on Linux, Windows (MinGW) and macOS.
+    - path: "scripts/*.cmake"
+      instructions: *cmake
