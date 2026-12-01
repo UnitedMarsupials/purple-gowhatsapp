@@ -20,11 +20,20 @@ gboolean gowhatsapp_pidgin_ui_init(gowhatsapp_link_clicked_cb link_clicked);
 void gowhatsapp_pidgin_ui_uninit(void);
 gboolean gowhatsapp_pidgin_ui_available(void);
 
-// The room the conversation's text has for a picture, or FALSE if it is not known
-gboolean gowhatsapp_pidgin_picture_room(PurpleConversation *conv, int *width, int *height);
+// Pictures are shown no taller than so many lines of the conversation's text, nor wider than it
+#define GOWHATSAPP_PICTURE_LINES 23
+#define GOWHATSAPP_DEFAULT_LINE_HEIGHT 16 // where the conversation's font is not known yet
+// a picture said to be bigger is not decoded at all
+#define GOWHATSAPP_PICTURE_MAX_PIXELS (100 * 1000 * 1000)
 
-// Writes the picture in the file over the one shown with the image store's id; FALSE if there is none such or the file is no picture
-gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_id, const char *path, const void *data, size_t size, const char *name);
+// The biggest a picture is shown in this conversation
+void gowhatsapp_pidgin_picture_limits(PurpleConversation *conv, int *width, int *height);
+
+// Shrinks a size to fit the limits, keeping its shape; one within them is left as it is
+void gowhatsapp_fit_size(int *width, int *height, int max_width, int max_height);
+
+// Writes the picture in the file, in the size it is shown in, over the one shown with the image store's id; FALSE if there is none such or the file is no picture
+gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_id, const char *path, const char *name);
 
 // A left click on the picture shown with the image store's id calls back with data, which goes with the picture
 gboolean gowhatsapp_pidgin_picture_on_click(PurpleConversation *conv, int image_id, const char *tooltip, gowhatsapp_picture_clicked_cb clicked, gpointer data, GDestroyNotify destroy);

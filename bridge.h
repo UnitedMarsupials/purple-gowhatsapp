@@ -81,7 +81,6 @@ struct gowhatsapp_message {
     uintptr_t download_handle; // a reference to the structure needed for the actual download
     uint32_t width; /// of a picture or video, as sent
     uint32_t height;
-    char hasThumbnail; /// a video has a bigger thumbnail than the one in blob, to be downloaded
     char **variants; /// the forms a medium can be downloaded in, each "key<TAB>description<TAB>sha256"
 };
 typedef struct gowhatsapp_message gowhatsapp_message_t;

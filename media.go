@@ -36,7 +36,6 @@ import (
 // the keys of a message's variants, as the purple part names them in its requests
 const (
 	media_variant_original  = "o" // the file as sent
-	media_variant_thumbnail = "t" // the bigger thumbnail of a video, kept in memory only
 	media_variant_processed = "v" // followed by the index of one of a video's other encodings
 	media_variant_hd        = "h" // the photo or video in HD, sent as a message of its own
 )
@@ -61,7 +60,6 @@ type media_entry struct {
 	media_key  []byte
 	media_type whatsmeow.MediaType
 	original   whatsmeow.DownloadableMessage
-	thumbnail  whatsmeow.DownloadableThumbnail // nil if the message has no thumbnail to download
 	variants   []media_variant
 }
 
@@ -442,18 +440,16 @@ func (handler *Handler) fetch_media(chat string, id string, variant_key string, 
 	}
 	go func() {
 		defer handler.media.end_fetch(fetch_key)
-		path, data, err := handler.fetch_media_now(chat, id, variant_key, local_path, sha256_hex)
+		path, err := handler.fetch_media_now(chat, id, variant_key, local_path, sha256_hex)
 		warning := ""
-		if err == nil && data != nil && !is_thumbnail(data) {
-			err = errors.New("The thumbnail is not a picture.")
-		} else if err == nil && path != "" {
+		if err == nil && path != "" {
 			claimed := ""
 			if variant, ok := handler.media.variant(chat, id, variant_key); ok {
 				claimed = variant.mimetype
 			}
 			warning = type_mismatch(path, claimed)
 		}
-		purple_media_fetched(handler.account, chat, id, variant_key, path, data, warning, err)
+		purple_media_fetched(handler.account, chat, id, variant_key, path, warning, err)
 	}()
 }
 
@@ -524,20 +520,13 @@ func is_thumbnail(data []byte) bool {
 	return detected == "image/jpeg" || detected == "image/png"
 }
 
-func (handler *Handler) fetch_media_now(chat string, id string, variant_key string, local_path string, sha256_hex string) (string, []byte, error) {
+func (handler *Handler) fetch_media_now(chat string, id string, variant_key string, local_path string, sha256_hex string) (string, error) {
 	entry := handler.media.get(chat, id)
 	if entry == nil {
 		if path := downloaded_media.find(sha256_hex, 0); path != "" {
-			return path, nil, nil
+			return path, nil
 		}
-		return "", nil, errors.New("This message's media are no longer known. They are remembered only while Pidgin runs, for the most recent messages.")
-	}
-	if variant_key == media_variant_thumbnail {
-		if entry.thumbnail == nil {
-			return "", nil, errors.New("This message has no thumbnail to download.")
-		}
-		data, err := handler.client.DownloadThumbnail(context.TODO(), entry.thumbnail)
-		return "", data, err
+		return "", errors.New("This message's media are no longer known. They are remembered only while Pidgin runs, for the most recent messages.")
 	}
 	found, ok := handler.media.variant(chat, id, variant_key)
 	// one announced comes in a message of its own, which may be on its way still
@@ -546,22 +535,22 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 		found, ok = handler.media.variant(chat, id, variant_key)
 	}
 	if !ok {
-		return "", nil, fmt.Errorf("This message has no medium %q.", variant_key)
+		return "", fmt.Errorf("This message has no medium %q.", variant_key)
 	}
 	if found.pending {
-		return "", nil, errors.New("The HD version has not arrived.")
+		return "", errors.New("The HD version has not arrived.")
 	}
 	variant := &found
 	hash := hex.EncodeToString(variant.sha256)
 	if path := downloaded_media.find(hash, variant.length); path != "" {
-		return path, nil, nil
+		return path, nil
 	}
 	if local_path == "" {
-		return "", nil, errors.New("No place to save the file was given.")
+		return "", errors.New("No place to save the file was given.")
 	}
 	path, file, err := reserve_path(path_for_variant(local_path, *variant), hash, variant.length)
 	if err != nil {
-		return "", nil, fmt.Errorf("Failed to save the file: %v", err)
+		return "", fmt.Errorf("Failed to save the file: %v", err)
 	}
 	if file != nil {
 		err := handler.download_variant(file, entry, variant)
@@ -572,11 +561,11 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 		if err != nil {
 			// created by this download, so no one else's
 			os.Remove(path)
-			return "", nil, fmt.Errorf("Failed to download: %v", err)
+			return "", fmt.Errorf("Failed to download: %v", err)
 		}
 	}
 	downloaded_media.add(hash, variant.length, path)
-	return path, nil, nil
+	return path, nil
 }
 
 // download_variant writes the variant into the file reserved for it, which the caller closes

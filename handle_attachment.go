@@ -75,13 +75,12 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 		downloadable whatsmeow.DownloadableMessage = nil
 		mimetype                                   = ""
 		// what is shown while the medium itself is not here
-		width     uint32                          = 0
-		height    uint32                          = 0
-		thumbnail []byte                          = nil
-		bigger    whatsmeow.DownloadableThumbnail = nil
-		variants  []media_variant                 = nil
-		kind                                      = ""
-		paired                                    = waE2E.ContextInfo_NOT_PAIRED_MEDIA
+		width     uint32          = 0
+		height    uint32          = 0
+		thumbnail []byte          = nil
+		variants  []media_variant = nil
+		kind                      = ""
+		paired                    = waE2E.ContextInfo_NOT_PAIRED_MEDIA
 	)
 	{
 		im := message.GetImageMessage()
@@ -115,9 +114,6 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			length = vm.GetFileLength()
 			caption = vm.GetCaption()
 			width, height, thumbnail = vm.GetWidth(), vm.GetHeight(), vm.GetJPEGThumbnail()
-			if vm.GetThumbnailDirectPath() != "" {
-				bigger = vm
-			}
 			kind = "VID"
 			variants = video_variants(vm)
 			variants = append(variants, hd_announced(vm.GetContextInfo())...)
@@ -135,9 +131,6 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			length = ptv.GetFileLength()
 			caption = ptv.GetCaption()
 			width, height, thumbnail = ptv.GetWidth(), ptv.GetHeight(), ptv.GetJPEGThumbnail()
-			if ptv.GetThumbnailDirectPath() != "" {
-				bigger = ptv
-			}
 			kind = "PTV"
 			variants = video_variants(ptv)
 		}
@@ -197,6 +190,8 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			mimetype = dm.GetMimetype()
 			length = dm.GetFileLength()
 			caption = dm.GetCaption()
+			// a preview of the document, such as its first page, if the sender's app made one
+			thumbnail = dm.GetJPEGThumbnail()
 			variants = []media_variant{{key: media_variant_original, label: describe(filename+extension, 0, 0, 0, "", length)}}
 		}
 	}
@@ -226,12 +221,11 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			media_key:  downloadable.GetMediaKey(),
 			media_type: whatsmeow.GetMediaType(downloadable),
 			original:   downloadable,
-			thumbnail:  bigger,
 			variants:   variants,
 		})
 		caption = escape_text(caption)
 		purple_handle_attachment(handler.account, chat, source.IsGroup, sender, caption, id, timestamp, data_type, filename, extension, mimetype, hash, length, downloadable,
-			width, height, thumbnail, bigger != nil, variants)
+			width, height, thumbnail, variants)
 	}
 }
 
