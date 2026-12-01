@@ -160,6 +160,13 @@ func gowhatsapp_go_fetch_media(account *PurpleAccount, who *C.char, id *C.char, 
 	handler.fetch_media(chat, message_id, variant_key, C.GoString(local_file_path), C.GoString(sha256_hex))
 }
 
+//export gowhatsapp_go_media_path
+func gowhatsapp_go_media_path(account *PurpleAccount, who *C.char, id *C.char, local_file_path *C.char) {
+	if handler, ok := handlers[account]; ok {
+		handler.media.set_path(C.GoString(who), C.GoString(id), C.GoString(local_file_path))
+	}
+}
+
 //export gowhatsapp_go_delete_handle
 func gowhatsapp_go_delete_handle(download_handle C.uintptr_t) {
 	h := cgo.Handle(download_handle)

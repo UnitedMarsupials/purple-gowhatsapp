@@ -46,6 +46,9 @@ static void (*p_pango_layout_get_pixel_size)(PangoLayout *layout, int *width, in
 static void (*p_gtk_imhtml_insert_html_at_iter)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GtkTextIter *iter);
 static void (*p_gtk_text_buffer_get_iter_at_mark)(GtkTextBuffer *buffer, GtkTextIter *iter, GtkTextMark *mark);
 static gboolean (*p_gtk_text_iter_forward_char)(GtkTextIter *iter);
+static gboolean (*p_gtk_text_iter_forward_lines)(GtkTextIter *iter, gint count);
+static gboolean (*p_gtk_text_iter_forward_to_line_end)(GtkTextIter *iter);
+static gboolean (*p_gtk_text_iter_ends_line)(const GtkTextIter *iter);
 static GtkTextMark *(*p_gtk_text_buffer_create_mark)(GtkTextBuffer *buffer, const gchar *mark_name, const GtkTextIter *where, gboolean left_gravity);
 static GtkTextMark *(*p_gtk_text_buffer_get_mark)(GtkTextBuffer *buffer, const gchar *name);
 
@@ -87,6 +90,9 @@ gboolean gowhatsapp_pidgin_ui_init(gowhatsapp_link_clicked_cb link_clicked) {
         LOOK_UP(self, gtk_imhtml_insert_html_at_iter) &&
         LOOK_UP(self, gtk_text_buffer_get_iter_at_mark) &&
         LOOK_UP(self, gtk_text_iter_forward_char) &&
+        LOOK_UP(self, gtk_text_iter_forward_lines) &&
+        LOOK_UP(self, gtk_text_iter_forward_to_line_end) &&
+        LOOK_UP(self, gtk_text_iter_ends_line) &&
         LOOK_UP(self, gtk_text_buffer_create_mark) &&
         LOOK_UP(self, gtk_text_buffer_get_mark);
     g_module_close(self);
@@ -179,7 +185,7 @@ static char *mark_name_with(const char *mark_name, const char *end) {
 
 static void insert_marked(GtkIMHtml *imhtml, GtkTextIter *at, const char *html, const char *mark_name);
 
-gboolean gowhatsapp_pidgin_insert_after_picture(PurpleConversation *conv, int image_id, const char *html, const char *mark_name) {
+gboolean gowhatsapp_pidgin_insert_after_picture(PurpleConversation *conv, int image_id, int lines, const char *html, const char *mark_name) {
     GtkIMHtml *imhtml = get_imhtml(conv);
     struct scalable_data *sd = imhtml ? find_scalable(imhtml, image_id) : NULL;
     if (sd == NULL || sd->mark == NULL) {
@@ -189,6 +195,13 @@ gboolean gowhatsapp_pidgin_insert_after_picture(PurpleConversation *conv, int im
     // GtkIMHtml's mark is right before the picture
     p_gtk_text_buffer_get_iter_at_mark(imhtml->text_buffer, &iter, sd->mark);
     p_gtk_text_iter_forward_char(&iter);
+    if (lines > 0) {
+        // to the end of the last of the lines below the picture
+        p_gtk_text_iter_forward_lines(&iter, lines);
+        if (!p_gtk_text_iter_ends_line(&iter)) {
+            p_gtk_text_iter_forward_to_line_end(&iter);
+        }
+    }
     insert_marked(imhtml, &iter, html, mark_name);
     return TRUE;
 }
@@ -255,7 +268,7 @@ static gboolean shown_size(PurpleConversation *conv, int width, int height, int 
     *shown_height = height;
     gowhatsapp_fit_size(shown_width, shown_height, max_width, max_height);
     return width > 0 && height > 0 &&
-        width / *shown_width <= GOWHATSAPP_PICTURE_SHRINK_MAX && height / *shown_height <= GOWHATSAPP_PICTURE_SHRINK_MAX;
+        (gint64)width <= (gint64)*shown_width * GOWHATSAPP_PICTURE_SHRINK_MAX && (gint64)height <= (gint64)*shown_height * GOWHATSAPP_PICTURE_SHRINK_MAX;
 }
 
 static gboolean load_picture(PurpleConversation *conv, const char *path, GdkPixbuf **still, GdkPixbufAnimation **animation) {
@@ -408,7 +421,7 @@ void gowhatsapp_pidgin_picture_set_tooltip(PurpleConversation *conv, int image_i
 #else
 // built without Pidgin's headers
 
-gboolean gowhatsapp_pidgin_insert_after_picture(PurpleConversation *conv, int image_id, const char *html, const char *mark_name) {
+gboolean gowhatsapp_pidgin_insert_after_picture(PurpleConversation *conv, int image_id, int lines, const char *html, const char *mark_name) {
     return FALSE;
 }
 

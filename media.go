@@ -115,6 +115,7 @@ type media_entry struct {
 	original   whatsmeow.DownloadableMessage
 	cover      *media_cover // nil if there is none to download
 	variants   []media_variant
+	local_path string // where the medium is saved, as the front-end says
 }
 
 // so many media are remembered for each account before the oldest are forgotten
@@ -153,6 +154,24 @@ func (store *media_store) get(chat string, id string) *media_entry {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	return store.entries[media_entry_key(chat, id)]
+}
+
+// set_path remembers where the medium is saved, for links followed when the front-end no longer says it
+func (store *media_store) set_path(chat string, id string, path string) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	if entry := store.entries[media_entry_key(chat, id)]; entry != nil {
+		entry.local_path = path
+	}
+}
+
+func (store *media_store) path(chat string, id string) string {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	if entry := store.entries[media_entry_key(chat, id)]; entry != nil {
+		return entry.local_path
+	}
+	return ""
 }
 
 // variant gives a copy of one of the message's variants, as fetches run while others are added
@@ -386,6 +405,12 @@ func media_file_name(kind string, caption string, id string, timestamp time.Time
 			}
 			caption = strings.TrimRightFunc(cut, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsPunct(r) })
 		}
+		// a file's name may have 255 bytes: room is left for the date, a size, a number and the extension
+		const max_bytes = 191
+		for len(caption) > max_bytes {
+			_, size := utf8.DecodeLastRuneInString(caption)
+			caption = caption[:len(caption)-size]
+		}
 		return sanitize_file_name(fmt.Sprintf("%s %s", caption, date.Format("2006-01-02")))
 	}
 	return sanitize_file_name(fmt.Sprintf("%s-%s-%s", kind, date.Format("20060102"), id))
@@ -541,7 +566,8 @@ func media_family(mimetype string) string {
 // the families http.DetectContentType recognises: a file said to be one of them must be found to be it
 var detected_families = map[string]bool{
 	"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true, "image/bmp": true,
-	"application/pdf": true, "mp4": true, "webm": true, "ogg": true, "wav": true, "audio/mpeg": true,
+	// not audio/mpeg: Go recognises an MP3 by an ID3 tag only, which many have not
+	"application/pdf": true, "mp4": true, "webm": true, "ogg": true, "wav": true,
 	"zip": true, "application/x-gzip": true, "application/x-rar-compressed": true, "video/avi": true,
 }
 
@@ -626,6 +652,9 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 	hash := hex.EncodeToString(variant.sha256)
 	if path := downloaded_media.find(hash, variant.length); path != "" {
 		return path, variant.mimetype, nil
+	}
+	if local_path == "" {
+		local_path = handler.media.path(chat, id)
 	}
 	if local_path == "" {
 		return "", "", errors.New("No place to save the file was given.")

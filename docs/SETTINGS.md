@@ -60,7 +60,7 @@
   Note: File transfers for group chats are supported since libpurple 2.14.0.
 
 * `attachment-path-template` string  
-  This is a template for specifying a path to a local file-name. Setting this to a non-empty value will enable the automated downloader which stores attachments immediately, completely bypassing libpurple's file transfer mechanism. This can be useful for message bridges with limited resources. Also it can help with maintaining the order of messages. Sub-directories will be created as needed. Profile pictures will be stored in the contact's directory.
+  This is a template for specifying a path to a local file-name. In Pidgin, it only sets where media are stored; `download-media-automatically` decides when they are downloaded. In other front-ends, setting this to a non-empty value will enable the automated downloader which stores attachments immediately, completely bypassing libpurple's file transfer mechanism. This can be useful for message bridges with limited resources. Also it can help with maintaining the order of messages. Sub-directories will be created as needed. Profile pictures will be stored in the contact's directory.
 
   Default value is the empty string.
 

@@ -46,8 +46,8 @@ gboolean gowhatsapp_pidgin_replace_picture_pixbuf(PurpleConversation *conv, int 
 // A left click on the picture shown with the image store's id calls back with data, which goes with the picture, or is destroyed at once if there is none
 gboolean gowhatsapp_pidgin_picture_on_click(PurpleConversation *conv, int image_id, const char *tooltip, gowhatsapp_picture_clicked_cb clicked, gpointer data, GDestroyNotify destroy);
 
-// Inserts html right after the picture shown with the image store's id, between marks of the name given, for replacing it later
-gboolean gowhatsapp_pidgin_insert_after_picture(PurpleConversation *conv, int image_id, const char *html, const char *mark_name);
+// Inserts html after the picture shown with the image store's id and so many lines below it, between marks of the name given, for replacing it later
+gboolean gowhatsapp_pidgin_insert_after_picture(PurpleConversation *conv, int image_id, int lines, const char *html, const char *mark_name);
 
 // Inserts html right after what was inserted between the marks of the first name, between marks of the second
 gboolean gowhatsapp_pidgin_insert_after_marked(PurpleConversation *conv, const char *after_mark_name, const char *html, const char *mark_name);

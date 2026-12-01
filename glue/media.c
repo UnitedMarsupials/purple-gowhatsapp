@@ -71,6 +71,7 @@ typedef struct {
     char *log_who_always; // the chat's member who sent the message, or the contact, for logging links added later
     gboolean sent; // the message is ours, sent from another device
     char *followups_mark; // marks where the links of other forms, come later, end
+    int links; // the message's own links, each on a line of its own below the picture
     PurpleMessageFlags log_flags;
 } media_item;
 
@@ -475,6 +476,10 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
         template = GOWHATSAPP_MEDIA_PATH_TEMPLATE_DEFAULT;
     }
     item->path = gowhatsapp_attachment_fill_template(template, gwamsg->timestamp, gwamsg->hash_hex, gwamsg->filename, gwamsg->extension, gwamsg->remoteJid, gwamsg->senderJid, chat_alias, buddy_alias, gwamsg->messageId, item->flags);
+    if (item->path != NULL) {
+        // for a later form's link, should it be followed after the conversation is closed
+        gowhatsapp_go_media_path(account, gwamsg->remoteJid, gwamsg->messageId, item->path);
+    }
 
     gboolean picture = item->type == gowhatsapp_attachment_type_image || item->type == gowhatsapp_attachment_type_sticker;
     if (purple_strequal(purple_account_get_string(account, GOWHATSAPP_HANDLE_IMAGES_OPTION, GOWHATSAPP_HANDLE_IMAGES_CHOICE_BOTH), GOWHATSAPP_HANDLE_IMAGES_CHOICE_ATTACHMENT)) {
@@ -508,6 +513,7 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
             }
             g_string_append(html, link);
             g_free(link);
+            item->links++;
         }
         g_strfreev(fields);
     }
@@ -715,7 +721,7 @@ void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
     char *mark = g_strdup_printf("gowhatsapp-form-%s-%s", item->id, fields[0]);
     gboolean shown = conv != NULL && (item->followups_mark
         ? gowhatsapp_pidgin_insert_after_marked(conv, item->followups_mark, html, mark)
-        : gowhatsapp_pidgin_insert_after_picture(conv, item->standin_id, html, mark));
+        : gowhatsapp_pidgin_insert_after_picture(conv, item->standin_id, item->links, html, mark));
     if (shown) {
         g_free(item->followups_mark);
         item->followups_mark = g_strdup(mark);
@@ -729,7 +735,9 @@ void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
         downloads_media(item->account, item->chat, item->isGroup)) {
         fetch_item(item, fields[0], FETCH_SHOW);
     }
-    if (item->log_pending) {
+    if (!shown) {
+        // logged as it was said, on its own
+    } else if (item->log_pending) {
         // logged with the message, once its picture is here
         // after the links before it, as it is shown
         char *links = g_strconcat(item->log_links ? item->log_links : "", html, NULL);
