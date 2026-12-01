@@ -215,20 +215,38 @@ static void picture_clicked(gpointer data) {
 
 /*
  * A link to one variant of a message's medium:
- * whatsmeow://<account>/<chat>/<message id>/<variant>/<sha256>
- * The hash finds a file downloaded before the plug-in was last started.
+ * whatsmeow://<account>/<chat>/<message id>/<variant>/<sha256>/<file name>
+ * The hash finds a file downloaded before the plug-in was last started. The file's name is only
+ * for whoever looks at the link, or copies it: it is not needed to find the file.
  */
-static char *make_link(PurpleAccount *account, const char *chat, const char *id, const char *variant, const char *sha256_hex, const char *label) {
+static char *make_link(PurpleAccount *account, const char *chat, const char *id, const char *variant, const char *sha256_hex, const char *label, const char *file_name) {
     char *escaped_account = g_uri_escape_string(purple_account_get_username(account), NULL, FALSE);
     char *escaped_chat = g_uri_escape_string(chat, NULL, FALSE);
     char *escaped_id = g_uri_escape_string(id, NULL, FALSE);
+    char *escaped_name = g_uri_escape_string(file_name ? file_name : "", NULL, TRUE);
     char *escaped_label = g_markup_escape_text(label, -1);
-    char *link = g_strdup_printf("<a href=\"%s%s/%s/%s/%s/%s\">%s</a>", GOWHATSAPP_MEDIA_LINK_SCHEME, escaped_account, escaped_chat, escaped_id, variant, sha256_hex ? sha256_hex : "", escaped_label);
+    char *link = g_strdup_printf("<a href=\"%s%s/%s/%s/%s/%s/%s\">%s</a>", GOWHATSAPP_MEDIA_LINK_SCHEME, escaped_account, escaped_chat, escaped_id, variant, sha256_hex ? sha256_hex : "", escaped_name, escaped_label);
     g_free(escaped_account);
     g_free(escaped_chat);
     g_free(escaped_id);
+    g_free(escaped_name);
     g_free(escaped_label);
     return link;
+}
+
+/*
+ * The name a form of the medium is saved under, as far as it is known before: the medium's, with
+ * what tells the form apart (its size) before the extension. One taken already gets " (2)" too.
+ */
+static char *form_file_name(const char *path, const char *addition) {
+    char *base = g_path_get_basename(path ? path : "");
+    if (addition == NULL || addition[0] == '\0') {
+        return base;
+    }
+    const char *dot = strrchr(base, '.');
+    char *name = dot ? g_strdup_printf("%.*s%s%s", (int)(dot - base), base, addition, dot) : g_strconcat(base, addition, NULL);
+    g_free(base);
+    return name;
 }
 
 static void media_link_clicked(const char *url) {
@@ -471,9 +489,11 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     gwamsg->blob = NULL;
     // links: each form of the medium, as sent, whether shown or not
     for (char **variant = gwamsg->variants; variant != NULL && *variant != NULL; variant++) {
-        gchar **fields = g_strsplit(*variant, "\t", 4);
+        gchar **fields = g_strsplit(*variant, "\t", 5);
         if (g_strv_length(fields) >= 3) {
-            char *link = make_link(account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1]);
+            char *name = form_file_name(item->path, fields[3] ? fields[4] : NULL);
+            char *link = make_link(account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1], name);
+            g_free(name);
             if (html->len > 0) {
                 g_string_append(html, "<br>");
             }
@@ -638,7 +658,7 @@ static void log_line(media_item *item, PurpleConversation *conv, const char *htm
  * shown, the link is said on its own. Nothing else is done, and nothing waits for such forms.
  */
 void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
-    gchar **fields = gwamsg->variants && gwamsg->variants[0] ? g_strsplit(gwamsg->variants[0], "\t", 4) : NULL;
+    gchar **fields = gwamsg->variants && gwamsg->variants[0] ? g_strsplit(gwamsg->variants[0], "\t", 5) : NULL;
     media_item *item = find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
     if (fields == NULL || g_strv_length(fields) < 3 || item == NULL) {
         // whether the chat is a group is not known without the message: an IM opened for a group would not work
@@ -646,7 +666,9 @@ void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
         g_strfreev(fields);
         return;
     }
-    char *link = make_link(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1]);
+    char *name = form_file_name(item->path, fields[3] ? fields[4] : NULL);
+    char *link = make_link(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1], name);
+    g_free(name);
     char *html = g_strconcat("<br>", link, NULL);
     PurpleConversation *conv = find_conversation(item->account, item->chat, item->isGroup);
     char *mark = g_strdup_printf("gowhatsapp-form-%s-%s", item->id, fields[0]);
