@@ -61,7 +61,8 @@ caption, from the phone.
 * The message shows at once: a blurred stand-in, of the size the photo is shown in (no taller than
   23 lines of the conversation's text, nor wider than it), then the
   caption. Nothing waits for the download.
-* The photo takes the stand-in's place when it is here; what is below it does not move.
+* The photo takes the stand-in's place when it is here; what is below it does not move. Below
+  it, a link gives the photo as sent, with its size: "Photo: 2048×1536, 256 kB".
 * Log: `Fetching medium o`, then `recieved media` with the file's path: named after the
   caption's first words and the date, in the template's directory or the default one.
 * Pointing at the photo says "Click to open the picture"; a click opens it in the desktop's

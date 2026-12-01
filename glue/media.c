@@ -481,7 +481,7 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     }
     g_free(gwamsg->blob);
     gwamsg->blob = NULL;
-    // links: each form of a video, a file, or a picture not shown or not downloaded yet;
+    // links: each form of the medium, as sent, whether shown or not;
     // the one to an HD version goes after the picture, to be written over once it is here
     char *hd_link = NULL;
     for (char **variant = gwamsg->variants; variant != NULL && *variant != NULL; variant++) {
@@ -489,7 +489,8 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
         if (g_strv_length(fields) == 3 && purple_strequal(fields[0], VARIANT_HD) && item->standin_id) {
             g_free(hd_link);
             hd_link = make_link(account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1]);
-        } else if (g_strv_length(fields) == 3 && (!picture || !automatic || !item->standin_id || purple_strequal(fields[0], VARIANT_HD))) {
+        } else if (g_strv_length(fields) == 3) {
+            // every form, also one shown: the links give them as sent
             char *link = make_link(account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1]);
             if (html->len > 0) {
                 g_string_append(html, "<br>");
