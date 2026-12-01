@@ -94,7 +94,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			caption = im.GetCaption()
 			width, height, thumbnail = im.GetWidth(), im.GetHeight(), im.GetJPEGThumbnail()
 			kind = "IMG"
-			variants = []media_variant{{key: media_variant_original, label: describe("", width, height, 0, "", length)}}
+			variants = []media_variant{{key: media_variant_original, label: describe("", mimetype, width, height, 0, "", length)}}
 		}
 	}
 	{
@@ -142,7 +142,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			if am.GetPTT() {
 				kind = "PTT"
 			}
-			variants = []media_variant{{key: media_variant_original, label: describe("", 0, 0, am.GetSeconds(), "", length)}}
+			variants = []media_variant{{key: media_variant_original, label: describe("", mimetype, 0, 0, am.GetSeconds(), "", length)}}
 		}
 	}
 	{
@@ -156,7 +156,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			length = sm.GetFileLength()
 			width, height, thumbnail = sm.GetWidth(), sm.GetHeight(), sm.GetPngThumbnail()
 			kind = "STK"
-			variants = []media_variant{{key: media_variant_original, label: describe("", width, height, 0, "", length)}}
+			variants = []media_variant{{key: media_variant_original, label: describe("", mimetype, width, height, 0, "", length)}}
 		}
 	}
 	{
@@ -185,7 +185,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			// a preview of the document, such as its first page, if the sender's app made one
 			thumbnail = dm.GetJPEGThumbnail()
 			cover = document_cover(dm)
-			variants = []media_variant{{key: media_variant_original, label: describe(filename+extension, 0, 0, 0, "", length)}}
+			variants = []media_variant{{key: media_variant_original, label: describe(filename+extension, mimetype, 0, 0, 0, "", length)}}
 		}
 	}
 	if data_type != C.gowhatsapp_attachment_type_none {

@@ -407,9 +407,16 @@ func format_duration(seconds uint32) string {
 	return fmt.Sprintf("%d s", seconds)
 }
 
-// describe joins what is known of a medium into the text of its link
-func describe(what string, width uint32, height uint32, seconds uint32, extra string, length uint64) string {
+// describe joins what the message says of a medium into the text of its link: its kind of form,
+// if any, its MIME type, without parameters, its size, length, bit rate, and file size
+func describe(what string, mimetype string, width uint32, height uint32, seconds uint32, extra string, length uint64) string {
 	parts := []string{}
+	if what != "" {
+		parts = append(parts, what)
+	}
+	if base := strings.TrimSpace(strings.SplitN(mimetype, ";", 2)[0]); base != "" {
+		parts = append(parts, base)
+	}
 	if width > 0 && height > 0 {
 		parts = append(parts, fmt.Sprintf("%d×%d", width, height))
 	}
@@ -422,22 +429,17 @@ func describe(what string, width uint32, height uint32, seconds uint32, extra st
 	if length > 0 {
 		parts = append(parts, format_size(length))
 	}
-	switch {
-	case len(parts) == 0 && what == "":
+	if len(parts) == 0 {
 		return "Download"
-	case len(parts) == 0:
-		return what
-	case what == "":
-		return strings.Join(parts, ", ")
 	}
-	return what + ": " + strings.Join(parts, ", ")
+	return strings.Join(parts, ", ")
 }
 
 // video_variants lists a video as sent and the other encodings WhatsApp made of it
 func video_variants(vm *waE2E.VideoMessage) []media_variant {
 	variants := []media_variant{{
 		key:         media_variant_original,
-		label:       describe("", vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength()),
+		label:       describe("", vm.GetMimetype(), vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength()),
 		direct_path: vm.GetDirectPath(),
 		sha256:      vm.GetFileSHA256(),
 		enc_sha256:  vm.GetFileEncSHA256(),
@@ -457,7 +459,7 @@ func video_variants(vm *waE2E.VideoMessage) []media_variant {
 		}
 		variants = append(variants, media_variant{
 			key:         fmt.Sprintf("%s%d", media_variant_processed, i),
-			label:       describe("", processed.GetWidth(), processed.GetHeight(), vm.GetSeconds(), bitrate, processed.GetFileLength()),
+			label:       describe("", vm.GetMimetype(), processed.GetWidth(), processed.GetHeight(), vm.GetSeconds(), bitrate, processed.GetFileLength()),
 			direct_path: processed.GetDirectPath(),
 			sha256:      processed.GetFileSHA256(),
 			length:      processed.GetFileLength(),
@@ -682,22 +684,22 @@ func associated_medium(child *waE2E.Message, key string, label string) *media_va
 	variant := media_variant{key: key, extension: " (" + sanitize_file_name(label) + ")"}
 	if im := child.GetImageMessage(); im != nil {
 		variant.downloadable, variant.mimetype = im, im.GetMimetype()
-		variant.label = describe(label, im.GetWidth(), im.GetHeight(), 0, "", im.GetFileLength())
+		variant.label = describe(label, im.GetMimetype(), im.GetWidth(), im.GetHeight(), 0, "", im.GetFileLength())
 	} else if vm := child.GetVideoMessage(); vm != nil {
 		variant.downloadable, variant.mimetype = vm, vm.GetMimetype()
-		variant.label = describe(label, vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength())
+		variant.label = describe(label, vm.GetMimetype(), vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength())
 	} else if vm := child.GetPtvMessage(); vm != nil {
 		variant.downloadable, variant.mimetype = vm, vm.GetMimetype()
-		variant.label = describe(label, vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength())
+		variant.label = describe(label, vm.GetMimetype(), vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength())
 	} else if am := child.GetAudioMessage(); am != nil {
 		variant.downloadable, variant.mimetype = am, am.GetMimetype()
-		variant.label = describe(label, 0, 0, am.GetSeconds(), "", am.GetFileLength())
+		variant.label = describe(label, am.GetMimetype(), 0, 0, am.GetSeconds(), "", am.GetFileLength())
 	} else if sm := child.GetStickerMessage(); sm != nil {
 		variant.downloadable, variant.mimetype = sm, sm.GetMimetype()
-		variant.label = describe(label, sm.GetWidth(), sm.GetHeight(), 0, "", sm.GetFileLength())
+		variant.label = describe(label, sm.GetMimetype(), sm.GetWidth(), sm.GetHeight(), 0, "", sm.GetFileLength())
 	} else if dm := child.GetDocumentMessage(); dm != nil {
 		variant.downloadable, variant.mimetype = dm, dm.GetMimetype()
-		variant.label = describe(label+" "+dm.GetFileName(), 0, 0, 0, "", dm.GetFileLength())
+		variant.label = describe(label+", "+dm.GetFileName(), dm.GetMimetype(), 0, 0, 0, "", dm.GetFileLength())
 	} else {
 		return nil
 	}

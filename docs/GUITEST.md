@@ -62,8 +62,8 @@ caption, from the phone.
   23 lines of the conversation's text, nor wider than it), then the
   caption. Nothing waits for the download.
 * The photo takes the stand-in's place when it is here; what is below it does not move. Below
-  it, a link gives the photo as sent, saying only what the message says of it: "2048×1536, 256
-  kB".
+  it, a link gives the photo as sent, saying only what the message says of it: "image/jpeg,
+  2048×1536, 256 kB".
 * Log: `Fetching medium o`, then `recieved media` with the file's path: named after the
   caption's first words and the date, in the template's directory or the default one.
 * Pointing at the photo says "Click to open the picture"; a click opens it in the desktop's
@@ -107,7 +107,7 @@ Send the group a video recorded on the phone, in HD if the phone offers it, and 
 older video.
 
 * Each shows at once with its cover as a stand-in, and a link for each form it can be had in:
-  its size, length and file size ("768×576, 36 s, 6.3 MB"), and, where WhatsApp made other
+  its size, length and file size ("video/mp4, 768×576, 36 s, 6.3 MB"), and, where WhatsApp made other
   encodings, one for each, with its bit rate too. A forwarded video often has the first only. One
   sent in HD has two: see P10.
 * Clicking a link, or the cover, downloads that form, with no dialog asking where, and opens it in
@@ -130,7 +130,8 @@ Send the group a still sticker and an animated one, the same animated one twice.
 
 Send the group a voice message and a PDF.
 
-* Each is a link: the recording's length and size ("12 s, 30 kB"), the PDF's name and size.
+* Each is a link: the recording's type, length and size ("audio/ogg, 12 s, 30 kB"), the PDF's
+  name, type and size.
 * Clicking one downloads it and opens it in the desktop's program for it.
 
 ### P7. Media from before a restart
@@ -164,7 +165,8 @@ button, shown for pictures bigger than standard quality).
 * The message shows at once, the picture in standard quality, as without HD, with its link.
   Nothing is said of an HD version to come, even if the message says one will.
 * A moment later, as the HD one's own message comes (`recieved media_variant`), a link to it is
-  added under the picture: "HD: 4032×3024, 3.1 MB", the kind its message declares, and its size.
+  added under the picture: "HD, image/jpeg, 4032×3024, 3.1 MB": the kind its message declares, its
+  type and its size.
   Nothing is downloaded for it. A second such message (another kind, as `ORIGINAL` or `HEVC`)
   adds its link after the first.
 * The log has the message, and then the added link on a line of its own, "For an earlier
