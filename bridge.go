@@ -154,7 +154,7 @@ func gowhatsapp_go_fetch_media(account *PurpleAccount, who *C.char, id *C.char, 
 	chat, message_id, variant_key := C.GoString(who), C.GoString(id), C.GoString(variant)
 	handler, ok := handlers[account]
 	if !ok {
-		purple_media_fetched(account, chat, message_id, variant_key, "", nil, errors.New("Not connected."))
+		purple_media_fetched(account, chat, message_id, variant_key, "", nil, "", errors.New("Not connected."))
 		return
 	}
 	handler.fetch_media(chat, message_id, variant_key, C.GoString(local_file_path), C.GoString(sha256_hex))
@@ -534,7 +534,7 @@ func purple_media_variant(account *PurpleAccount, remoteJid string, id string, v
 /*
  * Tells purple the outcome of fetching a medium: where its file is, or its data, or why it failed.
  */
-func purple_media_fetched(account *PurpleAccount, remoteJid string, id string, variant string, path string, data []byte, err error) {
+func purple_media_fetched(account *PurpleAccount, remoteJid string, id string, variant string, path string, data []byte, warning string, err error) {
 	cmessage := C.struct_gowhatsapp_message{
 		account:   account,
 		msgtype:   C.char(C.gowhatsapp_message_type_media),
@@ -547,6 +547,10 @@ func purple_media_fetched(account *PurpleAccount, remoteJid string, id string, v
 		cmessage.text = C.CString(err.Error())
 	} else {
 		cmessage.text = C.CString(path)
+	}
+	if warning != "" {
+		// why the file is neither shown nor opened
+		cmessage.name = C.CString(warning)
 	}
 	if len(data) > 0 {
 		cmessage.blob = C.CBytes(data)

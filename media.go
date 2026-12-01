@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -52,6 +53,8 @@ type media_variant struct {
 	downloadable whatsmeow.DownloadableMessage
 	// announced by the first message, not here yet
 	pending bool
+	// what its sender says it is
+	mimetype string
 }
 
 type media_entry struct {
@@ -411,6 +414,7 @@ func video_variants(vm *waE2E.VideoMessage) []media_variant {
 			sha256:      processed.GetFileSHA256(),
 			length:      processed.GetFileLength(),
 			extension:   fmt.Sprintf(" (%s %dp)", quality, processed.GetHeight()),
+			mimetype:    vm.GetMimetype(),
 		})
 	}
 	return variants
@@ -439,8 +443,85 @@ func (handler *Handler) fetch_media(chat string, id string, variant_key string, 
 	go func() {
 		defer handler.media.end_fetch(fetch_key)
 		path, data, err := handler.fetch_media_now(chat, id, variant_key, local_path, sha256_hex)
-		purple_media_fetched(handler.account, chat, id, variant_key, path, data, err)
+		warning := ""
+		if err == nil && data != nil && !is_thumbnail(data) {
+			err = errors.New("The thumbnail is not a picture.")
+		} else if err == nil && path != "" {
+			claimed := ""
+			if variant, ok := handler.media.variant(chat, id, variant_key); ok {
+				claimed = variant.mimetype
+			}
+			warning = type_mismatch(path, claimed)
+		}
+		purple_media_fetched(handler.account, chat, id, variant_key, path, data, warning, err)
 	}()
+}
+
+/*
+ * What a medium is, its sender's app says: WhatsApp's servers never see it unencrypted.
+ * A file whose start Go recognises as something else is neither shown nor opened.
+ * One Go does not recognise is taken to be what its sender says.
+ */
+
+// media_family names the kind of a MIME type, so that types meaning the same compare equal
+func media_family(mimetype string) string {
+	base := strings.ToLower(strings.TrimSpace(strings.SplitN(mimetype, ";", 2)[0]))
+	switch {
+	case base == "image/jpg":
+		return "image/jpeg"
+	case base == "audio/mp4" || base == "audio/x-m4a" || base == "audio/m4a" || base == "video/mp4":
+		return "mp4"
+	case base == "audio/ogg" || base == "video/ogg" || base == "application/ogg" || base == "audio/opus":
+		return "ogg"
+	case base == "audio/webm" || base == "video/webm":
+		return "webm"
+	case base == "audio/wav" || base == "audio/wave" || base == "audio/x-wav":
+		return "wav"
+	case base == "application/zip" || base == "application/x-zip-compressed" || strings.HasSuffix(base, "+zip") ||
+		strings.Contains(base, "openxmlformats") || strings.Contains(base, "opendocument") || strings.Contains(base, "epub"):
+		// documents of office suites and e-books are ZIP archives
+		return "zip"
+	}
+	return base
+}
+
+// the families http.DetectContentType recognises: a file said to be one of them must be found to be it
+var detected_families = map[string]bool{
+	"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true, "image/bmp": true,
+	"application/pdf": true, "mp4": true, "webm": true, "ogg": true, "wav": true, "audio/mpeg": true,
+	"zip": true, "application/x-gzip": true, "application/x-rar-compressed": true, "video/avi": true,
+}
+
+// type_mismatch says how the file is not what its sender says; empty if it is, or if Go cannot tell
+func type_mismatch(path string, claimed string) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return err.Error()
+	}
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(file, head)
+	file.Close()
+	detected_type := http.DetectContentType(head[:n])
+	detected := media_family(detected_type)
+	expected := media_family(claimed)
+	switch {
+	case expected == "" || expected == detected:
+		return ""
+	case detected == "application/octet-stream":
+		if !detected_families[expected] {
+			return ""
+		}
+		return fmt.Sprintf("Its sender says it is %s, but it is not.", claimed)
+	case detected == "text/plain" && !detected_families[expected]:
+		return ""
+	}
+	return fmt.Sprintf("Its sender says it is %s, but it is %s.", claimed, strings.SplitN(detected_type, ";", 2)[0])
+}
+
+// is_thumbnail tells whether a thumbnail is the JPEG or PNG thumbnails are
+func is_thumbnail(data []byte) bool {
+	detected := http.DetectContentType(data)
+	return detected == "image/jpeg" || detected == "image/png"
 }
 
 func (handler *Handler) fetch_media_now(chat string, id string, variant_key string, local_path string, sha256_hex string) (string, []byte, error) {
@@ -564,6 +645,7 @@ func (handler *Handler) handle_associated_media(message *waE2E.Message, child *w
 			length:       im.GetFileLength(),
 			extension:    " (HD)",
 			downloadable: im,
+			mimetype:     im.GetMimetype(),
 		}
 	case waE2E.MessageAssociation_HD_VIDEO_DUAL_UPLOAD, waE2E.MessageAssociation_STREAMED_HD_VIDEO_DUAL_UPLOAD:
 		vm := child.GetVideoMessage()
@@ -577,6 +659,7 @@ func (handler *Handler) handle_associated_media(message *waE2E.Message, child *w
 			length:       vm.GetFileLength(),
 			extension:    " (HD)",
 			downloadable: vm,
+			mimetype:     vm.GetMimetype(),
 		}
 	}
 	if variant.downloadable == nil {

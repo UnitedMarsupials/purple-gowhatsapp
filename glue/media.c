@@ -585,6 +585,21 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
         }
         #endif
     }
+    if (gwamsg->name && gwamsg->name[0]) {
+        // not what its sender says it is: neither shown nor opened, but left for whoever wants to look at it
+        purple_debug_warning(GOWHATSAPP_NAME, "Medium %s of message %s, %s, is not shown: %s\n", variant, gwamsg->messageId, path, gwamsg->name);
+        if (item != NULL && item->waits_picture && (what & FETCH_SHOW)) {
+            item->waits_picture = FALSE;
+            try_log(item);
+        }
+        if (what & FETCH_ASKED) {
+            char *reason = g_strdup_printf("%s\n\nThe file is %s", gwamsg->name, path);
+            purple_notify_warning(NULL, "WhatsApp", "The file was not opened", reason);
+            g_free(reason);
+        }
+        g_free(gwamsg->blob);
+        return;
+    }
     if ((what & FETCH_SHOW) && item != NULL && item->standin_id && !item->shown) {
         PurpleConversation *conv = find_conversation(item->account, item->chat, item->isGroup);
         gboolean replaced = gowhatsapp_pidgin_replace_picture(conv, item->standin_id, path, gwamsg->blob, gwamsg->blobsize, item->name);

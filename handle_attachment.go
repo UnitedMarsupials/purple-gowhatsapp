@@ -212,6 +212,13 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 				variants[i].sha256 = downloadable.GetFileSHA256()
 				variants[i].length = length
 			}
+			if variants[i].mimetype == "" {
+				variants[i].mimetype = mimetype
+			}
+		}
+		if !is_thumbnail(thumbnail) {
+			// no picture, whatever its sender says: the stand-in is a box
+			thumbnail = nil
 		}
 		chat := source.Chat.ToNonAD().String()
 		sender := source.Sender.ToNonAD().String()
