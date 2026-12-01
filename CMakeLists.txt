@@ -34,6 +34,21 @@ if (NOT "${OPUSFILE_FOUND}")
     endif()
 endif()
 
+# magic(3), which identify_magic.go asks what media's files are, by their contents; Windows has
+# none, and the mimetype module does it there (identify_mimetype.go)
+if (NOT WIN32)
+    if (${PKG_CONFIG_FOUND})
+        pkg_check_modules(MAGIC libmagic)
+    endif()
+    if (NOT "${MAGIC_FOUND}")
+        find_path(MAGIC_INCLUDE_DIRS magic.h)
+        find_library(MAGIC_LINK_LIBRARIES magic)
+    endif()
+    if (NOT MAGIC_LINK_LIBRARIES)
+        message(FATAL_ERROR "magic(3) is needed: install libmagic (file) with its headers.")
+    endif()
+endif()
+
 set(Purple_DIR "scripts/purple-cmake" CACHE PATH "Where to find purple-config.cmake")
 find_package(Purple REQUIRED)
 
@@ -45,6 +60,7 @@ message(STATUS "PURPLE_DATA_DIR: ${PURPLE_DATA_DIR}")
 message(STATUS "PIXBUF_INCLUDE_DIRS: ${PIXBUF_INCLUDE_DIRS}") # might be supplied by either PkgConfig or Purple on win32
 message(STATUS "OPUSFILE_INCLUDE_DIRS: ${OPUSFILE_INCLUDE_DIRS}")
 message(STATUS "OPUSFILE_LINK_LIBRARIES: ${OPUSFILE_LINK_LIBRARIES}")
+message(STATUS "MAGIC_LINK_LIBRARIES: ${MAGIC_LINK_LIBRARIES}")
 
 # read version string from file
 file(READ "${CMAKE_SOURCE_DIR}/VERSION" VERSION)

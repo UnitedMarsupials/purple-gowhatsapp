@@ -89,7 +89,3 @@ func identify(path string, data []byte) (string, string) {
 	return mimetype, description
 }
 
-
-// mark_downloaded marks a file as come from the Internet, where the system keeps such marks
-func mark_downloaded(path string) {
-}

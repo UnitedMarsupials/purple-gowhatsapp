@@ -662,7 +662,7 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 		}
 	}
 	if file != nil {
-		mark_downloaded(path)
+		mark_downloaded(path, media_origin(entry.sender))
 	}
 	downloaded_media.add(hash, variant.length, path)
 	return path, variant.mimetype, file != nil, nil

@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/util/hkdfutil"
 )
 
@@ -190,6 +192,23 @@ func inspect_file(path string, claimed string) verdict {
 	inspected_files.verdicts[key] = result
 	inspected_files.Unlock()
 	return result
+}
+
+/*
+ * A file downloaded is marked as come from elsewhere, as the system has such marks (see the
+ * mark_*.go files): the Mark of the Web on Windows, the quarantine on macOS, freedesktop.org's
+ * attributes elsewhere, which say who it came from: its sender, by WhatsApp's own link to a
+ * person, where the sender is known by a phone number (one known by an anonymous id, @lid, has
+ * none). The account it came to, and the chat, are not said.
+ */
+const mark_publisher = "purple-gowhatsapp"
+
+func media_origin(sender string) string {
+	jid, err := types.ParseJID(sender)
+	if err != nil || jid.Server != types.DefaultUserServer || jid.User == "" {
+		return ""
+	}
+	return "https://wa.me/" + url.PathEscape(jid.User)
 }
 
 // name_note says how a file's name does not fit what its sender says it is, before it is downloaded

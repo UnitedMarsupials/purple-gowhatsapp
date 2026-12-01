@@ -10,7 +10,7 @@ Dependencies:
 * gcc (9.2.0 or newer)
 * libgdk-pixbuf-2.0 (optional)
 * libopusfile (optional)
-* libmagic, the library of file(1), with its headers (not on Windows)
+* libmagic, the library of file(1), with its headers (not on Windows; on macOS, from Homebrew or MacPorts)
 
 For Ubuntu, or Debian compliant Linux flavors, use the apt package manager to install these dependencies first:
 
