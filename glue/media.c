@@ -67,7 +67,8 @@ typedef struct {
     int log_image; // the picture for the log, once here
     char *log_who;
     char *log_rest; // the message after its picture
-    char *log_who_always; // who sent the message, for logging links added later
+    char *log_who_always; // the chat's member who sent the message, or the contact, for logging links added later
+    gboolean sent; // the message is ours, sent from another device
     char *followups_mark; // marks where the links of other forms, come later, end
     PurpleMessageFlags log_flags;
 } media_item;
@@ -512,6 +513,7 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     item->waits_picture = automatic && item->standin_id && picture;
     item->log_pending = item->waits_picture;
     item->log_who_always = g_strdup(gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid);
+    item->sent = purple_strequal(purple_account_get_username(account), gwamsg->senderJid);
     if (item->log_pending) {
         item->log_who = g_strdup(gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid);
         item->log_rest = g_strdup(html->str + strcspn(html->str, ">") + 1);
@@ -541,6 +543,16 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     } else if (automatic && item->standin_id && item->has_cover) {
         fetch_item(item, VARIANT_COVER, FETCH_SHOW);
     }
+}
+
+/*
+ * A medium's result dropped, as the account is gone or not connected: what was to be done
+ * with it is forgotten, so that a later fetch of it does not do it.
+ */
+void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg) {
+    char *key = fetch_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, gwamsg->filename);
+    g_hash_table_remove(fetches, key);
+    g_free(key);
 }
 
 /*
@@ -644,7 +656,7 @@ static void log_line(media_item *item, PurpleConversation *conv, const char *htm
         PurpleLogType type = purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT ? PURPLE_LOG_CHAT : PURPLE_LOG_IM;
         conv->logs = g_list_append(NULL, purple_log_new(type, purple_conversation_get_name(conv), item->account, conv, time(NULL), NULL));
     }
-    PurpleMessageFlags flags = purple_strequal(purple_account_get_username(item->account), item->log_who_always) ? PURPLE_MESSAGE_SEND : PURPLE_MESSAGE_RECV;
+    PurpleMessageFlags flags = item->sent ? PURPLE_MESSAGE_SEND : PURPLE_MESSAGE_RECV;
     char *alias = log_alias(conv, item->account, item->log_who_always, flags);
     for (GList *log = conv->logs; log != NULL; log = log->next) {
         purple_log_write(log->data, flags, alias, time(NULL), html);
@@ -813,6 +825,9 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
 }
 
 void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
+}
+
+void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg) {
 }
 
 GList *gowhatsapp_blist_node_menu(PurpleBlistNode *node) {

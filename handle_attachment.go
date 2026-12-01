@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.mau.fi/util/fallocate"
 	"go.mau.fi/whatsmeow"
@@ -52,7 +53,8 @@ func extension_from_mimetype(mimeType *string) string {
  */
 func sanitize_file_name(name string) string {
 	name = strings.Map(func(r rune) rune {
-		if strings.ContainsRune("/<>:|?*\x00\\\"", r) {
+		// control characters too: a tab or a newline in a name would break lists of names
+		if strings.ContainsRune("/<>:|?*\x00\\\"", r) || unicode.IsControl(r) {
 			return '_'
 		}
 		return r
@@ -174,6 +176,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			if extension != "" {
 				// remove extension from filename for consistency when using file-naming template
 				filename = strings.TrimSuffix(filename, extension)
+				extension = sanitize_file_name(extension)
 			} else {
 				extension = extension_from_mimetype(dm.Mimetype)
 			}

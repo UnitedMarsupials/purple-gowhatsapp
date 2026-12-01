@@ -41,7 +41,7 @@ gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_i
 // The same for a picture decoded already, shrunk to the limits
 gboolean gowhatsapp_pidgin_replace_picture_pixbuf(PurpleConversation *conv, int image_id, struct _GdkPixbuf *pixbuf, const char *name);
 
-// A left click on the picture shown with the image store's id calls back with data, which goes with the picture
+// A left click on the picture shown with the image store's id calls back with data, which goes with the picture, or is destroyed at once if there is none
 gboolean gowhatsapp_pidgin_picture_on_click(PurpleConversation *conv, int image_id, const char *tooltip, gowhatsapp_picture_clicked_cb clicked, gpointer data, GDestroyNotify destroy);
 
 // Inserts html right after the picture shown with the image store's id, between marks of the name given, for replacing it later

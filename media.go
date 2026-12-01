@@ -243,9 +243,14 @@ func (index *media_index) load() {
 		fields := strings.SplitN(scanner.Text(), "\t", 3)
 		if len(fields) == 3 {
 			length, err := strconv.ParseUint(fields[1], 10, 64)
+			path := fields[2]
+			if unquoted, unquote_err := strconv.Unquote(path); unquote_err == nil {
+				// written quoted, as paths may hold anything; earlier ones were not
+				path = unquoted
+			}
 			if err == nil {
 				// a later line about the same hash wins
-				index.files[fields[0]] = indexed_file{length, fields[2]}
+				index.files[fields[0]] = indexed_file{length, path}
 			}
 		}
 	}
@@ -303,7 +308,7 @@ func (index *media_index) add(sha256_hex string, length uint64, path string) {
 	if err != nil {
 		return
 	}
-	fmt.Fprintf(file, "%s\t%d\t%s\n", sha256_hex, length, path)
+	fmt.Fprintf(file, "%s\t%d\t%s\n", sha256_hex, length, strconv.Quote(path))
 	file.Close()
 }
 
@@ -493,13 +498,10 @@ func (handler *Handler) fetch_media(chat string, id string, variant_key string, 
 			purple_media_cover(handler.account, chat, id, pixels, width, height, err)
 			return
 		}
-		path, err := handler.fetch_media_now(chat, id, variant_key, local_path, sha256_hex)
+		// the type its sender said, as read with the variant: not looked up again, as it may be forgotten meanwhile
+		path, claimed, err := handler.fetch_media_now(chat, id, variant_key, local_path, sha256_hex)
 		warning := ""
 		if err == nil && path != "" {
-			claimed := ""
-			if variant, ok := handler.media.variant(chat, id, variant_key); ok {
-				claimed = variant.mimetype
-			}
 			warning = type_mismatch(path, claimed)
 		}
 		purple_media_fetched(handler.account, chat, id, variant_key, path, warning, err)
@@ -604,29 +606,30 @@ func thumbnail_pixels(data []byte) ([]byte, int, int, error) {
 	return pixels.Pix, bounds.Dx(), bounds.Dy(), nil
 }
 
-func (handler *Handler) fetch_media_now(chat string, id string, variant_key string, local_path string, sha256_hex string) (string, error) {
+func (handler *Handler) fetch_media_now(chat string, id string, variant_key string, local_path string, sha256_hex string) (string, string, error) {
 	entry := handler.media.get(chat, id)
 	if entry == nil {
 		if path := downloaded_media.find(sha256_hex, 0); path != "" {
-			return path, nil
+			// what its sender said it is is not known any more
+			return path, "", nil
 		}
-		return "", errors.New("This message's media are no longer known. They are remembered only while Pidgin runs, for the most recent messages.")
+		return "", "", errors.New("This message's media are no longer known. They are remembered only while Pidgin runs, for the most recent messages.")
 	}
 	found, ok := handler.media.variant(chat, id, variant_key)
 	if !ok {
-		return "", fmt.Errorf("This message has no medium %q.", variant_key)
+		return "", "", fmt.Errorf("This message has no medium %q.", variant_key)
 	}
 	variant := &found
 	hash := hex.EncodeToString(variant.sha256)
 	if path := downloaded_media.find(hash, variant.length); path != "" {
-		return path, nil
+		return path, variant.mimetype, nil
 	}
 	if local_path == "" {
-		return "", errors.New("No place to save the file was given.")
+		return "", "", errors.New("No place to save the file was given.")
 	}
 	path, file, err := reserve_path(path_for_variant(local_path, *variant), hash, variant.length)
 	if err != nil {
-		return "", fmt.Errorf("Failed to save the file: %v", err)
+		return "", "", fmt.Errorf("Failed to save the file: %v", err)
 	}
 	if file != nil {
 		err := handler.download_variant(file, entry, variant)
@@ -637,11 +640,11 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 		if err != nil {
 			// created by this download, so no one else's
 			os.Remove(path)
-			return "", fmt.Errorf("Failed to download: %v", err)
+			return "", "", fmt.Errorf("Failed to download: %v", err)
 		}
 	}
 	downloaded_media.add(hash, variant.length, path)
-	return path, nil
+	return path, variant.mimetype, nil
 }
 
 // download_variant writes the variant into the file reserved for it, which the caller closes

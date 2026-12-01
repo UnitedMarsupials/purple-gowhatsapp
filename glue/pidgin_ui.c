@@ -381,6 +381,10 @@ static GtkWidget *picture_box(PurpleConversation *conv, int image_id) {
 gboolean gowhatsapp_pidgin_picture_on_click(PurpleConversation *conv, int image_id, const char *tooltip, gowhatsapp_picture_clicked_cb clicked, gpointer data, GDestroyNotify destroy) {
     GtkWidget *box = picture_box(conv, image_id);
     if (box == NULL) {
+        // the data goes with the picture, and there is none
+        if (destroy != NULL) {
+            destroy(data);
+        }
         return FALSE;
     }
     picture_click *click = g_new0(picture_click, 1);

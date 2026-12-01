@@ -515,7 +515,12 @@ func variants_to_ntcstrarray(variants []media_variant) **C.char {
 	cvariants = (**C.char)(C.calloc(C.size_t(len(variants)+1), C.size_t(unsafe.Sizeof(cvariants))))
 	view := unsafe.Slice((**C.char)(cvariants), len(variants))
 	for i, variant := range variants {
-		view[i] = C.CString(variant.key + "\t" + variant.label + "\t" + hex.EncodeToString(variant.sha256) + "\t" + variant.mimetype + "\t" + variant.extension)
+		// the fields are separated by tabs: none is in them
+		fields := []string{variant.key, variant.label, hex.EncodeToString(variant.sha256), variant.mimetype, variant.extension}
+		for f := range fields {
+			fields[f] = strings.ReplaceAll(fields[f], "\t", " ")
+		}
+		view[i] = C.CString(strings.Join(fields, "\t"))
 	}
 	return cvariants
 }

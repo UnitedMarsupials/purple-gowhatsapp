@@ -26,6 +26,9 @@ static void drop_message(gowhatsapp_message_t * gwamsg) {
         g_free(gwamsg->blob);
         gwamsg->blob = NULL;
     }
+    if (gwamsg->msgtype == gowhatsapp_message_type_media) {
+        gowhatsapp_media_dropped(gwamsg);
+    }
 }
 
 static void process_message(gowhatsapp_message_t * gwamsg) {
