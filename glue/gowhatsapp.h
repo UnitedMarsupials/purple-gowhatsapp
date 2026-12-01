@@ -71,6 +71,7 @@ int gowhatsapp_send_chat(PurpleConnection *pc, int id, const gchar *message, Pur
 
 // handle_attachment
 void gowhatsapp_handle_attachment(gowhatsapp_message_t *gwamsg);
+gboolean gowhatsapp_alias_fits_path(const char *alias);
 void gowhatsapp_attachment_aliases(gowhatsapp_message_t *gwamsg, const char **chat_alias, const char **buddy_alias, PurpleMessageFlags *flags);
 #ifndef WIN32
 void create_symlinks(PurpleAccount *account, const char *template, time_t timestamp, const char *hash, const char *filename, const char *extension, const char *remote, const char *sender, const char *chat_alias, const char *buddy_alias, const char *messageid, PurpleMessageFlags flags);
