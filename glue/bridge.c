@@ -69,5 +69,6 @@ void gowhatsapp_free_message(gowhatsapp_message_t *gwamsg) {
     g_free(gwamsg->pairing_qrdata);
     g_free(gwamsg->pairing_qrterminal);
     g_strfreev(gwamsg->participants);
+    g_strfreev(gwamsg->variants);
     g_free(gwamsg);
 }
