@@ -584,7 +584,8 @@ func type_mismatch(path string, claimed string) string {
 	detected := media_family(detected_type)
 	expected := media_family(claimed)
 	switch {
-	case expected == "" || expected == detected:
+	case expected == "" || expected == "application/octet-stream" || expected == "binary/octet-stream" || expected == detected:
+		// its sender does not say what it is
 		return ""
 	case detected == "application/octet-stream":
 		if !detected_families[expected] {
@@ -592,6 +593,9 @@ func type_mismatch(path string, claimed string) string {
 		}
 		return fmt.Sprintf("Its sender says it is %s, but it is not.", claimed)
 	case detected == "text/plain" && !detected_families[expected]:
+		return ""
+	case (detected == "zip" || detected == "text/xml") && !detected_families[expected]:
+		// containers many other types are made in: no proof of a mismatch
 		return ""
 	}
 	return fmt.Sprintf("Its sender says it is %s, but it is %s.", claimed, strings.SplitN(detected_type, ";", 2)[0])

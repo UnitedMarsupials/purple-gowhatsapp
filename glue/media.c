@@ -21,6 +21,7 @@
 
 #ifdef GOWHATSAPP_PIDGIN_UI
 #include <gdk-pixbuf/gdk-pixbuf.h>
+#include <glib/gstdio.h>
 
 // so many messages' media are remembered before the oldest are forgotten
 #define MEDIA_ITEMS_MAX 5000
@@ -441,6 +442,49 @@ static void try_log(media_item *item) {
 }
 
 /*
+ * Where pictures go when they are to be shown only, as "download to temporary location and show"
+ * says: a directory of this plug-in's own, made when first needed and removed with what is in it
+ * when the plug-in is unloaded. NULL if it cannot be made.
+ */
+static char *temporary_directory = NULL;
+static char *temporary_path_template = NULL;
+
+static const char *temporary_template(void) {
+    if (temporary_path_template == NULL) {
+        GError *error = NULL;
+        temporary_directory = g_dir_make_tmp("whatsapp-media-XXXXXX", &error);
+        if (temporary_directory == NULL) {
+            purple_debug_warning(GOWHATSAPP_NAME, "No temporary directory for pictures: %s\n", error->message);
+            g_error_free(error);
+            return NULL;
+        }
+        temporary_path_template = g_build_filename(temporary_directory, "$filename$extension", NULL);
+    }
+    return temporary_path_template;
+}
+
+static void remove_temporary_directory(void) {
+    if (temporary_directory == NULL) {
+        return;
+    }
+    GDir *dir = g_dir_open(temporary_directory, 0, NULL);
+    if (dir != NULL) {
+        const char *name;
+        while ((name = g_dir_read_name(dir)) != NULL) {
+            char *path = g_build_filename(temporary_directory, name, NULL);
+            g_remove(path);
+            g_free(path);
+        }
+        g_dir_close(dir);
+    }
+    g_rmdir(temporary_directory);
+    g_free(temporary_directory);
+    g_free(temporary_path_template);
+    temporary_directory = NULL;
+    temporary_path_template = NULL;
+}
+
+/*
  * Shows a message with a medium, at once: its picture as a stand-in, its links, its caption.
  */
 void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
@@ -462,8 +506,12 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     const char *chat_alias = NULL;
     const char *buddy_alias = NULL;
     gowhatsapp_attachment_aliases(gwamsg, &chat_alias, &buddy_alias, &item->flags);
-    const char *template = purple_account_get_string(account, GOWHATSAPP_ATTACHMENT_PATH_TEMPLATE_OPTION, GOWHATSAPP_ATTACHMENT_PATH_TEMPLATE_DEFAULT);
-    if (template && template[0]) {
+    gboolean temporary = (item->type == gowhatsapp_attachment_type_image || item->type == gowhatsapp_attachment_type_sticker) &&
+        purple_strequal(purple_account_get_string(account, GOWHATSAPP_HANDLE_IMAGES_OPTION, GOWHATSAPP_HANDLE_IMAGES_CHOICE_BOTH), GOWHATSAPP_HANDLE_IMAGES_CHOICE_INLINE);
+    const char *template = temporary ? temporary_template() : NULL;
+    if (template != NULL) {
+        // pictures only shown, in a temporary location: no links into it are made elsewhere
+    } else if ((template = purple_account_get_string(account, GOWHATSAPP_ATTACHMENT_PATH_TEMPLATE_OPTION, GOWHATSAPP_ATTACHMENT_PATH_TEMPLATE_DEFAULT)) && template[0]) {
         item->template = g_strdup(template);
         item->timestamp = gwamsg->timestamp;
         item->filename = g_strdup(gwamsg->filename);
@@ -850,6 +898,7 @@ void gowhatsapp_media_init(PurplePlugin *plugin) {
 
 void gowhatsapp_media_uninit(void) {
     gowhatsapp_pidgin_ui_uninit();
+    remove_temporary_directory();
 }
 
 #else
