@@ -832,11 +832,15 @@ void gowhatsapp_pidgin_save_file(const char *path, const char *name) {
 
 static struct {
     GtkWidget *box;
+    char *key; // the picture's, as its data names it: a file for another picture, dragged before, is not this drag's
     gboolean ready; // fetched, or not to be had
     given_file *file;
-} dragged = {NULL, FALSE, NULL};
+} dragged = {NULL, NULL, FALSE, NULL};
 
-void gowhatsapp_pidgin_drag_file(const char *path, const char *mimetype) {
+void gowhatsapp_pidgin_drag_file(const char *key, const char *path, const char *mimetype) {
+    if (dragged.key == NULL || !purple_strequal(key, dragged.key)) {
+        return;
+    }
     given_file_free(dragged.file);
     dragged.file = NULL;
     if (path != NULL) {
@@ -856,6 +860,8 @@ static void drag_began(GtkWidget *box, GdkDragContext *context, gpointer data) {
     given_file_free(dragged.file);
     dragged.file = NULL;
     dragged.box = box;
+    g_free(dragged.key);
+    dragged.key = g_strdup(actions->data);
     dragged.ready = FALSE;
     // the picture shown, smaller
     GtkWidget *image = p_gtk_bin_get_child((GtkBin *)box);
@@ -984,7 +990,7 @@ void gowhatsapp_pidgin_save_file(const char *path, const char *name) {
 void gowhatsapp_pidgin_copy_file(const char *path, const char *mimetype) {
 }
 
-void gowhatsapp_pidgin_drag_file(const char *path, const char *mimetype) {
+void gowhatsapp_pidgin_drag_file(const char *key, const char *path, const char *mimetype) {
 }
 
 gboolean gowhatsapp_pidgin_picture_actions(PurpleConversation *conv, int image_id, const char *tooltip, gowhatsapp_picture_cb act_on, gpointer data, GDestroyNotify destroy) {

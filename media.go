@@ -141,8 +141,8 @@ func (store *media_store) put(chat string, id string, entry *media_entry) {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	if store.entries == nil {
+		// fetches begun before, as of a link from the log, are not forgotten
 		store.entries = make(map[string]*media_entry)
-		store.fetching = make(map[string]bool)
 	}
 	key := media_entry_key(chat, id)
 	if _, ok := store.entries[key]; !ok {
@@ -170,27 +170,18 @@ func (store *media_store) set_path(chat string, id string, path string) {
 	}
 }
 
-func (store *media_store) path(chat string, id string) string {
-	store.mutex.Lock()
-	defer store.mutex.Unlock()
-	if entry := store.entries[media_entry_key(chat, id)]; entry != nil {
-		return entry.local_path
-	}
-	return ""
-}
-
-// variant gives a copy of one of the message's variants, as fetches run while others are added
-func (store *media_store) variant(chat string, id string, key string) (media_variant, bool) {
+// variant gives a copy of one of the message's variants, as fetches run while others are added, and where the medium is saved
+func (store *media_store) variant(chat string, id string, key string) (media_variant, string, bool) {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	if entry := store.entries[media_entry_key(chat, id)]; entry != nil {
 		for _, variant := range entry.variants {
 			if variant.key == key {
-				return variant, true
+				return variant, entry.local_path, true
 			}
 		}
 	}
-	return media_variant{}, false
+	return media_variant{}, "", false
 }
 
 // add_variant adds a form the message's medium came in later; false if the message is not known, or not the sender's
@@ -343,6 +334,10 @@ func (index *media_index) add(sha256_hex string, length uint64, path string) {
 
 // file_has_hash tells whether the file at path is the one with this hash already
 func file_has_hash(path string, sha256_hex string, length uint64) bool {
+	// a named pipe, or a device, opened would wait for whoever writes to it
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return false
@@ -537,12 +532,12 @@ func (handler *Handler) fetch_media(chat string, id string, variant_key string, 
 			return
 		}
 		// the type its sender said, as read with the variant: not looked up again, as it may be forgotten meanwhile
-		path, claimed, fresh, err := handler.fetch_media_now(chat, id, variant_key, local_path, sha256_hex)
+		path, claimed, _, err := handler.fetch_media_now(chat, id, variant_key, local_path, sha256_hex)
 		var found verdict
 		if err == nil && path != "" {
+			// a file here before is given when asked once more, the finding said for this message
+			// (see media.c), or without it where the message is not known, as after a restart
 			found = inspect_file(path, claimed)
-			// a file here before is opened when asked, whatever was found: it was said then
-			found.withhold = found.withhold && fresh
 		}
 		purple_media_fetched(handler.account, chat, id, variant_key, path, found, err)
 	}()
@@ -554,6 +549,8 @@ func media_family(mimetype string) string {
 	switch {
 	case base == "image/jpg":
 		return "image/jpeg"
+	case base == "text/rtf" || base == "application/rtf":
+		return "application/rtf"
 	case base == "text/x-vcard" || base == "text/directory":
 		return "text/vcard"
 	case base == "application/msword" || base == "application/vnd.ms-excel" || base == "application/vnd.ms-powerpoint" ||
@@ -638,7 +635,7 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 		}
 		return "", "", false, errors.New("This message's media are no longer known. They are remembered only while Pidgin runs, for the most recent messages.")
 	}
-	found, ok := handler.media.variant(chat, id, variant_key)
+	found, stored_path, ok := handler.media.variant(chat, id, variant_key)
 	if !ok {
 		return "", "", false, fmt.Errorf("This message has no medium %q.", variant_key)
 	}
@@ -648,7 +645,8 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 		return path, variant.mimetype, false, nil
 	}
 	if local_path == "" {
-		local_path = handler.media.path(chat, id)
+		// as it was when the variant was read: the entry may be forgotten meanwhile
+		local_path = stored_path
 	}
 	if local_path == "" {
 		return "", "", false, errors.New("No place to save the file was given.")
@@ -768,7 +766,7 @@ func associated_medium(child *waE2E.Message, key string, id string) *media_varia
  * whose earlier message carries none, or one come before it, or one from another sender, is shown
  * as a message of its own.
  */
-func (handler *Handler) handle_associated_media(message *waE2E.Message, child *waE2E.Message, chat string, sender string, id string) bool {
+func (handler *Handler) handle_associated_media(message *waE2E.Message, child *waE2E.Message, chat string, sender string, id string, timestamp time.Time) bool {
 	association := child.GetMessageContextInfo().GetMessageAssociation()
 	if association == nil {
 		association = message.GetMessageContextInfo().GetMessageAssociation()
@@ -783,6 +781,6 @@ func (handler *Handler) handle_associated_media(message *waE2E.Message, child *w
 		handler.log.Infof("Message %s, of association %v to %s, is shown on its own.", id, association.GetAssociationType(), parent)
 		return false
 	}
-	purple_media_variant(handler.account, chat, parent, *variant)
+	purple_media_variant(handler.account, chat, parent, *variant, timestamp)
 	return true
 }

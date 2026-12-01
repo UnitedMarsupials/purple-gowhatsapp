@@ -169,6 +169,9 @@ func inspect(path string, data []byte, claimed string) verdict {
 	return inspected.verdict()
 }
 
+// so many verdicts are remembered at most
+const inspected_files_max = 1009
+
 // files inspected already, by their path, so that a click on a big one does not read it again
 var inspected_files = struct {
 	sync.Mutex
@@ -190,6 +193,10 @@ func inspect_file(path string, claimed string) verdict {
 	}
 	result = inspect(path, nil, claimed)
 	inspected_files.Lock()
+	if len(inspected_files.verdicts) >= inspected_files_max {
+		// the most recent are what clicks ask for again: forgotten all at once, now and then
+		inspected_files.verdicts = map[string]verdict{}
+	}
 	inspected_files.verdicts[key] = result
 	inspected_files.Unlock()
 	return result

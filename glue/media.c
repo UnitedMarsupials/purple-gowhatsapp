@@ -272,7 +272,7 @@ static void picture_action(gpointer data, gowhatsapp_picture_action action) {
     }
     if (problem != NULL) {
         if (action == GOWHATSAPP_PICTURE_DRAG) {
-            gowhatsapp_pidgin_drag_file(NULL, NULL);
+            gowhatsapp_pidgin_drag_file(key, NULL, NULL);
         }
         purple_notify_error(NULL, "WhatsApp", "Cannot have the file", problem);
         g_free(reason);
@@ -556,14 +556,14 @@ static GdkPixbuf *pixbuf_from_rgba(const void *pixels, size_t size, int width, i
     return gdk_pixbuf_new_from_data(copy, GDK_COLORSPACE_RGB, TRUE, 8, width, height, width * 4, free_pixels, NULL);
 }
 
-static int make_standin(PurpleConversation *conv, GdkPixbuf *small, int width, int height, gboolean picture, gboolean clear) {
+static int make_standin(PurpleConversation *conv, GdkPixbuf *small, int width, int height, gboolean picture, gboolean boxed, gboolean clear) {
     if ((!picture && small != NULL) || width <= 0 || height <= 0) {
         // what is not written over later is shown in the size it came in; so is a picture of unknown size
         if (small != NULL) {
             width = gdk_pixbuf_get_width(small);
             height = gdk_pixbuf_get_height(small);
-        } else if (picture) {
-            // with nothing to go by, a square box: the picture is shown in its own size once it comes
+        } else if (boxed) {
+            // with nothing to go by, a square box: a picture is shown in its own size once it comes, a video's cover in its
             width = height = GOWHATSAPP_PICTURE_LINES * GOWHATSAPP_DEFAULT_LINE_HEIGHT / 2;
         } else {
             return 0;
@@ -797,7 +797,8 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     // the stand-in, of a picture to come or shown over it, or a video's cover, or a document's preview, such as its first page, if its sender's app made one
     if (picture || item->type == gowhatsapp_attachment_type_video || (item->type == gowhatsapp_attachment_type_document && gwamsg->blob != NULL)) {
         GdkPixbuf *thumbnail = pixbuf_from_rgba(gwamsg->blob, gwamsg->blobsize, gwamsg->thumbnailWidth, gwamsg->thumbnailHeight);
-        item->standin_id = make_standin(conv, thumbnail, gwamsg->width, gwamsg->height, picture, item->type == gowhatsapp_attachment_type_sticker);
+        item->standin_id = make_standin(conv, thumbnail, gwamsg->width, gwamsg->height, picture,
+            picture || item->type == gowhatsapp_attachment_type_video, item->type == gowhatsapp_attachment_type_sticker);
     }
     g_free(gwamsg->blob);
     gwamsg->blob = NULL;
@@ -866,6 +867,20 @@ static void log_line(media_item *item, PurpleConversation *conv, const char *htm
  * something else has its link replaced by its path, to be copied by whoever wants to.
  * FALSE if it could not be said in the conversation.
  */
+// whether what was found in the file has been said next to its link already
+static gboolean said_before(media_item *item, const char *variant, const char *note) {
+    media_link *link = find_link(item, variant);
+    if (link == NULL || note == NULL || note[0] == '\0') {
+        return TRUE;
+    }
+    char *escaped = g_markup_escape_text(note, -1);
+    char *start = g_strdup_printf(" — <i>%s", escaped);
+    gboolean said = strstr(link->found->str, start) != NULL;
+    g_free(start);
+    g_free(escaped);
+    return said;
+}
+
 static gboolean say_verdict(media_item *item, const char *variant, const char *note, int verdict, const char *path, const char *addition) {
     media_link *link = item ? find_link(item, variant) : NULL;
     if (link == NULL) {
@@ -931,7 +946,9 @@ void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg) {
     g_hash_table_remove(fetches, key);
     g_free(key);
     if (what & FETCH_DRAG) {
-        gowhatsapp_pidgin_drag_file(NULL, NULL);
+        char *dragged = item_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
+        gowhatsapp_pidgin_drag_file(dragged, NULL, NULL);
+        g_free(dragged);
     }
     // an account gone may have left its conversations, and their logs
     media_item *item = gowhatsapp_account_exists(gwamsg->account) ? find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId) : NULL;
@@ -961,7 +978,9 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
             try_log(item);
         }
         if (what & FETCH_DRAG) {
-            gowhatsapp_pidgin_drag_file(NULL, NULL);
+            char *dragged = item_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
+            gowhatsapp_pidgin_drag_file(dragged, NULL, NULL);
+            g_free(dragged);
         }
         if (what & FETCH_ASKED) {
             purple_notify_error(NULL, "WhatsApp", "Cannot download the file", gwamsg->text);
@@ -1034,9 +1053,11 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
             what |= FETCH_OPEN;
         }
     }
-    // a file just downloaded with something found against it is not given, opened or otherwise: asked once more, it is
-    gboolean gives = (what & FETCH_GIVES) && path && path[0] &&
-        !(verdict & (GOWHATSAPP_VERDICT_WITHHOLD | GOWHATSAPP_VERDICT_UNCLICKABLE));
+    // a file with something found against it is not given, opened or otherwise, until that has been said for this
+    // message: asked once more, it is; where the message is not known, as after a restart, it was said then
+    gboolean warned = item == NULL || said_before(item, variant, gwamsg->name);
+    gboolean gives = (what & FETCH_GIVES) && path && path[0] && !(verdict & GOWHATSAPP_VERDICT_UNCLICKABLE) &&
+        (!(verdict & GOWHATSAPP_VERDICT_WITHHOLD) || warned);
     const char *addition = NULL;
     if ((what & FETCH_GIVES) && !gives && !(verdict & GOWHATSAPP_VERDICT_UNCLICKABLE)) {
         addition = (what & FETCH_OPEN) ? "; not opened: click again to open it anyway" : "; not given: ask again to have it anyway";
@@ -1051,8 +1072,10 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
     }
     const char *mimetype = item != NULL ? item->mimetype : NULL;
     if (what & FETCH_DRAG) {
-        // the drop waits for it, or for its not coming
-        gowhatsapp_pidgin_drag_file(gives ? path : NULL, mimetype);
+        // the drop of this picture waits for it, or for its not coming
+        char *dragged = item_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
+        gowhatsapp_pidgin_drag_file(dragged, gives ? path : NULL, mimetype);
+        g_free(dragged);
     }
     if (gives && (what & FETCH_OPEN)) {
         open_file(path);
@@ -1091,11 +1114,16 @@ static void log_line(media_item *item, PurpleConversation *conv, const char *htm
  * to the message, after the links of the forms come before; where the message is no longer
  * shown, the link is said on its own. Nothing else is done, and nothing waits for such forms.
  */
-void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
+void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg, gboolean old) {
     gchar **fields = gwamsg->variants && gwamsg->variants[0] ? g_strsplit(gwamsg->variants[0], "\t", 6) : NULL;
     media_item *item = find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
     if (fields == NULL || g_strv_length(fields) < 3) {
         purple_debug_warning(GOWHATSAPP_NAME, "Another form of message %s is not described.\n", gwamsg->messageId);
+        g_strfreev(fields);
+        return;
+    }
+    if (item == NULL && old) {
+        // of a message not shown, from before the account signed on
         g_strfreev(fields);
         return;
     }
@@ -1253,7 +1281,7 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
     g_free(gwamsg->blob);
 }
 
-void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
+void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg, gboolean old) {
 }
 
 void gowhatsapp_media_verdict(gowhatsapp_message_t *gwamsg) {
