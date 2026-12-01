@@ -407,7 +407,7 @@ func format_duration(seconds uint32) string {
 	return fmt.Sprintf("%d s", seconds)
 }
 
-// describe joins what the message says of a medium into the text of its link: its kind of form,
+// describe joins what the message says of a medium into the text of its link: a document's name,
 // if any, its MIME type, without parameters, its size, length, bit rate, and file size
 func describe(what string, mimetype string, width uint32, height uint32, seconds uint32, extra string, length uint64) string {
 	parts := []string{}
@@ -449,10 +449,6 @@ func video_variants(vm *waE2E.VideoMessage) []media_variant {
 		if processed.GetDirectPath() == "" {
 			continue
 		}
-		quality := strings.ToLower(processed.GetQuality().String())
-		if processed.GetQuality() == waE2E.ProcessedVideo_UNDEFINED {
-			quality = "other"
-		}
 		bitrate := ""
 		if processed.GetBitrate() > 0 {
 			bitrate = fmt.Sprintf("%d kbit/s", processed.GetBitrate())
@@ -463,7 +459,7 @@ func video_variants(vm *waE2E.VideoMessage) []media_variant {
 			direct_path: processed.GetDirectPath(),
 			sha256:      processed.GetFileSHA256(),
 			length:      processed.GetFileLength(),
-			extension:   fmt.Sprintf(" (%s %dp)", quality, processed.GetHeight()),
+			extension:   form_extension(processed.GetWidth(), processed.GetHeight(), fmt.Sprintf("%d", i)),
 			mimetype:    vm.GetMimetype(),
 		})
 	}
@@ -666,40 +662,45 @@ func (handler *Handler) download_variant(file *os.File, entry *media_entry, vari
 
 /*
  * A message may refer to an earlier one and carry nothing but another form of its medium: a photo
- * or video in HD, an original, another encoding. That message is not shown: the earlier one gets
- * a link to the form, labelled with the kind of association it declares. Whether the earlier one
- * said such a message would follow does not matter: it is not waited for, and need not come.
+ * or video in HD, an original, another encoding, as it may call it. That message is not shown:
+ * the earlier one gets a link to the form, saying its type and size, not what it is called.
+ * Whether the earlier one said such a message would follow does not matter: it is not waited
+ * for, and need not come.
  */
 
-// association_label names the kind of association, as its message declares it: HD, ORIGINAL, HEVC…
-func association_label(association waE2E.MessageAssociation_AssociationType) string {
-	label := association.String()
-	label = strings.TrimSuffix(label, "_DUAL_UPLOAD")
-	label = strings.TrimSuffix(strings.TrimSuffix(label, "_IMAGE"), "_VIDEO")
-	return strings.ReplaceAll(label, "_", " ")
+// form_extension tells the file of another form from the medium's: by its size, else by what is given
+func form_extension(width uint32, height uint32, otherwise string) string {
+	if width > 0 && height > 0 {
+		return fmt.Sprintf(" (%dx%d)", width, height)
+	}
+	return " (" + sanitize_file_name(otherwise) + ")"
 }
 
 // associated_medium is the form of a medium the message carries, or nil if it carries none
-func associated_medium(child *waE2E.Message, key string, label string) *media_variant {
-	variant := media_variant{key: key, extension: " (" + sanitize_file_name(label) + ")"}
+func associated_medium(child *waE2E.Message, key string, id string) *media_variant {
+	variant := media_variant{key: key, extension: form_extension(0, 0, id)}
 	if im := child.GetImageMessage(); im != nil {
 		variant.downloadable, variant.mimetype = im, im.GetMimetype()
-		variant.label = describe(label, im.GetMimetype(), im.GetWidth(), im.GetHeight(), 0, "", im.GetFileLength())
+		variant.label = describe("", im.GetMimetype(), im.GetWidth(), im.GetHeight(), 0, "", im.GetFileLength())
+		variant.extension = form_extension(im.GetWidth(), im.GetHeight(), id)
 	} else if vm := child.GetVideoMessage(); vm != nil {
 		variant.downloadable, variant.mimetype = vm, vm.GetMimetype()
-		variant.label = describe(label, vm.GetMimetype(), vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength())
+		variant.label = describe("", vm.GetMimetype(), vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength())
+		variant.extension = form_extension(vm.GetWidth(), vm.GetHeight(), id)
 	} else if vm := child.GetPtvMessage(); vm != nil {
 		variant.downloadable, variant.mimetype = vm, vm.GetMimetype()
-		variant.label = describe(label, vm.GetMimetype(), vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength())
+		variant.label = describe("", vm.GetMimetype(), vm.GetWidth(), vm.GetHeight(), vm.GetSeconds(), "", vm.GetFileLength())
+		variant.extension = form_extension(vm.GetWidth(), vm.GetHeight(), id)
 	} else if am := child.GetAudioMessage(); am != nil {
 		variant.downloadable, variant.mimetype = am, am.GetMimetype()
-		variant.label = describe(label, am.GetMimetype(), 0, 0, am.GetSeconds(), "", am.GetFileLength())
+		variant.label = describe("", am.GetMimetype(), 0, 0, am.GetSeconds(), "", am.GetFileLength())
 	} else if sm := child.GetStickerMessage(); sm != nil {
 		variant.downloadable, variant.mimetype = sm, sm.GetMimetype()
-		variant.label = describe(label, sm.GetMimetype(), sm.GetWidth(), sm.GetHeight(), 0, "", sm.GetFileLength())
+		variant.label = describe("", sm.GetMimetype(), sm.GetWidth(), sm.GetHeight(), 0, "", sm.GetFileLength())
+		variant.extension = form_extension(sm.GetWidth(), sm.GetHeight(), id)
 	} else if dm := child.GetDocumentMessage(); dm != nil {
 		variant.downloadable, variant.mimetype = dm, dm.GetMimetype()
-		variant.label = describe(label+", "+dm.GetFileName(), dm.GetMimetype(), 0, 0, 0, "", dm.GetFileLength())
+		variant.label = describe(dm.GetFileName(), dm.GetMimetype(), 0, 0, 0, "", dm.GetFileLength())
 	} else {
 		return nil
 	}
@@ -725,7 +726,7 @@ func (handler *Handler) handle_associated_media(message *waE2E.Message, child *w
 	if parent == "" {
 		return false
 	}
-	variant := associated_medium(child, media_variant_associated+id, association_label(association.GetAssociationType()))
+	variant := associated_medium(child, media_variant_associated+id, id)
 	if variant == nil || !handler.media.add_variant(chat, parent, *variant) {
 		handler.log.Infof("Message %s, of association %v to %s, is shown on its own.", id, association.GetAssociationType(), parent)
 		return false

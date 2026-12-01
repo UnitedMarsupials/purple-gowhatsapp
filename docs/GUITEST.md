@@ -165,14 +165,13 @@ button, shown for pictures bigger than standard quality).
 * The message shows at once, the picture in standard quality, as without HD, with its link.
   Nothing is said of an HD version to come, even if the message says one will.
 * A moment later, as the HD one's own message comes (`recieved media_variant`), a link to it is
-  added under the picture: "HD, image/jpeg, 4032×3024, 3.1 MB": the kind its message declares, its
-  type and its size.
-  Nothing is downloaded for it. A second such message (another kind, as `ORIGINAL` or `HEVC`)
-  adds its link after the first.
+  added under the picture: "image/jpeg, 4032×3024, 3.1 MB", its type and its size, not what its
+  message calls it. Nothing is downloaded for it. A second such message (as `ORIGINAL_IMAGE_...`
+  or `HEVC_VIDEO_...` in the log) adds its link after the first.
 * The log has the message, and then the added link on a line of its own, "For an earlier
   message".
-* Clicking the link downloads the HD one, next to the other, " (HD)" added to its name, and opens
-  it.
+* Clicking the link downloads the HD one, next to the other, its size added to its name
+  ("IMG-... (4032x3024).jpg"), and opens it.
 * Where media are downloaded automatically and the HD picture's message comes before the photo
   in standard quality is downloaded (a slow connection shows it), the HD picture is downloaded
   too, and whichever is here first, and not too big to decode, takes the stand-in's place.
