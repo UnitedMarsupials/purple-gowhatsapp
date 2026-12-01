@@ -89,6 +89,8 @@ set(GO_SRCS
   ${CMAKE_SOURCE_DIR}/groups.go
   ${CMAKE_SOURCE_DIR}/media.go
   ${CMAKE_SOURCE_DIR}/inspect.go
+  ${CMAKE_SOURCE_DIR}/identify_magic.go
+  ${CMAKE_SOURCE_DIR}/identify_mimetype.go
   ${CMAKE_SOURCE_DIR}/bridge.c
   ${CMAKE_SOURCE_DIR}/bridge.h
   ${CMAKE_SOURCE_DIR}/constants.c

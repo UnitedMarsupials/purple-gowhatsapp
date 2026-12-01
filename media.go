@@ -661,6 +661,9 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 			return "", "", false, fmt.Errorf("Failed to download: %v", err)
 		}
 	}
+	if file != nil {
+		mark_downloaded(path)
+	}
 	downloaded_media.add(hash, variant.length, path)
 	return path, variant.mimetype, file != nil, nil
 }

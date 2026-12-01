@@ -1,24 +1,15 @@
 package main
 
-/*
-#include <stdlib.h>
-#cgo LDFLAGS: -lmagic
-#include <magic.h>
-*/
-import "C"
-
 import (
 	"crypto/aes"
 	"crypto/cipher"
 	"fmt"
 	"io"
 	"mime"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"unsafe"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/util/hkdfutil"
@@ -33,8 +24,10 @@ import (
  * until its link is clicked once more. A program said to be something else gets no link at all,
  * only its path, to be copied by whoever wants to.
  *
- * What a file is, magic(3) tells. More inspectors, such as a virus scanner, can be added to
- * the list below: each says what it finds, and what is to be done about it.
+ * What a file is, magic(3) tells, or, on Windows, which has no magic(3) of its own, the
+ * mimetype module, which knows fewer types; there, files downloaded are also marked as come from
+ * the Internet, for Windows' own warnings. More inspectors, such as a virus scanner, can be
+ * added to the list below: each says what it finds, and what is to be done about it.
  */
 
 // what an inspector finds in a file
@@ -85,7 +78,7 @@ func (inspected *inspection) verdict() verdict {
 
 // MIME types of programs and scripts, as magic(3) and senders' apps name them
 var program_types = map[string]bool{
-	"application/x-executable": true, "application/x-pie-executable": true, "application/x-sharedlib": true,
+	"application/x-executable": true, "application/x-elf": true, "application/x-pie-executable": true, "application/x-sharedlib": true,
 	"application/x-dosexec": true, "application/vnd.microsoft.portable-executable": true,
 	"application/x-msdownload": true, "application/x-msdos-program": true, "application/x-mach-binary": true,
 	"application/x-msi": true, "application/x-ms-installer": true, "application/x-ms-shortcut": true,
@@ -165,78 +158,8 @@ func same_type(claimed string, detected string) bool {
 	return false
 }
 
-/*
- * magic(3), as safe as it is made: it does not parse documents of old office suites (where its
- * worst flaws were) nor decompress anything, and reads no more than so much of a file.
- * A cookie is not to be used by two threads at once.
- */
+// so much of a file is read to tell what it is; a bigger one is looked at while the rest still comes
 const magic_bytes_max = 100 * 1024 * 1024
-
-var magic_lock sync.Mutex
-var magic_types, magic_words C.magic_t
-var magic_tried bool
-
-func open_magic(flags C.int) C.magic_t {
-	cookie := C.magic_open(flags | C.MAGIC_NO_CHECK_CDF | C.MAGIC_NO_CHECK_COMPRESS)
-	if cookie == nil {
-		return nil
-	}
-	if C.magic_load(cookie, nil) != 0 {
-		C.magic_close(cookie)
-		return nil
-	}
-	bytes_max := C.size_t(magic_bytes_max)
-	C.magic_setparam(cookie, C.MAGIC_PARAM_BYTES_MAX, unsafe.Pointer(&bytes_max))
-	return cookie
-}
-
-// identify says the MIME type of the file or data, and a description of it if it is a program;
-// without magic(3), Go's few types are told
-func identify(path string, data []byte) (string, string) {
-	magic_lock.Lock()
-	defer magic_lock.Unlock()
-	if !magic_tried {
-		magic_tried = true
-		magic_types = open_magic(C.MAGIC_MIME_TYPE)
-		magic_words = open_magic(C.MAGIC_NONE)
-	}
-	if magic_types == nil || magic_words == nil {
-		if data == nil {
-			file, err := os.Open(path)
-			if err != nil {
-				return "", ""
-			}
-			data = make([]byte, 512)
-			n, _ := io.ReadFull(file, data)
-			data = data[:n]
-			file.Close()
-		}
-		return mime_base(http.DetectContentType(data)), ""
-	}
-	ask := func(cookie C.magic_t) string {
-		var result *C.char
-		if data != nil {
-			if len(data) == 0 {
-				return ""
-			}
-			result = C.magic_buffer(cookie, unsafe.Pointer(&data[0]), C.size_t(len(data)))
-		} else {
-			cpath := C.CString(path)
-			defer C.free(unsafe.Pointer(cpath))
-			result = C.magic_file(cookie, cpath)
-		}
-		if result == nil {
-			return ""
-		}
-		return C.GoString(result)
-	}
-	mimetype := mime_base(ask(magic_types))
-	description := ""
-	if is_program(mimetype) {
-		description = strings.Trim(ask(magic_words), ", ")
-	}
-	return mimetype, description
-}
 
 // inspect runs the inspectors on the file downloaded, or on the start of one still coming
 func inspect(path string, data []byte, claimed string) verdict {
