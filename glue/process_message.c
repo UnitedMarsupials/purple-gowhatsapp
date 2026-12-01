@@ -133,6 +133,8 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
         case gowhatsapp_message_type_attachment:
             if (!gowhatsapp_message_is_old(gwamsg)) {
                 gowhatsapp_handle_attachment(gwamsg);
+            } else {
+                g_free(gwamsg->blob); // the thumbnail
             }
             break;
         case gowhatsapp_message_type_profile_picture:

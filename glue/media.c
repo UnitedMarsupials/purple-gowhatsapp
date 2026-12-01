@@ -88,12 +88,12 @@ static char *fetch_key(PurpleAccount *account, const char *chat, const char *id,
     return g_strdup_printf("%p/%s/%s/%s", (void *)account, chat, id, variant);
 }
 
-static void log_message(media_item *item, int image_id);
+static void log_message(media_item *item, int image_id, PurpleConversation *conv);
 
 static void media_item_free(gpointer data) {
     media_item *item = data;
     if (item->log_pending) {
-        log_message(item, item->log_image);
+        log_message(item, item->log_image, NULL);
     }
     g_free(item->log_who);
     g_free(item->log_rest);
@@ -378,9 +378,11 @@ static int add_picture(const char *path, const void *data, size_t size) {
  * Logs a message that was shown without being logged, with its picture,
  * or with the stand-in if the picture did not come (image_id 0).
  */
-static void log_message(media_item *item, int image_id) {
+static void log_message(media_item *item, int image_id, PurpleConversation *conv) {
     item->log_pending = FALSE;
-    PurpleConversation *conv = find_conversation(item->account, item->chat, item->isGroup);
+    if (conv == NULL) {
+        conv = find_conversation(item->account, item->chat, item->isGroup);
+    }
     if (image_id == 0) {
         image_id = item->standin_id;
     } else {
@@ -406,7 +408,7 @@ static void log_message(media_item *item, int image_id) {
 
 static void try_log(media_item *item) {
     if (item->log_pending && !item->waits_picture && !item->waits_hd) {
-        log_message(item, item->log_image);
+        log_message(item, item->log_image, NULL);
     }
 }
 
@@ -716,6 +718,10 @@ static void deleting_conversation(PurpleConversation *conv, gpointer data) {
     while (g_hash_table_iter_next(&iter, NULL, &value)) {
         media_item *item = value;
         if (item->account == account && purple_strequal(item->chat, chat)) {
+            // libpurple no longer finds the conversation while it is being deleted
+            if (item->log_pending) {
+                log_message(item, item->log_image, conv);
+            }
             g_hash_table_iter_remove(&iter);
         }
     }

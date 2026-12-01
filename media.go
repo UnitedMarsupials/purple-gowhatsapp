@@ -215,9 +215,18 @@ func (index *media_index) find(sha256_hex string, length uint64) string {
 	if !ok {
 		return ""
 	}
-	info, err := os.Stat(indexed.path)
-	if err != nil || !info.Mode().IsRegular() || uint64(info.Size()) != indexed.length || (length != 0 && length != indexed.length) {
-		delete(index.files, sha256_hex)
+	if length != 0 && length != indexed.length {
+		return ""
+	}
+	// hashed without the lock, as it takes a moment for a big file
+	index.mutex.Unlock()
+	unchanged := file_has_hash(indexed.path, sha256_hex, indexed.length)
+	index.mutex.Lock()
+	if !unchanged {
+		// gone, or changed since: the file is left as it is, but not taken for the one with this hash
+		if index.files[sha256_hex] == indexed {
+			delete(index.files, sha256_hex)
+		}
 		return ""
 	}
 	return indexed.path
@@ -256,7 +265,7 @@ func file_has_hash(path string, sha256_hex string, length uint64) bool {
 	}
 	defer file.Close()
 	info, err := file.Stat()
-	if err != nil || (length != 0 && uint64(info.Size()) != length) {
+	if err != nil || !info.Mode().IsRegular() || (length != 0 && uint64(info.Size()) != length) {
 		return false
 	}
 	hash := sha256.New()
@@ -266,17 +275,29 @@ func file_has_hash(path string, sha256_hex string, length uint64) bool {
 	return hex.EncodeToString(hash.Sum(nil)) == sha256_hex
 }
 
-// unused_path gives path, or, if a different file is there, the first of "name (2).ext", "name (3).ext"… that is not
-func unused_path(path string, sha256_hex string, length uint64) (string, bool) {
+/*
+ * reserve_path creates the file at path, or, if a different file is there, the first of
+ * "name (2).ext", "name (3).ext"… that is not. Created exclusively, a name is not given to two
+ * downloads at once. A file with this hash there already is returned as it is, not opened.
+ */
+func reserve_path(path string, sha256_hex string, length uint64) (string, *os.File, error) {
+	err := os.MkdirAll(filepath.Dir(path), 0o755)
+	if err != nil {
+		return "", nil, err
+	}
 	extension := filepath.Ext(path)
 	base := strings.TrimSuffix(path, extension)
 	candidate := path
 	for n := 2; ; n++ {
-		if _, err := os.Lstat(candidate); errors.Is(err, os.ErrNotExist) {
-			return candidate, false
+		file, err := os.OpenFile(candidate, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+		if err == nil {
+			return candidate, file, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return "", nil, err
 		}
 		if file_has_hash(candidate, sha256_hex, length) {
-			return candidate, true
+			return candidate, nil, nil
 		}
 		candidate = fmt.Sprintf("%s (%d)%s", base, n, extension)
 	}
@@ -457,10 +478,18 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 	if local_path == "" {
 		return "", nil, errors.New("No place to save the file was given.")
 	}
-	path, present := unused_path(path_for_variant(local_path, *variant), hash, variant.length)
-	if !present {
-		err := handler.download_variant(path, entry, variant)
+	path, file, err := reserve_path(path_for_variant(local_path, *variant), hash, variant.length)
+	if err != nil {
+		return "", nil, fmt.Errorf("Failed to save the file: %v", err)
+	}
+	if file != nil {
+		err := handler.download_variant(file, entry, variant)
+		close_err := file.Close()
+		if err == nil {
+			err = close_err
+		}
 		if err != nil {
+			// created by this download, so no one else's
 			os.Remove(path)
 			return "", nil, fmt.Errorf("Failed to download: %v", err)
 		}
@@ -469,32 +498,20 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 	return path, nil, nil
 }
 
-func (handler *Handler) download_variant(path string, entry *media_entry, variant *media_variant) error {
+// download_variant writes the variant into the file reserved for it, which the caller closes
+func (handler *Handler) download_variant(file *os.File, entry *media_entry, variant *media_variant) error {
 	if variant.downloadable != nil {
-		return handler.download_attachment(path, variant.downloadable)
+		return handler.download_attachment_to(file, variant.downloadable)
 	}
 	if variant.key == media_variant_original && entry.original != nil {
-		return handler.download_attachment(path, entry.original)
+		return handler.download_attachment_to(file, entry.original)
 	}
 	// another encoding of a video: the message gives its path and hash only, not keys of its own
-	err := os.MkdirAll(filepath.Dir(path), 0o755)
-	if err != nil {
-		return err
-	}
-	file, err := os.Create(path)
-	if err != nil {
-		return err
-	}
 	var destination whatsmeow.File = file
 	if !fallocate_supported(file) {
 		destination = unpreallocated_file{file}
 	}
-	err = handler.client.DownloadMediaWithPathToFile(context.TODO(), variant.direct_path, variant.enc_sha256, variant.sha256, entry.media_key, entry.media_type, "", false, destination)
-	close_err := file.Close()
-	if err != nil {
-		return err
-	}
-	return close_err
+	return handler.client.DownloadMediaWithPathToFile(context.TODO(), variant.direct_path, variant.enc_sha256, variant.sha256, entry.media_key, entry.media_type, "", false, destination)
 }
 
 /*

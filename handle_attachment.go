@@ -253,14 +253,19 @@ func (handler *Handler) download_attachment(local_file_path string, message what
 	if err != nil {
 		return err
 	}
-	var destination whatsmeow.File = file
-	if !fallocate_supported(file) {
-		destination = unpreallocated_file{file}
-	}
-	err = handler.client.DownloadToFile(context.TODO(), message, destination)
+	err = handler.download_attachment_to(file, message)
 	close_err := file.Close()
 	if err != nil {
 		return err
 	}
 	return close_err
+}
+
+// download_attachment_to writes the attachment into a file opened for it, which the caller closes
+func (handler *Handler) download_attachment_to(file *os.File, message whatsmeow.DownloadableMessage) error {
+	var destination whatsmeow.File = file
+	if !fallocate_supported(file) {
+		destination = unpreallocated_file{file}
+	}
+	return handler.client.DownloadToFile(context.TODO(), message, destination)
 }
