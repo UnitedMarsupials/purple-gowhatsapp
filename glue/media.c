@@ -208,6 +208,12 @@ static void picture_clicked(gpointer data) {
         purple_notify_error(NULL, "WhatsApp", "Cannot open the file", "This message's media are no longer known. They are remembered only for the most recent messages, while Pidgin runs.");
         return;
     }
+    if (!purple_account_is_connected(item->account)) {
+        char *reason = g_strdup_printf("Account %s is not connected.", purple_account_get_username(item->account));
+        purple_notify_error(NULL, "WhatsApp", "Cannot open the file", reason);
+        g_free(reason);
+        return;
+    }
     if (!item->shows_picture || item->shown) {
         // the file itself, of which this is a preview, or the picture already shown
         fetch_item(item, VARIANT_ORIGINAL, FETCH_OPEN | FETCH_ASKED);
@@ -557,8 +563,16 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
  */
 void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg) {
     char *key = fetch_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, gwamsg->filename);
+    int what = GPOINTER_TO_INT(g_hash_table_lookup(fetches, key));
     g_hash_table_remove(fetches, key);
     g_free(key);
+    // an account gone may have left its conversations, and their logs
+    media_item *item = gowhatsapp_account_exists(gwamsg->account) ? find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId) : NULL;
+    if (item != NULL && item->waits_picture && (what & FETCH_SHOW) && purple_strequal(gwamsg->filename, VARIANT_ORIGINAL)) {
+        // the message's own picture is not coming: logged with its stand-in, as on a failure
+        item->waits_picture = FALSE;
+        try_log(item);
+    }
 }
 
 /*
@@ -678,9 +692,18 @@ static void log_line(media_item *item, PurpleConversation *conv, const char *htm
 void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg) {
     gchar **fields = gwamsg->variants && gwamsg->variants[0] ? g_strsplit(gwamsg->variants[0], "\t", 5) : NULL;
     media_item *item = find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
-    if (fields == NULL || g_strv_length(fields) < 3 || item == NULL) {
-        // whether the chat is a group is not known without the message: an IM opened for a group would not work
-        purple_debug_info(GOWHATSAPP_NAME, "Not linking another form of message %s, which is no longer known.\n", gwamsg->messageId);
+    if (fields == NULL || g_strv_length(fields) < 3) {
+        purple_debug_warning(GOWHATSAPP_NAME, "Another form of message %s is not described.\n", gwamsg->messageId);
+        g_strfreev(fields);
+        return;
+    }
+    if (item == NULL) {
+        // the message's conversation was closed: the link is said on its own, the name of its file not known
+        char *link = make_link(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, fields[0], fields[2], fields[1], NULL);
+        char *text = g_strdup_printf("For an earlier message: %s", link);
+        gowhatsapp_display_text_message(gwamsg->account, NULL, gwamsg->remoteJid, text, time(NULL), gwamsg->isGroup, FALSE, NULL, PURPLE_MESSAGE_SYSTEM, gwamsg->messageId);
+        g_free(text);
+        g_free(link);
         g_strfreev(fields);
         return;
     }

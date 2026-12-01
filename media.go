@@ -19,6 +19,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -611,8 +612,9 @@ func (handler *Handler) fetch_media_now(chat string, id string, variant_key stri
 	entry := handler.media.get(chat, id)
 	if entry == nil {
 		if path := downloaded_media.find(sha256_hex, 0); path != "" {
-			// what its sender said it is is not known any more
-			return path, "", nil
+			// what its sender said it is is not known any more: the file's extension, by which the
+			// desktop opens it, says what it should be
+			return path, mime.TypeByExtension(filepath.Ext(path)), nil
 		}
 		return "", "", errors.New("This message's media are no longer known. They are remembered only while Pidgin runs, for the most recent messages.")
 	}
@@ -661,7 +663,12 @@ func (handler *Handler) download_variant(file *os.File, entry *media_entry, vari
 	if !fallocate_supported(file) {
 		destination = unpreallocated_file{file}
 	}
-	return handler.client.DownloadMediaWithPathToFile(context.TODO(), variant.direct_path, variant.enc_sha256, variant.sha256, entry.media_key, entry.media_type, "", false, destination)
+	media_key := entry.media_key
+	if variant.enc_sha256 == nil {
+		// not encrypted, as whatsmeow tells it
+		media_key = nil
+	}
+	return handler.client.DownloadMediaWithPathToFile(context.TODO(), variant.direct_path, variant.enc_sha256, variant.sha256, media_key, entry.media_type, "", false, destination)
 }
 
 /*

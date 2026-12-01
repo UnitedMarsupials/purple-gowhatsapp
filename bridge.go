@@ -558,6 +558,7 @@ func purple_media_variant(account *PurpleAccount, remoteJid string, id string, v
 		msgtype:   C.char(C.gowhatsapp_message_type_media_variant),
 		remoteJid: C.CString(remoteJid),
 		messageId: C.CString(id),
+		isGroup:   bool_to_Cchar(strings.HasSuffix(remoteJid, "@"+types.GroupServer)),
 		variants:  variants_to_ntcstrarray([]media_variant{variant}),
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)

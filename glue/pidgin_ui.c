@@ -148,7 +148,7 @@ void gowhatsapp_pidgin_picture_limits(PurpleConversation *conv, int *width, int 
     int room_height;
     *height = GOWHATSAPP_PICTURE_LINES * (line > 0 ? line : GOWHATSAPP_DEFAULT_LINE_HEIGHT);
     if (imhtml == NULL || !get_room(imhtml, width, &room_height)) {
-        *width = G_MAXINT;
+        *width = GOWHATSAPP_PICTURE_UNMEASURED_WIDTH * *height;
     }
 }
 
@@ -428,8 +428,8 @@ gboolean gowhatsapp_pidgin_ui_available(void) {
 }
 
 void gowhatsapp_pidgin_picture_limits(PurpleConversation *conv, int *width, int *height) {
-    *width = G_MAXINT;
     *height = GOWHATSAPP_PICTURE_LINES * GOWHATSAPP_DEFAULT_LINE_HEIGHT;
+    *width = GOWHATSAPP_PICTURE_UNMEASURED_WIDTH * *height;
 }
 
 gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_id, const char *path, const char *name) {
