@@ -55,6 +55,7 @@ static int gowhatsapp_gio_is_a(const char *mimetype, const char *supertype) {
 import "C"
 
 import (
+	"bytes"
 	"io"
 	"os"
 	"sync"
@@ -89,7 +90,9 @@ func identify(path string, data []byte) (string, string) {
 	}
 	mimetype := C.gowhatsapp_gio_guess(unsafe.Pointer(&data[0]), C.gsize(len(data)))
 	if mimetype == nil {
-		return "", ""
+		// nothing GIO is sure of, as on Windows, where it looks at no contents: a program still shows
+		// by its first bytes, as tdlib-purple tells it too
+		return program_by_start(data), ""
 	}
 	defer C.g_free(C.gpointer(mimetype))
 	return mime_base(C.GoString(mimetype)), ""
@@ -112,4 +115,20 @@ func type_is_a(mimetype string, supertype string) (is bool, known bool) {
 		return false, true
 	}
 	return false, false
+}
+
+// program_by_start tells a program, or a script, by its first bytes alone; empty if it is none
+func program_by_start(data []byte) string {
+	switch {
+	case bytes.HasPrefix(data, []byte("MZ")):
+		return "application/x-msdownload"
+	case bytes.HasPrefix(data, []byte("\x7fELF")):
+		return "application/x-executable"
+	case bytes.HasPrefix(data, []byte{0xfe, 0xed, 0xfa, 0xce}), bytes.HasPrefix(data, []byte{0xfe, 0xed, 0xfa, 0xcf}),
+		bytes.HasPrefix(data, []byte{0xce, 0xfa, 0xed, 0xfe}), bytes.HasPrefix(data, []byte{0xcf, 0xfa, 0xed, 0xfe}):
+		return "application/x-mach-binary"
+	case bytes.HasPrefix(data, []byte("#!")):
+		return "application/x-shellscript"
+	}
+	return ""
 }
