@@ -484,6 +484,7 @@ func purple_update_name(account *PurpleAccount, remoteJid string, pushName strin
 func purple_handle_attachment(account *PurpleAccount, remoteJid string, isGroup bool, senderJid string, caption string, id string, timestamp time.Time,
 	data_type C.int, filename string, extension string, mimetype string, hash_hex string, length uint64, message whatsmeow.DownloadableMessage,
 	width uint32, height uint32, thumbnail []byte, thumbnail_width int, thumbnail_height int, has_cover bool, variants []media_variant,
+	local_path string,
 ) {
 	cmessage := C.struct_gowhatsapp_message{
 		account:         account,
@@ -505,6 +506,10 @@ func purple_handle_attachment(account *PurpleAccount, remoteJid string, isGroup 
 		height:          C.uint32_t(height),
 		variants:        variants_to_ntcstrarray(variants),
 		hasCover:        bool_to_Cchar(has_cover),
+	}
+	if local_path != "" {
+		// downloaded before, found by its hash
+		cmessage.local_path = C.CString(local_path)
 	}
 	if len(thumbnail) > 0 {
 		// RGBA, four bytes a pixel, rows one after another
@@ -617,9 +622,6 @@ func set_verdict(cmessage *C.struct_gowhatsapp_message, found verdict) {
 	}
 	if found.unclickable {
 		cmessage.verdict |= C.GOWHATSAPP_VERDICT_UNCLICKABLE
-	}
-	if found.picture {
-		cmessage.verdict |= C.GOWHATSAPP_VERDICT_PICTURE
 	}
 }
 

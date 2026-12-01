@@ -215,3 +215,19 @@ renamed `notes.txt`, a program for Windows (any `.exe`), and a PDF renamed `repo
 * After a restart, the script's link, followed in the log, opens nothing: a notice gives its path.
 
 Since: files were opened, and pictures decoded, whatever their contents were.
+
+### P13. Pictures written into the message
+
+Send the group a photo; once it is shown, forward the same photo to the group again. Send an
+animated sticker. Copy the photo shown (select it with the text around it, Ctrl+C) and paste it
+into another conversation's entry.
+
+* The photo, once downloaded, takes its stand-in's place as the message is written again: the
+  header (time, sender) stays, and nothing else in the conversation moves or changes.
+* The forwarded photo, downloaded already, shows at once, with no stand-in first.
+* The animated sticker moves; resized narrower than it, the window shows it still and shrunk.
+* What is pasted is the photo as shown, not its blurred stand-in.
+* A note added later ("image/png, but seems like ...") and a link to an HD form come later are in
+  the message, after its links, and stay there when the message is written again.
+
+Since: the picture was written over the stand-in in place, and copying it gave the stand-in.

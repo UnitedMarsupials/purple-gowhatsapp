@@ -55,7 +55,6 @@ enum gowhatsapp_attachment_type {
 // what was found in a medium's file
 #define GOWHATSAPP_VERDICT_WITHHOLD 1 // not opened as it is downloaded
 #define GOWHATSAPP_VERDICT_UNCLICKABLE 2 // not linked: its path is given instead
-#define GOWHATSAPP_VERDICT_PICTURE 4 // a picture, as its sender says: it may be shown
 
 // Structure to communicate go → purple.
 // This holds all data for incoming messages, error messages, login data, etc.
@@ -92,6 +91,7 @@ struct gowhatsapp_message {
     uint32_t thumbnailHeight;
     char **variants; /// the forms a medium can be downloaded in, each "key<TAB>description<TAB>sha256<TAB>MIME type<TAB>addition to the file name<TAB>note"
     char verdict; /// what was found in a medium's file, GOWHATSAPP_VERDICT_... bits; its note is in name
+    char *local_path; /// a picture's file, downloaded before
 };
 typedef struct gowhatsapp_message gowhatsapp_message_t;
 

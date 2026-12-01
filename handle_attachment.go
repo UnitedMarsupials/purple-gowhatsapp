@@ -225,8 +225,13 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			variants:   variants,
 		})
 		caption = escape_text(caption)
+		local_path := ""
+		if data_type == C.gowhatsapp_attachment_type_image || data_type == C.gowhatsapp_attachment_type_sticker {
+			// a picture downloaded before is shown at once, without a stand-in
+			local_path = downloaded_media.find(hash, length)
+		}
 		purple_handle_attachment(handler.account, chat, source.IsGroup, sender, caption, id, timestamp, data_type, filename, extension, mimetype, hash, length, downloadable,
-			width, height, thumbnail_rgba, thumbnail_width, thumbnail_height, cover != nil, variants)
+			width, height, thumbnail_rgba, thumbnail_width, thumbnail_height, cover != nil, variants, local_path)
 	}
 }
 
