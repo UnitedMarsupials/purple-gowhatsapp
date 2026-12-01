@@ -38,15 +38,19 @@
     * `xfer`: treat as file download
     * `both`: do both (default)
 
-  Note: Attachment download behaviour is influenced by the `attachment-path-template` setting.  
+  Note: Attachment download behaviour is influenced by the `attachment-path-template` setting.
+
   In Pidgin, media are shown as described under `download-media-automatically`, where `inline` and `both` both mean that photos and stickers are shown, and `xfer` that they are linked to, as any other file is.
 
-* `download-media-automatically` bool  
+* `download-media-automatically` bool\
   Pidgin only. If set to true (default), photos, stickers and the bigger covers of videos are downloaded as their messages come. Each contact or group chat can override this from its menu in the buddy list (also found in the conversation window): "Download media automatically" or "Stop downloading media automatically".
 
-  In Pidgin, a message with a photo, a sticker or a video is shown at once, its picture as a stand-in: the low-quality thumbnail the message carries, else a grey box. The picture itself takes the stand-in's place when it has been downloaded, at once if media are downloaded automatically, else when the stand-in is clicked. A downloaded picture opens in the desktop's viewer when clicked.  
-  Videos, recordings and documents get links, one for each form they can be had in: a video sent in HD has its original and the one in standard quality, and WhatsApp may have encoded it in others too. Clicking a link (or a video's cover) downloads the file, unless it is here already, and opens it with the desktop's program for it. Nothing asks where to save it: files go where `attachment-path-template` says, else to `$purple/whatsapp-media/$title/$filename$extension`. A file downloaded once is found again by its hash, listed in `whatsmeow-media.index` in the purple directory, and not downloaded twice.  
-  The links (`whatsmeow://...`) are handled by the plug-in. They also work in the conversation log, after Pidgin restarts, for files downloaded before. The media of a message are remembered while Pidgin runs, for the most recent messages; older ones can no longer be downloaded.  
+  In Pidgin, a message with a photo, a sticker or a video is shown at once, its picture as a stand-in: the low-quality thumbnail the message carries, else a grey box. The picture itself takes the stand-in's place when it has been downloaded, at once if media are downloaded automatically, else when the stand-in is clicked. A downloaded picture opens in the desktop's viewer when clicked.
+
+  Videos, recordings and documents get links, one for each form they can be had in: a video sent in HD has its original and the one in standard quality, and WhatsApp may have encoded it in others too. Clicking a link (or a video's cover) downloads the file, unless it is here already, and opens it with the desktop's program for it. Nothing asks where to save it: files go where `attachment-path-template` says, else to `$purple/whatsapp-media/$title/$filename$extension`. A file downloaded once is found again by its hash, listed in `whatsmeow-media.index` in the purple directory, and not downloaded twice.
+
+  The links (`whatsmeow://...`) are handled by the plug-in. They also work in the conversation log, after Pidgin restarts, for files downloaded before. The media of a message are remembered while Pidgin runs, for the most recent messages; older ones can no longer be downloaded.
+
   Other front-ends get media as described under `attachment-path-template`.
 
 * `group-is-file-origin` bool  
