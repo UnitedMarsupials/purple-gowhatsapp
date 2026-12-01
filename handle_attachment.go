@@ -165,6 +165,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 		dm := message.GetDocumentMessage()
 		if dm != nil {
 			downloadable = dm
+			kind = "DOC"
 			hash = hex.EncodeToString(dm.GetFileSHA256())
 			filename = dm.GetFileName()
 			if filename == "" {

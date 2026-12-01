@@ -267,7 +267,7 @@ static gboolean shown_size(PurpleConversation *conv, int width, int height, int 
     *shown_width = width;
     *shown_height = height;
     gowhatsapp_fit_size(shown_width, shown_height, max_width, max_height);
-    return width > 0 && height > 0 &&
+    return width > 0 && height > 0 && (gint64)width * height <= GOWHATSAPP_PICTURE_PIXELS_MAX &&
         (gint64)width <= (gint64)*shown_width * GOWHATSAPP_PICTURE_SHRINK_MAX && (gint64)height <= (gint64)*shown_height * GOWHATSAPP_PICTURE_SHRINK_MAX;
 }
 

@@ -484,6 +484,9 @@ func video_variants(vm *waE2E.VideoMessage) []media_variant {
 		length:      vm.GetFileLength(),
 	}}
 	for i, processed := range vm.GetProcessedVideos() {
+		if len(variants) >= media_variants_max {
+			break
+		}
 		if processed.GetDirectPath() == "" {
 			continue
 		}

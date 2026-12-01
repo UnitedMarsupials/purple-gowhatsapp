@@ -260,6 +260,43 @@ static char *form_file_name(const char *path, const char *addition) {
     return name;
 }
 
+/*
+ * Whether a link's variant and hash are of the forms this plug-in makes: "o", "v" and a number,
+ * or "a" and a message id, and a SHA-256 in hex, or none. A link can come from anywhere.
+ */
+static gboolean is_variant(const char *variant) {
+    if (purple_strequal(variant, VARIANT_ORIGINAL)) {
+        return TRUE;
+    }
+    if (variant[0] != 'v' && variant[0] != 'a') {
+        return FALSE;
+    }
+    if (variant[1] == '\0') {
+        return FALSE;
+    }
+    for (const char *c = variant + 1; *c != '\0'; c++) {
+        if (variant[0] == 'v' ? !g_ascii_isdigit(*c) : !g_ascii_isalnum(*c)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static gboolean is_sha256_hex(const char *hex) {
+    if (hex[0] == '\0') {
+        return TRUE;
+    }
+    if (strlen(hex) != 64) {
+        return FALSE;
+    }
+    for (const char *c = hex; *c != '\0'; c++) {
+        if (!g_ascii_isxdigit(*c)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 static void media_link_clicked(const char *url) {
     gchar **parts = g_strsplit(url + strlen(GOWHATSAPP_MEDIA_LINK_SCHEME), "/", 6);
     if (g_strv_length(parts) < 4) {
@@ -272,6 +309,14 @@ static void media_link_clicked(const char *url) {
     char *id = g_uri_unescape_string(parts[2], NULL);
     const char *variant = parts[3];
     const char *sha256_hex = parts[4] ? parts[4] : "";
+    if (!is_variant(variant) || !is_sha256_hex(sha256_hex)) {
+        purple_debug_warning(GOWHATSAPP_NAME, "Not a link to a medium: %s\n", url);
+        g_free(username);
+        g_free(chat);
+        g_free(id);
+        g_strfreev(parts);
+        return;
+    }
     PurpleAccount *account = username ? purple_accounts_find(username, GOWHATSAPP_PRPL_ID) : NULL;
     if (account == NULL || !purple_account_is_connected(account)) {
         char *reason = g_strdup_printf("Account %s is not connected.", username ? username : "");
