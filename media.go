@@ -121,6 +121,9 @@ type media_entry struct {
 // so many media are remembered for each account before the oldest are forgotten
 const media_entries_max = 2000
 
+// so many forms of one medium are taken; messages with more are shown as messages of their own
+const media_variants_max = 31
+
 type media_store struct {
 	mutex    sync.Mutex
 	entries  map[string]*media_entry
@@ -201,6 +204,9 @@ func (store *media_store) add_variant(chat string, id string, sender string, var
 			entry.variants[i] = variant
 			return true
 		}
+	}
+	if len(entry.variants) >= media_variants_max {
+		return false
 	}
 	entry.variants = append(entry.variants, variant)
 	return true
