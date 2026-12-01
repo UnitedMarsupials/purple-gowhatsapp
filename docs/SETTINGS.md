@@ -45,7 +45,7 @@
 * `download-media-automatically` bool\
   Pidgin only. If set to true (default), photos and stickers are downloaded as their messages come. Each contact or group chat can override this from its menu in the buddy list (also found in the conversation window): "Download media automatically" or "Stop downloading media automatically".
 
-  In Pidgin, a message with a photo, a sticker or a video is shown at once, its picture as a stand-in: the low-quality thumbnail the message carries, else a grey box. The picture itself takes the stand-in's place when it has been downloaded, at once if media are downloaded automatically, else when the stand-in is clicked. A downloaded picture opens in the desktop's viewer when clicked. A video's cover, or a document's preview, is shown as the message carries it, and opens the file when clicked.
+  In Pidgin, a message with a photo, a sticker or a video is shown at once, its picture as a stand-in: the low-quality thumbnail the message carries, else a grey box. The picture itself takes the stand-in's place when it has been downloaded, at once if media are downloaded automatically, else when the stand-in is clicked. A downloaded picture opens in the desktop's viewer when clicked. A video's cover, or a document's preview, is shown as the message carries it, and opens the file when clicked; where media are downloaded automatically, a bigger cover, if the sender uploaded one, takes its place.
 
   No picture is shown taller than 23 lines of the conversation's text, nor wider than the conversation: a bigger one is shrunk as it is decoded. The files, and their links, are as sent.
 

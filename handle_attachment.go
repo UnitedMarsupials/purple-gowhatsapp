@@ -79,6 +79,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 		height    uint32          = 0
 		thumbnail []byte          = nil
 		variants  []media_variant = nil
+		cover     *media_cover    = nil
 		kind                      = ""
 		paired                    = waE2E.ContextInfo_NOT_PAIRED_MEDIA
 	)
@@ -114,6 +115,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			length = vm.GetFileLength()
 			caption = vm.GetCaption()
 			width, height, thumbnail = vm.GetWidth(), vm.GetHeight(), vm.GetJPEGThumbnail()
+			cover = video_cover(vm)
 			kind = "VID"
 			variants = video_variants(vm)
 			variants = append(variants, hd_announced(vm.GetContextInfo())...)
@@ -131,6 +133,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			length = ptv.GetFileLength()
 			caption = ptv.GetCaption()
 			width, height, thumbnail = ptv.GetWidth(), ptv.GetHeight(), ptv.GetJPEGThumbnail()
+			cover = video_cover(ptv)
 			kind = "PTV"
 			variants = video_variants(ptv)
 		}
@@ -192,10 +195,14 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			caption = dm.GetCaption()
 			// a preview of the document, such as its first page, if the sender's app made one
 			thumbnail = dm.GetJPEGThumbnail()
+			cover = document_cover(dm)
 			variants = []media_variant{{key: media_variant_original, label: describe(filename+extension, 0, 0, 0, "", length)}}
 		}
 	}
 	if data_type != C.gowhatsapp_attachment_type_none {
+		if cover != nil {
+			handler.log.Infof("Medium of message %s has a cover to download.", id)
+		}
 		if paired != waE2E.ContextInfo_NOT_PAIRED_MEDIA {
 			handler.log.Infof("Medium of message %s is paired: %v", id, paired)
 		}
@@ -221,11 +228,12 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			media_key:  downloadable.GetMediaKey(),
 			media_type: whatsmeow.GetMediaType(downloadable),
 			original:   downloadable,
+			cover:      cover,
 			variants:   variants,
 		})
 		caption = escape_text(caption)
 		purple_handle_attachment(handler.account, chat, source.IsGroup, sender, caption, id, timestamp, data_type, filename, extension, mimetype, hash, length, downloadable,
-			width, height, thumbnail, variants)
+			width, height, thumbnail, cover != nil, variants)
 	}
 }
 

@@ -7,11 +7,15 @@ import "C"
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"os"
@@ -38,6 +42,7 @@ const (
 	media_variant_original  = "o" // the file as sent
 	media_variant_processed = "v" // followed by the index of one of a video's other encodings
 	media_variant_hd        = "h" // the photo or video in HD, sent as a message of its own
+	media_variant_cover     = "c" // a bigger cover of a video or document than the one in the message, kept in memory only
 )
 
 type media_variant struct {
@@ -56,10 +61,61 @@ type media_variant struct {
 	mimetype string
 }
 
+/*
+ * A cover uploaded apart from the medium: bigger than the thumbnail the message carries.
+ * whatsmeow downloads such thumbnails for link previews only; the keys of others are made
+ * from labels of their own, as other WhatsApp libraries (Baileys) have them.
+ */
+type media_cover struct {
+	direct_path string
+	sha256      []byte
+	enc_sha256  []byte
+	media_type  whatsmeow.MediaType
+	mms_type    string
+}
+
+func video_cover(vm *waE2E.VideoMessage) *media_cover {
+	if vm.GetThumbnailDirectPath() == "" {
+		return nil
+	}
+	return &media_cover{vm.GetThumbnailDirectPath(), vm.GetThumbnailSHA256(), vm.GetThumbnailEncSHA256(), "WhatsApp Video Thumbnail Keys", "thumbnail-video"}
+}
+
+func document_cover(dm *waE2E.DocumentMessage) *media_cover {
+	if dm.GetThumbnailDirectPath() == "" {
+		return nil
+	}
+	return &media_cover{dm.GetThumbnailDirectPath(), dm.GetThumbnailSHA256(), dm.GetThumbnailEncSHA256(), "WhatsApp Document Thumbnail Keys", "thumbnail-document"}
+}
+
+// fetch_cover downloads the cover; its size is read from its header, decoding nothing, for purple to decide whether to decode it
+func (handler *Handler) fetch_cover(chat string, id string) ([]byte, image.Config, string, error) {
+	entry := handler.media.get(chat, id)
+	if entry == nil || entry.cover == nil {
+		return nil, image.Config{}, "", errors.New("This message has no cover to download.")
+	}
+	cover := entry.cover
+	media_key, enc_sha256 := entry.media_key, cover.enc_sha256
+	if enc_sha256 == nil || bytes.Equal(enc_sha256, cover.sha256) {
+		// not encrypted, as whatsmeow tells it
+		media_key, enc_sha256 = nil, nil
+	}
+	data, err := handler.client.DownloadMediaWithPath(context.TODO(), cover.direct_path, enc_sha256, cover.sha256, media_key, cover.media_type, cover.mms_type, false)
+	if err != nil {
+		return nil, image.Config{}, "", err
+	}
+	if !is_thumbnail(data) {
+		return nil, image.Config{}, "", errors.New("The cover is not a picture.")
+	}
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	return data, config, format, err
+}
+
 type media_entry struct {
 	media_key  []byte
 	media_type whatsmeow.MediaType
 	original   whatsmeow.DownloadableMessage
+	cover      *media_cover // nil if there is none to download
 	variants   []media_variant
 }
 
@@ -440,6 +496,11 @@ func (handler *Handler) fetch_media(chat string, id string, variant_key string, 
 	}
 	go func() {
 		defer handler.media.end_fetch(fetch_key)
+		if variant_key == media_variant_cover {
+			data, config, format, err := handler.fetch_cover(chat, id)
+			purple_media_cover(handler.account, chat, id, data, config.Width, config.Height, format, err)
+			return
+		}
 		path, err := handler.fetch_media_now(chat, id, variant_key, local_path, sha256_hex)
 		warning := ""
 		if err == nil && path != "" {

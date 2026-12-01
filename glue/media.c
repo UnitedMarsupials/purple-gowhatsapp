@@ -28,6 +28,7 @@
 // the variants of a medium, as media.go names them
 #define VARIANT_ORIGINAL "o"
 #define VARIANT_HD "h" // announced by the message, sent as a message of its own
+#define VARIANT_COVER "c" // a bigger cover of a video or document than its thumbnail
 
 // what is to be done with a variant once it is fetched
 enum {
@@ -45,6 +46,8 @@ typedef struct {
     int standin_id; // the stand-in's id in the image store; 0 if there is none
     gboolean shows_picture; // the picture itself is written over the stand-in, not just a video's cover
     gboolean shown; // the stand-in has been written over
+    gboolean has_cover; // a video or document has a bigger cover to download
+    gboolean cover_shown;
     char *path; // where the file goes
     char *name; // its name, for "Save Image..."
     char *sha256_hex;
@@ -429,6 +432,7 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     item->isGroup = gwamsg->isGroup;
     item->type = gwamsg->subtype;
     item->sha256_hex = g_strdup(gwamsg->hash_hex);
+    item->has_cover = gwamsg->hasCover;
     item->name = g_strdup_printf("%s%s", gwamsg->filename ? gwamsg->filename : "", gwamsg->extension ? gwamsg->extension : "");
 
     const char *chat_alias = NULL;
@@ -534,6 +538,8 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     }
     if (automatic && item->standin_id && picture) {
         fetch_item(item, VARIANT_ORIGINAL, FETCH_SHOW);
+    } else if (automatic && item->standin_id && item->has_cover) {
+        fetch_item(item, VARIANT_COVER, FETCH_SHOW);
     }
 }
 
@@ -556,6 +562,15 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
         }
         if (what & FETCH_ASKED) {
             purple_notify_error(NULL, "WhatsApp", "Cannot download the file", gwamsg->text);
+        }
+        g_free(gwamsg->blob);
+        return;
+    }
+    if (purple_strequal(variant, VARIANT_COVER)) {
+        // shown in the size the thumbnail would be, written over it
+        if (item != NULL && item->standin_id && !item->cover_shown) {
+            PurpleConversation *conv = find_conversation(item->account, item->chat, item->isGroup);
+            item->cover_shown = gowhatsapp_pidgin_replace_picture_data(conv, item->standin_id, gwamsg->blob, gwamsg->blobsize, gwamsg->width, gwamsg->height, gwamsg->mimetype, item->name);
         }
         g_free(gwamsg->blob);
         return;
@@ -678,6 +693,8 @@ static void toggle_downloads(PurpleBlistNode *node, gpointer data) {
         if (item->account == account && purple_strequal(item->chat, chat) && item->standin_id && !item->shown) {
             if (item->shows_picture) {
                 fetch_item(item, VARIANT_ORIGINAL, FETCH_SHOW);
+            } else if (item->has_cover && !item->cover_shown) {
+                fetch_item(item, VARIANT_COVER, FETCH_SHOW);
             }
         }
     }

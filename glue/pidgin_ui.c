@@ -252,19 +252,26 @@ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
  * before anything is decoded, cut down to the limits. One fitting them as it is may be an animation.
  * One whose size is beyond belief is not decoded.
  */
+// The size a picture is shown in; FALSE if it would be shrunk so much it is not to be decoded
+static gboolean shown_size(PurpleConversation *conv, int width, int height, int *shown_width, int *shown_height) {
+    int max_width, max_height;
+    gowhatsapp_pidgin_picture_limits(conv, &max_width, &max_height);
+    *shown_width = width;
+    *shown_height = height;
+    gowhatsapp_fit_size(shown_width, shown_height, max_width, max_height);
+    return width > 0 && height > 0 &&
+        width / *shown_width <= GOWHATSAPP_PICTURE_SHRINK_MAX && height / *shown_height <= GOWHATSAPP_PICTURE_SHRINK_MAX;
+}
+
 static gboolean load_picture(PurpleConversation *conv, const char *path, GdkPixbuf **still, GdkPixbufAnimation **animation) {
     *still = NULL;
     *animation = NULL;
     int width = 0, height = 0;
-    if (path == NULL || gdk_pixbuf_get_file_info(path, &width, &height) == NULL || width <= 0 || height <= 0 ||
-        (gint64)width * height > GOWHATSAPP_PICTURE_MAX_PIXELS) {
+    int shown_width, shown_height;
+    if (path == NULL || gdk_pixbuf_get_file_info(path, &width, &height) == NULL || !shown_size(conv, width, height, &shown_width, &shown_height)) {
         purple_debug_warning(GOWHATSAPP_NAME, "Not showing %s, of %d×%d.\n", path ? path : "nothing", width, height);
         return FALSE;
     }
-    int shown_width = width, shown_height = height;
-    int max_width, max_height;
-    gowhatsapp_pidgin_picture_limits(conv, &max_width, &max_height);
-    gowhatsapp_fit_size(&shown_width, &shown_height, max_width, max_height);
     if (shown_width == width && shown_height == height) {
         *animation = gdk_pixbuf_animation_new_from_file(path, NULL);
         if (*animation == NULL) {
@@ -282,6 +289,8 @@ static gboolean load_picture(PurpleConversation *conv, const char *path, GdkPixb
     return *still != NULL;
 }
 
+static void set_picture(GtkIMHtml *imhtml, GtkIMHtmlImage *image, GdkPixbuf *still, GdkPixbufAnimation *animation, const char *name);
+
 gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_id, const char *path, const char *name) {
     GtkIMHtml *imhtml = get_imhtml(conv);
     GtkIMHtmlImage *image = imhtml ? find_picture(imhtml, image_id) : NULL;
@@ -293,6 +302,35 @@ gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_i
     if (!load_picture(conv, path, &still, &animation)) {
         return FALSE;
     }
+    set_picture(imhtml, image, still, animation, name);
+    return TRUE;
+}
+
+gboolean gowhatsapp_pidgin_replace_picture_data(PurpleConversation *conv, int image_id, const void *data, size_t size, int width, int height, const char *format, const char *name) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    GtkIMHtmlImage *image = imhtml ? find_picture(imhtml, image_id) : NULL;
+    int shown_width, shown_height;
+    if (image == NULL || data == NULL || !shown_size(conv, width, height, &shown_width, &shown_height)) {
+        return FALSE;
+    }
+    // of the one format the data's start says it is, decoded in the size it is shown in
+    GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_type(format, NULL);
+    if (loader == NULL) {
+        return FALSE;
+    }
+    gdk_pixbuf_loader_set_size(loader, shown_width, shown_height);
+    gboolean written = gdk_pixbuf_loader_write(loader, data, size, NULL);
+    gboolean closed = gdk_pixbuf_loader_close(loader, NULL);
+    GdkPixbuf *still = (written && closed) ? gdk_pixbuf_loader_get_pixbuf(loader) : NULL;
+    if (still != NULL) {
+        set_picture(imhtml, image, g_object_ref(still), NULL, name);
+    }
+    g_object_unref(loader);
+    return still != NULL;
+}
+
+// Writes the picture over the one shown, which it takes the references of
+static void set_picture(GtkIMHtml *imhtml, GtkIMHtmlImage *image, GdkPixbuf *still, GdkPixbufAnimation *animation, const char *name) {
     g_object_unref(image->pixbuf);
     image->pixbuf = still;
     image->width = gdk_pixbuf_get_width(still);
@@ -310,7 +348,6 @@ gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_i
     if (get_room(imhtml, &width, &height)) {
         image->scalable.scale(&image->scalable, width, height);
     }
-    return TRUE;
 }
 
 G_GNUC_END_IGNORE_DEPRECATIONS
@@ -401,6 +438,10 @@ void gowhatsapp_pidgin_picture_limits(PurpleConversation *conv, int *width, int 
 }
 
 gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_id, const char *path, const char *name) {
+    return FALSE;
+}
+
+gboolean gowhatsapp_pidgin_replace_picture_data(PurpleConversation *conv, int image_id, const void *data, size_t size, int width, int height, const char *format, const char *name) {
     return FALSE;
 }
 

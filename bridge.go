@@ -476,7 +476,7 @@ func purple_update_name(account *PurpleAccount, remoteJid string, pushName strin
  */
 func purple_handle_attachment(account *PurpleAccount, remoteJid string, isGroup bool, senderJid string, caption string, id string, timestamp time.Time,
 	data_type C.int, filename string, extension string, mimetype string, hash_hex string, length uint64, message whatsmeow.DownloadableMessage,
-	width uint32, height uint32, thumbnail []byte, variants []media_variant,
+	width uint32, height uint32, thumbnail []byte, has_cover bool, variants []media_variant,
 ) {
 	cmessage := C.struct_gowhatsapp_message{
 		account:         account,
@@ -497,6 +497,7 @@ func purple_handle_attachment(account *PurpleAccount, remoteJid string, isGroup 
 		width:           C.uint32_t(width),
 		height:          C.uint32_t(height),
 		variants:        variants_to_ntcstrarray(variants),
+		hasCover:        bool_to_Cchar(has_cover),
 	}
 	if len(thumbnail) > 0 {
 		cmessage.blob = C.CBytes(thumbnail)
@@ -514,6 +515,31 @@ func variants_to_ntcstrarray(variants []media_variant) **C.char {
 		view[i] = C.CString(variant.key + "\t" + variant.label + "\t" + hex.EncodeToString(variant.sha256))
 	}
 	return cvariants
+}
+
+/*
+ * Tells purple the cover of a video or document, or why it could not be had.
+ * Its size, from its header, lets purple decide whether to decode it at all.
+ */
+func purple_media_cover(account *PurpleAccount, remoteJid string, id string, data []byte, width int, height int, format string, err error) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_media),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
+		filename:  C.CString(media_variant_cover),
+	}
+	if err != nil {
+		cmessage.subtype = 1
+		cmessage.text = C.CString(err.Error())
+	} else {
+		cmessage.blob = C.CBytes(data)
+		cmessage.blobsize = C.size_t(len(data))
+		cmessage.width = C.uint32_t(width)
+		cmessage.height = C.uint32_t(height)
+		cmessage.mimetype = C.CString(format)
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
 }
 
 /*

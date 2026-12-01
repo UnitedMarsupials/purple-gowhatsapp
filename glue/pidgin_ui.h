@@ -23,8 +23,9 @@ gboolean gowhatsapp_pidgin_ui_available(void);
 // Pictures are shown no taller than so many lines of the conversation's text, nor wider than it
 #define GOWHATSAPP_PICTURE_LINES 23
 #define GOWHATSAPP_DEFAULT_LINE_HEIGHT 16 // where the conversation's font is not known yet
-// a picture said to be bigger is not decoded at all
-#define GOWHATSAPP_PICTURE_MAX_PIXELS (100 * 1000 * 1000)
+// a picture to be shrunk more than so many times, which its file says it is, is not decoded at all:
+// gdk-pixbuf decodes all but JPEG in full before shrinking it
+#define GOWHATSAPP_PICTURE_SHRINK_MAX 17
 
 // The biggest a picture is shown in this conversation
 void gowhatsapp_pidgin_picture_limits(PurpleConversation *conv, int *width, int *height);
@@ -34,6 +35,9 @@ void gowhatsapp_fit_size(int *width, int *height, int max_width, int max_height)
 
 // Writes the picture in the file, in the size it is shown in, over the one shown with the image store's id; FALSE if there is none such or the file is no picture
 gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_id, const char *path, const char *name);
+
+// The same for a picture in memory, of the format ("jpeg" or "png") and size its header gives
+gboolean gowhatsapp_pidgin_replace_picture_data(PurpleConversation *conv, int image_id, const void *data, size_t size, int width, int height, const char *format, const char *name);
 
 // A left click on the picture shown with the image store's id calls back with data, which goes with the picture
 gboolean gowhatsapp_pidgin_picture_on_click(PurpleConversation *conv, int image_id, const char *tooltip, gowhatsapp_picture_clicked_cb clicked, gpointer data, GDestroyNotify destroy);

@@ -183,5 +183,9 @@ preferences), and send another photo.
 * The PDF's preview and the video's cover are shown in their own size, or shrunk to the same
   limit, never enlarged; clicking one opens the file.
 * Each file opened from its link is as sent, in full.
+* A video or document whose message has a bigger cover (`Medium of message ... has a cover to
+  download` in the log) shows it in place of its thumbnail, shrunk to the same limits, once
+  `Fetching medium c` is answered. If the cover cannot be decrypted (`Medium c of message ... not
+  fetched`), the thumbnail stays.
 
 Since: pictures were shown as big as the window, and decoded in full however big they were.
