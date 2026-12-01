@@ -224,7 +224,12 @@ static void fetch_item(media_item *item, const char *variant, int what) {
 }
 
 static void open_file(const char *path) {
-    char *uri = g_filename_to_uri(path, NULL, NULL);
+    // a file-naming template may give a path relative to the working directory
+    char *here = g_get_current_dir();
+    char *absolute = g_path_is_absolute(path) ? g_strdup(path) : g_build_filename(here, path, NULL);
+    char *uri = g_filename_to_uri(absolute, NULL, NULL);
+    g_free(absolute);
+    g_free(here);
     if (uri != NULL) {
         purple_notify_uri(NULL, uri);
         g_free(uri);
@@ -541,11 +546,15 @@ static GdkPixbuf *pixbuf_from_rgba(const void *pixels, size_t size, int width, i
 static int make_standin(PurpleConversation *conv, GdkPixbuf *small, int width, int height, gboolean picture, gboolean clear) {
     if ((!picture && small != NULL) || width <= 0 || height <= 0) {
         // what is not written over later is shown in the size it came in; so is a picture of unknown size
-        if (small == NULL) {
+        if (small != NULL) {
+            width = gdk_pixbuf_get_width(small);
+            height = gdk_pixbuf_get_height(small);
+        } else if (picture) {
+            // with nothing to go by, a square box: the picture is shown in its own size once it comes
+            width = height = GOWHATSAPP_PICTURE_LINES * GOWHATSAPP_DEFAULT_LINE_HEIGHT / 2;
+        } else {
             return 0;
         }
-        width = gdk_pixbuf_get_width(small);
-        height = gdk_pixbuf_get_height(small);
     }
     // a picture's stand-in in the size the picture will be shown in, and nothing bigger than the limits
     int max_width, max_height;

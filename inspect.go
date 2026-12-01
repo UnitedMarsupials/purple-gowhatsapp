@@ -176,7 +176,12 @@ var inspected_files = struct {
 }{verdicts: map[string]verdict{}}
 
 func inspect_file(path string, claimed string) verdict {
-	key := path + "\x00" + claimed
+	// a file put at the same path later, as when one was removed and another downloaded, is another
+	info, err := os.Stat(path)
+	if err != nil {
+		return inspect(path, nil, claimed)
+	}
+	key := fmt.Sprintf("%s\x00%s\x00%d\x00%d", path, claimed, info.Size(), info.ModTime().UnixNano())
 	inspected_files.Lock()
 	result, ok := inspected_files.verdicts[key]
 	inspected_files.Unlock()
