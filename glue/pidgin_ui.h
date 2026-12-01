@@ -2,6 +2,8 @@
 
 #include <purple.h>
 
+struct _GdkPixbuf; // GdkPixbuf, without needing its headers here
+
 /*
  * What only Pidgin's conversation window can do: write a picture over the stand-in shown for it,
  * act on clicks on such pictures, and handle links of this plug-in's own.
@@ -36,8 +38,8 @@ void gowhatsapp_fit_size(int *width, int *height, int max_width, int max_height)
 // Writes the picture in the file, in the size it is shown in, over the one shown with the image store's id; FALSE if there is none such or the file is no picture
 gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_id, const char *path, const char *name);
 
-// The same for a picture in memory, of the format ("jpeg" or "png") and size its header gives
-gboolean gowhatsapp_pidgin_replace_picture_data(PurpleConversation *conv, int image_id, const void *data, size_t size, int width, int height, const char *format, const char *name);
+// The same for a picture decoded already, shrunk to the limits
+gboolean gowhatsapp_pidgin_replace_picture_pixbuf(PurpleConversation *conv, int image_id, struct _GdkPixbuf *pixbuf, const char *name);
 
 // A left click on the picture shown with the image store's id calls back with data, which goes with the picture
 gboolean gowhatsapp_pidgin_picture_on_click(PurpleConversation *conv, int image_id, const char *tooltip, gowhatsapp_picture_clicked_cb clicked, gpointer data, GDestroyNotify destroy);

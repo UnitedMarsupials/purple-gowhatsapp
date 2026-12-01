@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
+	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
@@ -88,11 +90,11 @@ func document_cover(dm *waE2E.DocumentMessage) *media_cover {
 	return &media_cover{dm.GetThumbnailDirectPath(), dm.GetThumbnailSHA256(), dm.GetThumbnailEncSHA256(), "WhatsApp Document Thumbnail Keys", "thumbnail-document"}
 }
 
-// fetch_cover downloads the cover; its size is read from its header, decoding nothing, for purple to decide whether to decode it
-func (handler *Handler) fetch_cover(chat string, id string) ([]byte, image.Config, string, error) {
+// fetch_cover downloads the cover and decodes it into pixels
+func (handler *Handler) fetch_cover(chat string, id string) ([]byte, int, int, error) {
 	entry := handler.media.get(chat, id)
 	if entry == nil || entry.cover == nil {
-		return nil, image.Config{}, "", errors.New("This message has no cover to download.")
+		return nil, 0, 0, errors.New("This message has no cover to download.")
 	}
 	cover := entry.cover
 	media_key, enc_sha256 := entry.media_key, cover.enc_sha256
@@ -102,13 +104,9 @@ func (handler *Handler) fetch_cover(chat string, id string) ([]byte, image.Confi
 	}
 	data, err := handler.client.DownloadMediaWithPath(context.TODO(), cover.direct_path, enc_sha256, cover.sha256, media_key, cover.media_type, cover.mms_type, false)
 	if err != nil {
-		return nil, image.Config{}, "", err
+		return nil, 0, 0, err
 	}
-	if !is_thumbnail(data) {
-		return nil, image.Config{}, "", errors.New("The cover is not a picture.")
-	}
-	config, format, err := image.DecodeConfig(bytes.NewReader(data))
-	return data, config, format, err
+	return thumbnail_pixels(data)
 }
 
 type media_entry struct {
@@ -497,8 +495,8 @@ func (handler *Handler) fetch_media(chat string, id string, variant_key string, 
 	go func() {
 		defer handler.media.end_fetch(fetch_key)
 		if variant_key == media_variant_cover {
-			data, config, format, err := handler.fetch_cover(chat, id)
-			purple_media_cover(handler.account, chat, id, data, config.Width, config.Height, format, err)
+			pixels, width, height, err := handler.fetch_cover(chat, id)
+			purple_media_cover(handler.account, chat, id, pixels, width, height, err)
 			return
 		}
 		path, err := handler.fetch_media_now(chat, id, variant_key, local_path, sha256_hex)
@@ -575,10 +573,41 @@ func type_mismatch(path string, claimed string) string {
 	return fmt.Sprintf("Its sender says it is %s, but it is %s.", claimed, strings.SplitN(detected_type, ";", 2)[0])
 }
 
-// is_thumbnail tells whether a thumbnail is the JPEG or PNG thumbnails are
+// is_thumbnail tells whether a thumbnail is in a format Go's standard library decodes: JPEG, as
+// WhatsApp's apps make them, PNG, as they make stickers', or GIF, of which the first frame is shown
 func is_thumbnail(data []byte) bool {
 	detected := http.DetectContentType(data)
-	return detected == "image/jpeg" || detected == "image/png"
+	return detected == "image/jpeg" || detected == "image/png" || detected == "image/gif"
+}
+
+// thumbnails and covers are small by design: one bigger than this, as its header says, is not decoded
+const max_thumbnail_side = 1021
+
+/*
+ * thumbnail_pixels decodes a thumbnail or cover, which is JPEG, PNG or GIF, into RGBA pixels, not
+ * premultiplied, as GdkPixbuf takes them. Decoded by Go's decoders, which cannot overrun a buffer:
+ * no decoder in C sees what the sender's app made.
+ */
+func thumbnail_pixels(data []byte) ([]byte, int, int, error) {
+	if !is_thumbnail(data) {
+		return nil, 0, 0, errors.New("The thumbnail is not a picture.")
+	}
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if (format != "jpeg" && format != "png" && format != "gif") || config.Width <= 0 || config.Height <= 0 ||
+		config.Width > max_thumbnail_side || config.Height > max_thumbnail_side {
+		return nil, 0, 0, fmt.Errorf("A thumbnail of %d×%d in %s is not shown.", config.Width, config.Height, format)
+	}
+	picture, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	bounds := picture.Bounds()
+	pixels := image.NewNRGBA(image.Rect(0, 0, bounds.Dx(), bounds.Dy()))
+	draw.Draw(pixels, pixels.Bounds(), picture, bounds.Min, draw.Src)
+	return pixels.Pix, bounds.Dx(), bounds.Dy(), nil
 }
 
 func (handler *Handler) fetch_media_now(chat string, id string, variant_key string, local_path string, sha256_hex string) (string, error) {

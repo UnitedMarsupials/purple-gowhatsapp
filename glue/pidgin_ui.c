@@ -306,27 +306,23 @@ gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_i
     return TRUE;
 }
 
-gboolean gowhatsapp_pidgin_replace_picture_data(PurpleConversation *conv, int image_id, const void *data, size_t size, int width, int height, const char *format, const char *name) {
+gboolean gowhatsapp_pidgin_replace_picture_pixbuf(PurpleConversation *conv, int image_id, GdkPixbuf *pixbuf, const char *name) {
     GtkIMHtml *imhtml = get_imhtml(conv);
     GtkIMHtmlImage *image = imhtml ? find_picture(imhtml, image_id) : NULL;
-    int shown_width, shown_height;
-    if (image == NULL || data == NULL || !shown_size(conv, width, height, &shown_width, &shown_height)) {
+    if (image == NULL || pixbuf == NULL) {
         return FALSE;
     }
-    // of the one format the data's start says it is, decoded in the size it is shown in
-    GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_type(format, NULL);
-    if (loader == NULL) {
+    int width = gdk_pixbuf_get_width(pixbuf), height = gdk_pixbuf_get_height(pixbuf);
+    int max_width, max_height;
+    gowhatsapp_pidgin_picture_limits(conv, &max_width, &max_height);
+    gowhatsapp_fit_size(&width, &height, max_width, max_height);
+    GdkPixbuf *shown = (width == gdk_pixbuf_get_width(pixbuf) && height == gdk_pixbuf_get_height(pixbuf))
+        ? g_object_ref(pixbuf) : gdk_pixbuf_scale_simple(pixbuf, width, height, GDK_INTERP_BILINEAR);
+    if (shown == NULL) {
         return FALSE;
     }
-    gdk_pixbuf_loader_set_size(loader, shown_width, shown_height);
-    gboolean written = gdk_pixbuf_loader_write(loader, data, size, NULL);
-    gboolean closed = gdk_pixbuf_loader_close(loader, NULL);
-    GdkPixbuf *still = (written && closed) ? gdk_pixbuf_loader_get_pixbuf(loader) : NULL;
-    if (still != NULL) {
-        set_picture(imhtml, image, g_object_ref(still), NULL, name);
-    }
-    g_object_unref(loader);
-    return still != NULL;
+    set_picture(imhtml, image, shown, NULL, name);
+    return TRUE;
 }
 
 // Writes the picture over the one shown, which it takes the references of
@@ -441,7 +437,7 @@ gboolean gowhatsapp_pidgin_replace_picture(PurpleConversation *conv, int image_i
     return FALSE;
 }
 
-gboolean gowhatsapp_pidgin_replace_picture_data(PurpleConversation *conv, int image_id, const void *data, size_t size, int width, int height, const char *format, const char *name) {
+gboolean gowhatsapp_pidgin_replace_picture_pixbuf(PurpleConversation *conv, int image_id, struct _GdkPixbuf *pixbuf, const char *name) {
     return FALSE;
 }
 

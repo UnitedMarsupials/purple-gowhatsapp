@@ -218,9 +218,10 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 				variants[i].mimetype = mimetype
 			}
 		}
-		if !is_thumbnail(thumbnail) {
-			// no picture, whatever its sender says: the stand-in is a box
-			thumbnail = nil
+		// decoded here, the stand-in is made of its pixels; one that is no picture leaves it a box
+		thumbnail_rgba, thumbnail_width, thumbnail_height, err := thumbnail_pixels(thumbnail)
+		if err != nil && len(thumbnail) > 0 {
+			handler.log.Warnf("Thumbnail of message %s not shown: %v", id, err)
 		}
 		chat := source.Chat.ToNonAD().String()
 		sender := source.Sender.ToNonAD().String()
@@ -233,7 +234,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 		})
 		caption = escape_text(caption)
 		purple_handle_attachment(handler.account, chat, source.IsGroup, sender, caption, id, timestamp, data_type, filename, extension, mimetype, hash, length, downloadable,
-			width, height, thumbnail, cover != nil, variants)
+			width, height, thumbnail_rgba, thumbnail_width, thumbnail_height, cover != nil, variants)
 	}
 }
 
