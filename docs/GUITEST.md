@@ -104,3 +104,44 @@ In Finch, or another front-end without Pidgin's window, edit a message of ours w
 
 * Each edit is a line with the new text, "<sender> edited the message from <time>: ...", shown
   and logged; the phone shows ours edited.
+
+## Reactions
+
+### R1. A reaction received
+
+Have the second account react to a message in the test group (`?react <a word of it> 👍`), then
+another member, or the phone, give the same reaction.
+
+* A line under the message lists the reaction, with its count once more than one gave it; the
+  line is not in the log. The notice "reacted with 👍 to message ..." is shown and logged, as
+  before.
+* Taken back (`?react <a word of it>`), the reaction goes from the line, or the line with it.
+
+### R2. Reacting from a message's menu
+
+Right-click a message, and pick a reaction from "React". Pick another one; then "Take Back
+Reaction".
+
+* The reaction is under the message, in bold as ours, in Pidgin and on the phone; the second
+  replaces the first, as WhatsApp has one reaction per member; taking it back removes it.
+* "React" marks ours with a tick; "Take Back Reaction" is there only while we gave one.
+* Log: `Reaction <emoji> to message <id> picked`.
+
+### R3. Clicking a reaction
+
+Click a reaction someone else gave, on the line under a message; then click it again.
+
+* The first click gives it as ours too, in bold, its count one more; the second takes it back.
+* Log: `Reaction <emoji> to message <id> clicked: giving it`, then `taking it back`.
+
+### R4. Who reacted
+
+Point at a reaction under a group's message.
+
+* The tooltip lists who gave it: their names, and "you" for ours.
+
+### R5. Reactions and edits
+
+React to a message, then have it edited (as in E1).
+
+* The edit is written over the text; the line of reactions stays under it.

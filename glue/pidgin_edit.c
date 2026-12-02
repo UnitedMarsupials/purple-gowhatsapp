@@ -37,6 +37,17 @@ static void (*p_gtk_widget_show_all)(GtkWidget *widget);
 static GtkWidget *(*p_gtk_separator_menu_item_new)(void);
 static GtkWidget *(*p_gtk_menu_item_new_with_mnemonic)(const gchar *label);
 static void (*p_gtk_menu_shell_append)(GtkMenuShell *menu_shell, GtkWidget *child);
+static GtkWidget *(*p_gtk_menu_new)(void);
+static void (*p_gtk_menu_item_set_submenu)(GtkMenuItem *menu_item, GtkWidget *submenu);
+static GtkTextTagTable *(*p_gtk_text_buffer_get_tag_table)(GtkTextBuffer *buffer);
+static GtkTextTag *(*p_gtk_text_tag_table_lookup)(GtkTextTagTable *table, const gchar *name);
+static GtkTextTag *(*p_gtk_text_buffer_create_tag)(GtkTextBuffer *buffer, const gchar *tag_name, const gchar *first_property_name, ...);
+static void (*p_gtk_text_buffer_apply_tag)(GtkTextBuffer *buffer, GtkTextTag *tag, const GtkTextIter *start, const GtkTextIter *end);
+static void (*p_gtk_text_buffer_get_iter_at_offset)(GtkTextBuffer *buffer, GtkTextIter *iter, gint char_offset);
+static gint (*p_gtk_text_iter_get_offset)(const GtkTextIter *iter);
+static GSList *(*p_gtk_text_iter_get_tags)(const GtkTextIter *iter);
+static void (*p_gtk_widget_set_has_tooltip)(GtkWidget *widget, gboolean has_tooltip);
+static void (*p_gtk_tooltip_set_text)(GtkTooltip *tooltip, const gchar *text);
 static void (*p_gtk_imhtml_delete)(GtkIMHtml *imhtml, GtkTextIter *start, GtkTextIter *end);
 static void (*p_gtk_imhtml_insert_html_at_iter)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GtkTextIter *iter);
 static void (*p_gtk_imhtml_append_text_with_images)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GSList *unused);
@@ -57,6 +68,8 @@ static gulong popup_hook = 0;
 #define MARK_START "gowhatsapp-start-"
 #define MARK_BODY "gowhatsapp-body-"
 #define MARK_END "gowhatsapp-end-"
+// the end of the line of its reactions under it, if it has one
+#define MARK_REACTIONS "gowhatsapp-reactions-"
 // put before a message's text as it is written, to find where it starts; gone once found, a word joiner, which shows as nothing, should it stay
 #define BODY_MARKER "\xe2\x81\xa0"
 // with each edited message's buffer: its latest text, as HTML, against which the next edit is compared
@@ -564,6 +577,207 @@ static char *find_message_at(GtkTextBuffer *buffer, const GtkTextIter *where) {
 }
 
 /*
+ * Reactions: the line under a message lists them, each with its count if more than one, ours in
+ * bold, as tdlib-purple does; pointed at, a reaction says who gave it; clicked, it is given as
+ * ours, or ours taken back. The line is in the conversation only, not in its log.
+ */
+#define REACTION_TAG "gowhatsapp-reaction "
+#define REACTION_NAMES_KEY "gowhatsapp-reaction-names"
+#define REACTION_TIPS_KEY "gowhatsapp-reaction-tips"
+// the reactions offered by a message's menu, WhatsApp's own first six
+static const char *const quick_reactions[] = {"\xf0\x9f\x91\x8d", "\xe2\x9d\xa4\xef\xb8\x8f", "\xf0\x9f\x98\x82", "\xf0\x9f\x98\xae", "\xf0\x9f\x98\xa2", "\xf0\x9f\x99\x8f"};
+
+// Gives a reaction as ours, or takes ours back (an empty emoji), as ?react does
+static void react(PurpleConversation *conv, const char *id, const char *emoji) {
+    char *command = g_strdup_printf("?react %s %s", id, emoji);
+    gowhatsapp_go_send_message(purple_conversation_get_account(conv), (char *)chat_of(conv), command, purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT);
+    g_free(command);
+}
+
+typedef struct {
+    PurpleConversation *conv;
+    char *id;
+    char *emoji;
+} reaction_request;
+
+static void reaction_request_free(gpointer data, GClosure *closure) {
+    reaction_request *request = data;
+    g_free(request->id);
+    g_free(request->emoji);
+    g_free(request);
+}
+
+static void reaction_chosen(GtkWidget *item, gpointer data) {
+    reaction_request *request = data;
+    if (g_list_find(purple_get_conversations(), request->conv) != NULL) {
+        purple_debug_info(GOWHATSAPP_NAME, "Reaction %s to message %s picked.\n", request->emoji[0] ? request->emoji : "taken back", request->id);
+        react(request->conv, request->id, request->emoji);
+    }
+}
+
+static GtkWidget *reaction_item(PurpleConversation *conv, const char *label, const char *id, const char *emoji) {
+    reaction_request *request = g_new0(reaction_request, 1);
+    request->conv = conv;
+    request->id = g_strdup(id);
+    request->emoji = g_strdup(emoji);
+    GtkWidget *item = p_gtk_menu_item_new_with_mnemonic(label);
+    g_signal_connect_data(item, "activate", G_CALLBACK(reaction_chosen), request, reaction_request_free, 0);
+    return item;
+}
+
+// "React" with WhatsApp's quick reactions, ours marked, and "Take Back Reaction" if we gave one
+static void add_reaction_items(PurpleConversation *conv, GtkWidget *menu, const char *id, const char *own) {
+    GtkWidget *submenu = p_gtk_menu_new();
+    for (gsize i = 0; i < G_N_ELEMENTS(quick_reactions); i++) {
+        char *label = purple_strequal(own, quick_reactions[i]) ? g_strdup_printf("%s \xe2\x9c\x93", quick_reactions[i]) : g_strdup(quick_reactions[i]);
+        p_gtk_menu_shell_append((GtkMenuShell *)submenu, reaction_item(conv, label, id, quick_reactions[i]));
+        g_free(label);
+    }
+    GtkWidget *item = p_gtk_menu_item_new_with_mnemonic("_React");
+    p_gtk_menu_item_set_submenu((GtkMenuItem *)item, submenu);
+    p_gtk_menu_shell_append((GtkMenuShell *)menu, p_gtk_separator_menu_item_new());
+    p_gtk_menu_shell_append((GtkMenuShell *)menu, item);
+    if (own[0]) {
+        p_gtk_menu_shell_append((GtkMenuShell *)menu, reaction_item(conv, "_Take Back Reaction", id, ""));
+    }
+    p_gtk_widget_show_all(menu);
+}
+
+// The message and the emoji a reaction's tag is for, from its name
+static gboolean reaction_of_tag(GtkTextTag *tag, char **id, char **emoji) {
+    char *name = NULL;
+    g_object_get(G_OBJECT(tag), "name", &name, NULL);
+    gboolean found = name != NULL && g_str_has_prefix(name, REACTION_TAG);
+    if (found) {
+        char **parts = g_strsplit(name + strlen(REACTION_TAG), "\t", 2);
+        found = parts[0] != NULL && parts[1] != NULL;
+        if (found) {
+            *id = g_strdup(parts[0]);
+            *emoji = g_strdup(parts[1]);
+        }
+        g_strfreev(parts);
+    }
+    g_free(name);
+    return found;
+}
+
+static GtkTextTag *reaction_tag_at(const GtkTextIter *where) {
+    GSList *tags = p_gtk_text_iter_get_tags(where);
+    GtkTextTag *found = NULL;
+    for (GSList *tag = tags; tag != NULL && found == NULL; tag = tag->next) {
+        if (g_object_get_data(G_OBJECT(tag->data), REACTION_NAMES_KEY) != NULL) {
+            found = tag->data;
+        }
+    }
+    g_slist_free(tags);
+    return found;
+}
+
+// Clicked: given as ours, or ours taken back if it is the one
+static gboolean reaction_event(GtkTextTag *tag, GObject *view, GdkEvent *event, GtkTextIter *where, gpointer data) {
+    PurpleConversation *conv = data;
+    if (event->type != GDK_BUTTON_RELEASE || event->button.button != 1 || g_list_find(purple_get_conversations(), conv) == NULL) {
+        return FALSE;
+    }
+    char *id = NULL, *emoji = NULL;
+    if (reaction_of_tag(tag, &id, &emoji)) {
+        char *own = gowhatsapp_go_own_reaction(purple_conversation_get_account(conv), (char *)chat_of(conv), id);
+        if (own != NULL) {
+            gboolean ours = purple_strequal(own, emoji);
+            purple_debug_info(GOWHATSAPP_NAME, "Reaction %s to message %s clicked: %s.\n", emoji, id, ours ? "taking it back" : "giving it");
+            react(conv, id, ours ? "" : emoji);
+            g_free(own);
+        }
+    }
+    g_free(id);
+    g_free(emoji);
+    // not taken for the start of a selection
+    return TRUE;
+}
+
+// Pointed at: who gave it
+static gboolean querying_tooltip(GtkWidget *view, gint x, gint y, gboolean keyboard, GtkTooltip *tooltip, gpointer data) {
+    if (keyboard) {
+        return FALSE;
+    }
+    gint buffer_x, buffer_y;
+    GtkTextIter where;
+    p_gtk_text_view_window_to_buffer_coords((GtkTextView *)view, GTK_TEXT_WINDOW_WIDGET, x, y, &buffer_x, &buffer_y);
+    p_gtk_text_view_get_iter_at_location((GtkTextView *)view, &where, buffer_x, buffer_y);
+    GtkTextTag *tag = reaction_tag_at(&where);
+    const char *names = tag != NULL ? g_object_get_data(G_OBJECT(tag), REACTION_NAMES_KEY) : NULL;
+    if (names == NULL) {
+        return FALSE;
+    }
+    p_gtk_tooltip_set_text(tooltip, names);
+    return TRUE;
+}
+
+void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    GtkTextBuffer *buffer = imhtml != NULL ? imhtml->text_buffer : NULL;
+    GtkTextMark *end_mark = buffer != NULL ? get_mark(buffer, MARK_END, id) : NULL;
+    if (end_mark == NULL) {
+        return;
+    }
+    // the line as it was goes
+    GtkTextIter end, line_end;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+    GtkTextMark *line_mark = get_mark(buffer, MARK_REACTIONS, id);
+    if (line_mark != NULL) {
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &line_end, line_mark);
+        if (p_gtk_text_iter_compare(&end, &line_end) < 0) {
+            p_gtk_imhtml_delete(imhtml, &end, &line_end);
+            p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+        }
+        p_gtk_text_buffer_delete_mark(buffer, line_mark);
+    }
+    if (text == NULL || text[0] == '\0') {
+        return;
+    }
+    // right gravity only while the line goes in: kept so at the end of the conversation, it would go past the next message too
+    GtkTextMark *after = p_gtk_text_buffer_create_mark(buffer, NULL, &end, FALSE);
+    char **lines = g_strsplit(text, "\n", -1);
+    for (int i = 0; lines[i] != NULL; i++) {
+        char **fields = g_strsplit(lines[i], "\t", 4);
+        if (g_strv_length(fields) == 4) {
+            const char *emoji = fields[0], *count = fields[1], *names = fields[3];
+            gboolean ours = purple_strequal(fields[2], "1");
+            p_gtk_imhtml_insert_html_at_iter(imhtml, i > 0 ? "<font size=\"2\">&nbsp;&nbsp;&nbsp;</font>" : "<br>", GTK_IMHTML_NO_SCROLL, &end);
+            p_gtk_text_buffer_get_iter_at_mark(buffer, &end, after);
+            gint start = p_gtk_text_iter_get_offset(&end);
+            char *escaped = g_markup_escape_text(emoji, -1);
+            char *html = g_strdup_printf("<font size=\"2\">%s%s%s%s%s</font>", ours ? "<b>" : "", escaped, purple_strequal(count, "1") ? "" : " ", purple_strequal(count, "1") ? "" : count, ours ? "</b>" : "");
+            p_gtk_imhtml_insert_html_at_iter(imhtml, html, GTK_IMHTML_NO_SCROLL, &end);
+            p_gtk_text_buffer_get_iter_at_mark(buffer, &end, after);
+            g_free(html);
+            g_free(escaped);
+            // tagged as this message's reaction, for the tooltip and the click
+            char *tag_name = g_strdup_printf(REACTION_TAG "%s\t%s", id, emoji);
+            GtkTextTag *tag = p_gtk_text_tag_table_lookup(p_gtk_text_buffer_get_tag_table(buffer), tag_name);
+            if (tag == NULL) {
+                tag = p_gtk_text_buffer_create_tag(buffer, tag_name, NULL);
+                g_signal_connect(tag, "event", G_CALLBACK(reaction_event), conv);
+            }
+            g_free(tag_name);
+            g_object_set_data_full(G_OBJECT(tag), REACTION_NAMES_KEY, g_strdup(names), g_free);
+            GtkTextIter from;
+            p_gtk_text_buffer_get_iter_at_offset(buffer, &from, start);
+            p_gtk_text_buffer_apply_tag(buffer, tag, &from, &end);
+        }
+        g_strfreev(fields);
+    }
+    g_strfreev(lines);
+    set_mark(buffer, MARK_REACTIONS, id, &end);
+    p_gtk_text_buffer_delete_mark(buffer, after);
+    if (g_object_get_data(G_OBJECT(imhtml), REACTION_TIPS_KEY) == NULL) {
+        g_signal_connect(imhtml, "query-tooltip", G_CALLBACK(querying_tooltip), NULL);
+        g_object_set_data(G_OBJECT(imhtml), REACTION_TIPS_KEY, GINT_TO_POINTER(1));
+        p_gtk_widget_set_has_tooltip((GtkWidget *)imhtml, TRUE);
+    }
+}
+
+/*
  * The menu of a conversation's text, as Pidgin opens it with the right button, gets "Edit
  * Message" on a message of ours that can still be edited.
  */
@@ -587,6 +801,11 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
     p_gtk_text_view_get_iter_at_location((GtkTextView *)(view), &where, buffer_x, buffer_y);
     char *id = find_message_at(((GtkIMHtml *)view)->text_buffer, &where);
     char *text = id != NULL ? gowhatsapp_go_editable_text(purple_conversation_get_account(conv), (char *)chat_of(conv), id) : NULL;
+    char *own = id != NULL ? gowhatsapp_go_own_reaction(purple_conversation_get_account(conv), (char *)chat_of(conv), id) : NULL;
+    if (own != NULL) {
+        add_reaction_items(conv, menu, id, own);
+        g_free(own);
+    }
     if (text != NULL) {
         edit_request *request = g_new0(edit_request, 1);
         request->conv = conv;
@@ -655,7 +874,18 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_imhtml_delete) &&
         LOOK_UP(self, gtk_imhtml_insert_html_at_iter) &&
         LOOK_UP(self, gtk_imhtml_append_text_with_images) &&
-        LOOK_UP(self, gtk_imhtml_get_markup);
+        LOOK_UP(self, gtk_imhtml_get_markup) &&
+        LOOK_UP(self, gtk_menu_new) &&
+        LOOK_UP(self, gtk_menu_item_set_submenu) &&
+        LOOK_UP(self, gtk_text_buffer_get_tag_table) &&
+        LOOK_UP(self, gtk_text_tag_table_lookup) &&
+        LOOK_UP(self, gtk_text_buffer_create_tag) &&
+        LOOK_UP(self, gtk_text_buffer_apply_tag) &&
+        LOOK_UP(self, gtk_text_buffer_get_iter_at_offset) &&
+        LOOK_UP(self, gtk_text_iter_get_offset) &&
+        LOOK_UP(self, gtk_text_iter_get_tags) &&
+        LOOK_UP(self, gtk_widget_set_has_tooltip) &&
+        LOOK_UP(self, gtk_tooltip_set_text);
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
@@ -702,6 +932,9 @@ gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, 
 
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv) {
     return NULL;
+}
+
+void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text) {
 }
 
 #endif
