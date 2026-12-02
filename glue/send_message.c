@@ -36,7 +36,14 @@ gowhatsapp_send_im(PurpleConnection *pc, const gchar *who, const gchar *message,
     if (is_command(message)) {
         return execute_command(pc, message, who, NULL);
     } else {
-        return send_message(pc, who, message, FALSE);
+        int sent = send_message(pc, who, message, FALSE);
+        if (sent > 0) {
+            // libpurple writes the echo once this returns: marked as the message sent
+            char *id = gowhatsapp_go_last_sent_id(purple_connection_get_account(pc));
+            gowhatsapp_pidgin_echo_message(id);
+            free(id);
+        }
+        return sent;
     }
 }
 
@@ -60,7 +67,12 @@ gowhatsapp_send_chat(
                     // See https://keep.imfreedom.org/pidgin/pidgin/file/v2.14.12/libpurple/conversation.c#l191.
                     PurpleConvChat *conv_chat = purple_conversation_get_chat_data(conv);
                     PurpleAccount *account = purple_conversation_get_account(conv);
+                    // marked as the message sent, where its ID is known by now
+                    char *id = gowhatsapp_go_last_sent_id(account);
+                    gowhatsapp_pidgin_writing_message(id);
                     purple_conv_chat_write(conv_chat, purple_account_get_username(account), message, flags, time(NULL));
+                    gowhatsapp_pidgin_writing_message(NULL);
+                    free(id);
                 }
                 return ret;
             }

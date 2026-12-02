@@ -242,6 +242,10 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	} else {
 		// inject message back to self to indicate success
 		setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
+		if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_INTERNAL) {
+			// for purple's echo, written once the sending returns
+			handler.note_sent(send_response.ID)
+		}
 		if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) {
 			ownJid := handler.client.Store.ID.ToNonAD().String()
 			recipientJid := recipient.ToNonAD().String()

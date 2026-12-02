@@ -99,6 +99,7 @@ func gowhatsapp_go_send_message(account *PurpleAccount, who *C.char, message *C.
 		setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
 		if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_INTERNAL) {
 			// blocking mode
+			handler.note_sent("")
 			if handler.send_message(C.GoString(who), C.GoString(message), Cint_to_bool(is_group)) {
 				return 1 // indicate success for purple
 			} else {

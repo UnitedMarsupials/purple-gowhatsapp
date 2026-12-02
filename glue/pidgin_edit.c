@@ -106,6 +106,14 @@ void gowhatsapp_pidgin_log_only(gboolean log_only) {
     writing_log_only = log_only;
 }
 
+// libpurple's echo of an IM sent is written after the sending returns: the ID goes with the next message written only
+static gboolean echo_pending = FALSE;
+
+void gowhatsapp_pidgin_echo_message(const char *id) {
+    gowhatsapp_pidgin_writing_message(id);
+    echo_pending = writing_id != NULL;
+}
+
 /*
  * Emitted by Pidgin as it is about to write into a conversation, with the message as it will be
  * written; TRUE writes nothing.
@@ -152,6 +160,10 @@ static void displayed_message(PurpleAccount *account, const char *who, char *mes
     }
     p_gtk_text_buffer_get_end_iter(buffer, &end);
     set_mark(buffer, MARK_END, writing_id, &end);
+    if (echo_pending) {
+        echo_pending = FALSE;
+        gowhatsapp_pidgin_writing_message(NULL);
+    }
 }
 
 static gboolean is_space(char c) {
@@ -679,6 +691,9 @@ void gowhatsapp_pidgin_writing_message(const char *id) {
 }
 
 void gowhatsapp_pidgin_log_only(gboolean log_only) {
+}
+
+void gowhatsapp_pidgin_echo_message(const char *id) {
 }
 
 gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, const char *html) {

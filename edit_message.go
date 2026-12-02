@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -197,4 +198,34 @@ func gowhatsapp_go_editable_text(account *PurpleAccount, chat *C.char, id *C.cha
 		return nil
 	}
 	return C.CString(message_text(&cached_message.Message))
+}
+
+/*
+ * The ID of the message last sent, for purple's echo of it, which it writes once the sending
+ * returns where the plug-in waits for WhatsApp (the "internal" echo): so marked in Pidgin's window
+ * as the echo the plug-in writes itself is, to be edited or deleted. An echo written at once,
+ * before WhatsApp gave the message its ID, has none.
+ */
+var last_sent = struct {
+	sync.Mutex
+	ids map[*PurpleAccount]string
+}{ids: map[*PurpleAccount]string{}}
+
+func (handler *Handler) note_sent(id string) {
+	last_sent.Lock()
+	defer last_sent.Unlock()
+	last_sent.ids[handler.account] = id
+}
+
+// The ID of the message just sent, if the sending waited for it, and is over; NULL otherwise. The caller frees it.
+//export gowhatsapp_go_last_sent_id
+func gowhatsapp_go_last_sent_id(account *PurpleAccount) *C.char {
+	last_sent.Lock()
+	defer last_sent.Unlock()
+	id := last_sent.ids[account]
+	delete(last_sent.ids, account)
+	if id == "" {
+		return nil
+	}
+	return C.CString(id)
 }

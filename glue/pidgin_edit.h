@@ -17,6 +17,9 @@ void gowhatsapp_pidgin_edit_uninit(void);
 // The message with this ID is being written into a conversation, which marks where it is; NULL once it is written
 void gowhatsapp_pidgin_writing_message(const char *id);
 
+// The next message written into a conversation, libpurple's echo of one sent, has this ID (none if NULL)
+void gowhatsapp_pidgin_echo_message(const char *id);
+
 // What is written into a conversation meanwhile goes to its log only
 void gowhatsapp_pidgin_log_only(gboolean log_only);
 
