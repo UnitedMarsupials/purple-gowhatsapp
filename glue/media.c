@@ -115,6 +115,7 @@ typedef struct {
 static GHashTable *items = NULL; // by item_key
 static GQueue *item_order = NULL;
 static GHashTable *fetches = NULL; // what to do with variants being fetched, by fetch_key
+static GHashTable *warnings = NULL; // variants of messages not shown, warned of by a notice, by fetch_key
 
 static char *item_key(PurpleAccount *account, const char *chat, const char *id) {
     return g_strdup_printf("%p/%s/%s", (void *)account, chat, id);
@@ -1065,8 +1066,11 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
         }
     }
     // a file with something found against it is not given, opened or otherwise, until that has been said for this
-    // message and it is asked for once more; where the message is not known, as after a restart, it was said then
-    gboolean warned = item == NULL || find_link(item, variant) == NULL || gwamsg->name == NULL || gwamsg->name[0] == '\0' ||
+    // message and it is asked for once more; where the message is not shown, as when its link is followed in the
+    // log, a notice says it, and it is given when asked for after that
+    char *warning_key = fetch_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, variant);
+    gboolean warned = item == NULL ? g_hash_table_contains(warnings, warning_key) :
+        find_link(item, variant) == NULL || gwamsg->name == NULL || gwamsg->name[0] == '\0' ||
         ((what & FETCH_WARNED) && said_before(item, variant, gwamsg->name));
     gboolean gives = (what & FETCH_GIVES) && path && path[0] && !(verdict & GOWHATSAPP_VERDICT_UNCLICKABLE) &&
         (!(verdict & GOWHATSAPP_VERDICT_WITHHOLD) || warned);
@@ -1081,6 +1085,7 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
             (verdict & GOWHATSAPP_VERDICT_UNCLICKABLE) ? "" : ".\n\nAsk for it again to have it anyway", path);
         purple_notify_warning(NULL, "WhatsApp", "The file was not given", reason);
         g_free(reason);
+        g_hash_table_add(warnings, g_strdup(warning_key));
     }
     const char *mimetype = item != NULL ? item->mimetype : NULL;
     if (what & FETCH_DRAG) {
@@ -1098,6 +1103,7 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
     if (gives && (what & FETCH_SAVE)) {
         gowhatsapp_pidgin_save_file(path, item != NULL ? item->name : NULL);
     }
+    g_free(warning_key);
     g_free(gwamsg->blob);
 }
 
@@ -1271,6 +1277,7 @@ void gowhatsapp_media_init(PurplePlugin *plugin) {
         items = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, media_item_free);
         item_order = g_queue_new();
         fetches = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+        warnings = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     }
     if (gowhatsapp_pidgin_ui_init(media_link_clicked)) {
         purple_signal_connect(purple_conversations_get_handle(), "deleting-conversation", plugin, PURPLE_CALLBACK(deleting_conversation), NULL);
