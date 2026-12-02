@@ -13,7 +13,33 @@
 // Pidgin 2 is built on GTK 2, whose headers use what GLib has deprecated since
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 #include <gtkconv.h>
+#include <gtkconvwin.h>
 G_GNUC_END_IGNORE_DEPRECATIONS
+
+/*
+ * Pidgin switches to a conversation's tab only if a key or a button caused it, which a link handed
+ * over D-Bus did not: switched to here, then, as tdlib-purple does.
+ */
+static void present(PurpleConversation *conv) {
+    static void (*p_pidgin_conv_window_switch_gtkconv)(PidginWindow *win, PidginConversation *gtkconv) = NULL;
+    purple_conversation_present(conv);
+    if (!purple_strequal(purple_core_get_ui(), "gtk-gaim")) {
+        return;
+    }
+    if (p_pidgin_conv_window_switch_gtkconv == NULL) {
+        GModule *self = g_module_open(NULL, 0);
+        if (self == NULL || !g_module_symbol(self, "pidgin_conv_window_switch_gtkconv", (gpointer *)&p_pidgin_conv_window_switch_gtkconv)) {
+            p_pidgin_conv_window_switch_gtkconv = NULL;
+        }
+        if (self != NULL) {
+            g_module_close(self);
+        }
+    }
+    PidginConversation *gtkconv = PIDGIN_CONVERSATION(conv);
+    if (p_pidgin_conv_window_switch_gtkconv != NULL && gtkconv != NULL && gtkconv->win != NULL) {
+        p_pidgin_conv_window_switch_gtkconv(gtkconv->win, gtkconv);
+    }
+}
 
 // The text goes into the conversation's input field, in Pidgin
 static void suggest_text(PurpleConversation *conv, const char *text) {
@@ -36,6 +62,10 @@ static void suggest_text(PurpleConversation *conv, const char *text) {
     }
 }
 #else
+static void present(PurpleConversation *conv) {
+    purple_conversation_present(conv);
+}
+
 static void suggest_text(PurpleConversation *conv, const char *text) {
 }
 #endif
@@ -85,7 +115,7 @@ static gboolean uri_handler(const char *proto, const char *cmd, GHashTable *para
             if (conv == NULL) {
                 conv = purple_conversation_new(PURPLE_CONV_TYPE_IM, account, jid);
             }
-            purple_conversation_present(conv);
+            present(conv);
             if (text != NULL && text[0]) {
                 suggest_text(conv, text);
             }
