@@ -638,6 +638,21 @@ func purple_set_credentials(account *PurpleAccount, credentials string) {
 }
 
 /*
+ * This will say in a group's conversation, if it is open, what changed in the group.
+ */
+func purple_display_group_update(account *PurpleAccount, remoteJid string, timestamp time.Time, text string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_group_update),
+		remoteJid: C.CString(remoteJid),
+		timestamp: C.time_t(timestamp.Unix()),
+		text:      C.CString(text),
+		isGroup:   bool_to_Cchar(true),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
  * This will forward group information to purple.
  */
 func purple_update_group(account *PurpleAccount, group *types.GroupInfo) {

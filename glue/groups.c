@@ -180,6 +180,16 @@ void gowhatsapp_handle_group(PurpleConnection *pc, gowhatsapp_message_t *gwamsg)
     }
 }
 
+/*
+ * Says what changed in a group, in its conversation, if open: a group's changes do not open it.
+ */
+void gowhatsapp_show_group_update(gowhatsapp_message_t *gwamsg) {
+    PurpleConversation *conv = purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, gwamsg->remoteJid, gwamsg->account);
+    if (conv != NULL) {
+        purple_conversation_write(conv, NULL, gwamsg->text, PURPLE_MESSAGE_SYSTEM, gwamsg->timestamp);
+    }
+}
+
 // Helper functions regarding the purple conversation representing a WhatsApp group
 
 /*
