@@ -428,6 +428,30 @@ func purple_display_text_message(account *PurpleAccount, remoteJid string, isGro
 }
 
 /*
+ * This will show that a message was edited: in Pidgin, written over its earlier version.
+ * id is the edited message's ID, original the time it was sent at (zero if not known).
+ */
+func purple_display_edit(account *PurpleAccount, remoteJid string, isGroup bool, senderJid string, pushName *string, timestamp time.Time, original time.Time, text string, id string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_edit),
+		remoteJid: C.CString(remoteJid),
+		senderJid: C.CString(senderJid),
+		messageId: C.CString(id),
+		timestamp: C.time_t(timestamp.Unix()),
+		text:      C.CString(text),
+		isGroup:   bool_to_Cchar(isGroup),
+	}
+	if !original.IsZero() {
+		cmessage.original_timestamp = C.time_t(original.Unix())
+	}
+	if pushName != nil {
+		cmessage.name = C.CString(*pushName)
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
  * This will display a system message.
  * For soft errors regarding a specific conversation.
  * Single participants and group chats.

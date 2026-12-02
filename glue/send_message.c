@@ -1,5 +1,6 @@
 #include "gowhatsapp.h"
 #include "libwhatsmeow.h"
+#include "pidgin_edit.h"
 
 static int
 send_message(PurpleConnection *pc, const gchar *who, const gchar *message, gboolean is_group) {
@@ -9,8 +10,29 @@ send_message(PurpleConnection *pc, const gchar *who, const gchar *message, gbool
     return gowhatsapp_go_send_message(account, w, m, is_group);
 }
 
+/*
+ * A message sent while one of ours is edited in Pidgin's input field is that message's new text.
+ * Nothing is echoed: the edit is shown in the message's place.
+ */
+static gboolean
+send_edit(PurpleConnection *pc, PurpleConversation *conv, const gchar *who, const gchar *message, gboolean is_group) {
+    char *id = conv != NULL ? gowhatsapp_pidgin_take_edit(conv) : NULL;
+    if (id == NULL) {
+        return FALSE;
+    }
+    char *command = g_strdup_printf("?edit %s %s", id, message);
+    send_message(pc, who, command, is_group);
+    g_free(command);
+    g_free(id);
+    return TRUE;
+}
+
 int
 gowhatsapp_send_im(PurpleConnection *pc, const gchar *who, const gchar *message, PurpleMessageFlags flags) {
+    PurpleConversation *conv = purple_find_conversation_with_account(PURPLE_CONV_TYPE_IM, who, purple_connection_get_account(pc));
+    if (send_edit(pc, conv, who, message, FALSE)) {
+        return 0;
+    }
     if (is_command(message)) {
         return execute_command(pc, message, who, NULL);
     } else {
@@ -26,6 +48,9 @@ gowhatsapp_send_chat(
     if (conv != NULL) {
         gchar *who = (gchar *)purple_conversation_get_data(conv, "name");
         if (who != NULL) {
+            if (send_edit(pc, conv, who, message, TRUE)) {
+                return 0;
+            }
             if (is_command(message)) {
                 return execute_command(pc, message, who, conv);
             } else {
