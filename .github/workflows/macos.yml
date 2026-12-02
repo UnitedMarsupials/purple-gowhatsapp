@@ -1,0 +1,27 @@
+name: macOS
+on:
+  push:
+    branches: [media-ci]
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+    - name: install deps
+      run: |
+        brew install pidgin opusfile pkgconf
+
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+
+    - uses: actions/setup-go@v6
+      with:
+        go-version: '>=1.27.2'
+
+    - name: make
+      run: |
+        cmake -B build -S . | tee cmake.log
+        grep -q 'pidgin' build/CMakeCache.txt
+        cmake --build build
+        file build/glue/libwhatsmeow.*
