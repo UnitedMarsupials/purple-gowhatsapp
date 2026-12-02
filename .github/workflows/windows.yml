@@ -1,7 +1,7 @@
 name: Windows
 on:
   push:
-    branches: [whatsmeow]
+    branches: [media-ci]
 
 jobs:
   build:
@@ -55,6 +55,7 @@ jobs:
      # go list -m -f '{{.Version}}' go.mau.fi/whatsmeow | cut -d- -f 2
     
     - name: Create Nightly Release
+      if: false
       #if: contains(github.ref, 'tags/v')
       uses: ncipollo/release-action@v1
       with:
