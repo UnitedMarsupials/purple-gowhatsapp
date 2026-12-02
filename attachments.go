@@ -228,7 +228,8 @@ func html_escape(text string) string {
  */
 func (handler *Handler) send_document_bytes(recipient types.JID, isGroup bool, data []byte, filename string, caption string) (*whatsmeow.SendResponse, error) {
 	mimetype := http.DetectContentType(data)
-	msg, err := handler.send_file_document(data, mimetype, strings.TrimSuffix(filename, filepath.Ext(filename)), caption)
+	// the name as written, its extension kept, as the phone shows it: what the receiving app makes of a name without one is its own guess
+	msg, err := handler.send_file_document(data, mimetype, filename, caption)
 	if err != nil {
 		return nil, fmt.Errorf("failed to upload file: %v", err)
 	}
