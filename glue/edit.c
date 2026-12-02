@@ -5,8 +5,17 @@
 // The name a message's author goes by in the conversation
 static char *sender_name(PurpleAccount *account, const char *senderJid, const char *pushName) {
     if (purple_strequal(purple_account_get_username(account), senderJid)) {
+        // ours: as the account's alias has it, or else the name we go by on WhatsApp, not our number
         const char *alias = purple_account_get_alias(account);
-        return g_strdup(alias != NULL && alias[0] ? alias : purple_account_get_username(account));
+        PurpleConnection *connection = purple_account_get_connection(account);
+        const char *display_name = connection != NULL ? purple_connection_get_display_name(connection) : NULL;
+        if (alias != NULL && alias[0]) {
+            return g_strdup(alias);
+        }
+        if (pushName != NULL && pushName[0]) {
+            return g_strdup(pushName);
+        }
+        return g_strdup(display_name != NULL && display_name[0] ? display_name : purple_account_get_username(account));
     }
     PurpleBuddy *buddy = purple_find_buddy(account, senderJid);
     if (buddy != NULL) {
