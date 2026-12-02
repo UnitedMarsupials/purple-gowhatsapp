@@ -48,6 +48,7 @@ static gint (*p_gtk_text_iter_get_offset)(const GtkTextIter *iter);
 static GSList *(*p_gtk_text_iter_get_tags)(const GtkTextIter *iter);
 static void (*p_gtk_widget_set_has_tooltip)(GtkWidget *widget, gboolean has_tooltip);
 static void (*p_gtk_tooltip_set_text)(GtkTooltip *tooltip, const gchar *text);
+static void (*p_gtk_text_buffer_apply_tag_by_name)(GtkTextBuffer *buffer, const gchar *name, const GtkTextIter *start, const GtkTextIter *end);
 static void (*p_gtk_imhtml_delete)(GtkIMHtml *imhtml, GtkTextIter *start, GtkTextIter *end);
 static void (*p_gtk_imhtml_insert_html_at_iter)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GtkTextIter *iter);
 static void (*p_gtk_imhtml_append_text_with_images)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GSList *unused);
@@ -386,6 +387,53 @@ gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, 
     return TRUE;
 }
 
+/*
+ * A message deleted for everyone: struck out where it stands, or taken out with the line break
+ * before it, which Pidgin put there for it, and anything under it (the line of its reactions).
+ */
+void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    GtkTextBuffer *buffer = imhtml != NULL ? imhtml->text_buffer : NULL;
+    GtkTextMark *start_mark = buffer != NULL ? get_mark(buffer, MARK_START, id) : NULL;
+    GtkTextMark *body_mark = buffer != NULL ? get_mark(buffer, MARK_BODY, id) : NULL;
+    GtkTextMark *end_mark = buffer != NULL ? get_mark(buffer, MARK_END, id) : NULL;
+    if (start_mark == NULL || body_mark == NULL || end_mark == NULL) {
+        return;
+    }
+    GtkTextIter from, body, to;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &body, body_mark);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &to, end_mark);
+    if (keep) {
+        // GtkIMHtml's own, as for <s>: a tag of ours would need a name, as GtkIMHtml compares the
+        // names of all tags when it draws, and crashes on one without (so tdlib-purple found)
+        p_gtk_text_buffer_apply_tag_by_name(buffer, "STRIKE", &body, &to);
+        return;
+    }
+    const char *after[] = {MARK_REACTIONS, NULL};
+    for (const char **kind = after; *kind != NULL; kind++) {
+        GtkTextMark *mark = get_mark(buffer, *kind, id);
+        GtkTextIter at;
+        if (mark != NULL) {
+            p_gtk_text_buffer_get_iter_at_mark(buffer, &at, mark);
+            if (p_gtk_text_iter_compare(&to, &at) < 0) {
+                to = at;
+            }
+        }
+    }
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &from, start_mark);
+    if (p_gtk_text_iter_backward_char(&from) && p_gtk_text_iter_get_char(&from) != '\n') {
+        p_gtk_text_iter_forward_char(&from);
+    }
+    p_gtk_imhtml_delete(imhtml, &from, &to);
+    const char *kinds[] = {MARK_START, MARK_BODY, MARK_END, MARK_REACTIONS, NULL};
+    for (const char **kind = kinds; *kind != NULL; kind++) {
+        GtkTextMark *mark = get_mark(buffer, *kind, id);
+        if (mark != NULL) {
+            p_gtk_text_buffer_delete_mark(buffer, mark);
+        }
+    }
+}
+
 // The chat a conversation is with, as Go knows it
 static const char *chat_of(PurpleConversation *conv) {
     if (purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT) {
@@ -543,6 +591,51 @@ static void edit_request_free(gpointer data, GClosure *closure) {
     g_free(request->text);
     g_free(request);
 }
+
+static void edit_request_free_later(gpointer data) {
+    edit_request *request = data;
+    g_free(request->id);
+    g_free(request->text);
+    g_free(request);
+}
+
+/*
+ * Asked first, as it cannot be undone. The request is freed by whichever button is picked; a
+ * dialog closed by its window, which calls neither, keeps its few bytes.
+ */
+static void deletion_confirmed(gpointer data, int action) {
+    edit_request *request = data;
+    if (g_list_find(purple_get_conversations(), request->conv) != NULL) {
+        char *command = g_strdup_printf("?delete %s", request->id);
+        purple_debug_info(GOWHATSAPP_NAME, "Deleting message %s.\n", request->id);
+        gowhatsapp_go_send_message(purple_conversation_get_account(request->conv), (char *)chat_of(request->conv), command, purple_conversation_get_type(request->conv) == PURPLE_CONV_TYPE_CHAT);
+        g_free(command);
+    }
+    edit_request_free_later(request);
+}
+
+static void deletion_cancelled(gpointer data, int action) {
+    edit_request_free_later(data);
+}
+
+static void delete_chosen(GtkWidget *item, gpointer data) {
+    edit_request *chosen = data;
+    if (g_list_find(purple_get_conversations(), chosen->conv) == NULL) {
+        return;
+    }
+    // the dialog outlives the menu: its own copy
+    edit_request *request = g_new0(edit_request, 1);
+    request->conv = chosen->conv;
+    request->id = g_strdup(chosen->id);
+    void *handle = purple_request_action(chosen->conv, "Delete Message", "Delete the message for everyone?",
+        "It is taken out of the chat on every member's device.", 1,
+        purple_conversation_get_account(chosen->conv), NULL, chosen->conv, request, 2,
+        "_Delete", PURPLE_CALLBACK(deletion_confirmed), "_Cancel", PURPLE_CALLBACK(deletion_cancelled));
+    if (handle == NULL) {
+        edit_request_free_later(request);
+    }
+}
+
 
 static void edit_chosen(GtkWidget *item, gpointer data) {
     edit_request *request = data;
@@ -813,6 +906,16 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
         add_reaction_items(conv, menu, id, own);
         g_free(own);
     }
+    if (id != NULL && gowhatsapp_go_deletable(purple_conversation_get_account(conv), (char *)chat_of(conv), id)) {
+        edit_request *request = g_new0(edit_request, 1);
+        request->conv = conv;
+        request->id = g_strdup(id);
+        GtkWidget *item = p_gtk_menu_item_new_with_mnemonic("_Delete Message...");
+        g_signal_connect_data(item, "activate", G_CALLBACK(delete_chosen), request, edit_request_free, 0);
+        p_gtk_menu_shell_append((GtkMenuShell *)(menu), p_gtk_separator_menu_item_new());
+        p_gtk_menu_shell_append((GtkMenuShell *)(menu), item);
+        p_gtk_widget_show_all(menu);
+    }
     if (text != NULL) {
         edit_request *request = g_new0(edit_request, 1);
         request->conv = conv;
@@ -892,7 +995,8 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_text_iter_get_offset) &&
         LOOK_UP(self, gtk_text_iter_get_tags) &&
         LOOK_UP(self, gtk_widget_set_has_tooltip) &&
-        LOOK_UP(self, gtk_tooltip_set_text);
+        LOOK_UP(self, gtk_tooltip_set_text) &&
+        LOOK_UP(self, gtk_text_buffer_apply_tag_by_name);
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
@@ -942,6 +1046,9 @@ char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv) {
 }
 
 void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text) {
+}
+
+void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep) {
 }
 
 #endif
