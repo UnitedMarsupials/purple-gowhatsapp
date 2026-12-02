@@ -49,8 +49,12 @@ finds a menu, as one of Pidgin's windows.
 Copy a picture in an image viewer, and a few files in a file manager; paste each into a message,
 add text after each placeholder, and send.
 
-* Each goes into the input field as its placeholder, `[Image#1]` for the picture, `[name#2]` for a
-  file, at the cursor; the debug log says `Pasted <path> as <placeholder>`.
+* Each goes into the input field at the cursor as a thumbnail five lines of its font tall, its
+  placeholder (`[Image#1]` for the picture, `[name#2]` for a file) and path in its tooltip: the
+  picture itself, the thumbnail the file manager keeps, or one the thumbnailer for its type makes
+  (`Making a thumbnail of <path>` in the log), which takes the place of the placeholder's text once
+  made. A file with none stays its placeholder's text. The log says `Pasted <path> as <placeholder>`.
+* Backspace after a thumbnail takes it out, leaving no "[Image#1]" text behind.
 * The message arrives on the phone in parts: the text before the first placeholder as a message of
   its own, the picture as a photo, the files as files, each with the text after it as its caption.
 * Pidgin shows each part sent: the file's name in italics, with its caption.
