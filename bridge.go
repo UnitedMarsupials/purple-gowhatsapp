@@ -656,12 +656,23 @@ func purple_display_group_update(account *PurpleAccount, remoteJid string, times
  * This will forward group information to purple.
  */
 func purple_update_group(account *PurpleAccount, group *types.GroupInfo) {
+	purple_update_group_info(account, group, false)
+}
+
+/*
+ * Group information, as purple_update_group forwards it; refreshed is information on a group
+ * known already, queried again after it changed, which joins no conversation.
+ */
+func purple_update_group_info(account *PurpleAccount, group *types.GroupInfo, refreshed bool) {
 	if group != nil {
 		cmessage := C.struct_gowhatsapp_message{
 			account:   account,
 			msgtype:   C.char(C.gowhatsapp_message_type_group),
 			remoteJid: C.CString(group.JID.ToNonAD().String()),
 			name:      C.CString(group.Name),
+		}
+		if refreshed {
+			cmessage.subtype = 1
 		}
 		cmessage.participants = participants_to_ntcstrarray(group.Participants)
 		C.gowhatsapp_process_message_bridge(cmessage)

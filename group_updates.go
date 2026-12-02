@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"strings"
+	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow/types"
@@ -132,14 +133,37 @@ func (handler *Handler) handle_joined_group(evt *events.JoinedGroup) {
 }
 
 /*
+ * The queries of each group, numbered as they start: an answer is passed on only if none to a
+ * later query was, so that the members shown never go back to an earlier list.
+ */
+var group_refreshes = struct {
+	sync.Mutex
+	started   map[types.JID]uint64
+	published map[types.JID]uint64
+}{started: map[types.JID]uint64{}, published: map[types.JID]uint64{}}
+
+/*
  * Queries the group anew, as joining its conversation does: its name and its members.
+ * This joins no conversation, as a group known already does not when it changes.
  */
 func (handler *Handler) refresh_group(jid types.JID) {
+	jid = jid.ToNonAD()
+	group_refreshes.Lock()
+	group_refreshes.started[jid]++
+	query := group_refreshes.started[jid]
+	group_refreshes.Unlock()
 	group, err := handler.client.GetGroupInfo(context.TODO(), jid)
 	if err != nil || group == nil {
 		handler.log.Warnf("Cannot get information on group %s after its update: %v", jid.String(), err)
 		return
 	}
 	group.Participants = handler.groupChatParticipantsLidToPn(group.Participants, "group update")
-	purple_update_group(handler.account, group)
+	group_refreshes.Lock()
+	defer group_refreshes.Unlock()
+	if query < group_refreshes.published[jid] {
+		// a later query's answer is shown already
+		return
+	}
+	group_refreshes.published[jid] = query
+	purple_update_group_info(handler.account, group, true)
 }

@@ -173,8 +173,8 @@ void gowhatsapp_handle_group(PurpleConnection *pc, gowhatsapp_message_t *gwamsg)
                 gowhatsapp_chat_set_participants(conv_chat, gwamsg->participants);
             }
         }
-        // automatically join all chats (if user wants to)
-        if (purple_account_get_bool(gwamsg->account, GOWHATSAPP_AUTO_JOIN_CHAT_OPTION, FALSE)) {
+        // automatically join all chats (if user wants to), but not again as a group known already changes
+        if (gwamsg->subtype == 0 && purple_account_get_bool(gwamsg->account, GOWHATSAPP_AUTO_JOIN_CHAT_OPTION, FALSE)) {
             gowhatsapp_enter_group_chat(pc, gwamsg->remoteJid, gwamsg->participants); 
         }
     }
