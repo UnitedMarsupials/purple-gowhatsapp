@@ -68,6 +68,7 @@ func gowhatsapp_go_close(account *PurpleAccount, purple_user_dir *C.char, userna
 	if ok {
 		handler.close(account, C.GoString(purple_user_dir), C.GoString(username))
 	}
+	forget_pasted(account)
 }
 
 //export gowhatsapp_go_logout
