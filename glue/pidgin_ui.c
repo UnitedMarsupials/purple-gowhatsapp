@@ -14,6 +14,7 @@ void gowhatsapp_fit_size(int *width, int *height, int max_width, int max_height)
 
 #ifdef GOWHATSAPP_PIDGIN_UI
 #include <gmodule.h>
+#include <glib/gstdio.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 // Pidgin 2 is built on GTK 2, whose headers use what GLib has deprecated since
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
@@ -395,37 +396,42 @@ static int count_frames(GdkPixbufAnimation *animation, int most) {
 gboolean gowhatsapp_pidgin_load_picture(PurpleConversation *conv, const char *path, const char *mimetype, gboolean shrink, GdkPixbuf **still, GdkPixbufAnimation **animation) {
     *still = NULL;
     *animation = NULL;
-    gchar *contents = NULL;
-    gsize length = 0;
-    if (path == NULL || mimetype == NULL || !g_file_get_contents(path, &contents, &length, NULL)) {
+    FILE *file = path != NULL && mimetype != NULL ? g_fopen(path, "rb") : NULL;
+    if (file == NULL) {
         return FALSE;
     }
     gboolean animated_type = purple_strequal(mimetype, "image/gif") || purple_strequal(mimetype, "image/webp");
-    if (animated_type && length > GOWHATSAPP_ANIMATION_BYTES_MAX) {
-        purple_debug_warning(GOWHATSAPP_NAME, "Not showing %s, of %" G_GSIZE_FORMAT " bytes: too many for %s.\n", path, length, mimetype);
-        g_free(contents);
-        return FALSE;
-    }
     GError *error = NULL;
     GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_mime_type(mimetype, &error);
     if (loader == NULL) {
         purple_debug_warning(GOWHATSAPP_NAME, "Not showing %s: %s\n", path, error ? error->message : mimetype);
         g_clear_error(&error);
-        g_free(contents);
+        fclose(file);
         return FALSE;
     }
+    guchar *chunk = g_malloc(GOWHATSAPP_PICTURE_CHUNK);
+    gsize length = 0, got;
     picture_load load = {conv, shrink, 0, 0, 0, 0, FALSE};
     g_signal_connect(loader, "size-prepared", G_CALLBACK(picture_size_prepared), &load);
     gboolean fine = TRUE;
-    for (gsize at = 0; fine && at < length; at += GOWHATSAPP_PICTURE_CHUNK) {
-        fine = gdk_pixbuf_loader_write(loader, (const guchar *)contents + at, MIN(GOWHATSAPP_PICTURE_CHUNK, length - at), NULL) && !load.refused;
+    // read so much at a time: a file too big for an animation is refused before it is all read
+    while (fine && (got = fread(chunk, 1, GOWHATSAPP_PICTURE_CHUNK, file)) > 0) {
+        length += got;
+        if (animated_type && length > GOWHATSAPP_ANIMATION_BYTES_MAX) {
+            purple_debug_warning(GOWHATSAPP_NAME, "Not showing %s, of more than %d bytes: too many for %s.\n", path, GOWHATSAPP_ANIMATION_BYTES_MAX, mimetype);
+            fine = FALSE;
+            break;
+        }
+        fine = gdk_pixbuf_loader_write(loader, chunk, got, NULL) && !load.refused;
         GdkPixbufAnimation *so_far = fine ? gdk_pixbuf_loader_get_animation(loader) : NULL;
         if (so_far != NULL && !gdk_pixbuf_animation_is_static_image(so_far) && count_frames(so_far, GOWHATSAPP_ANIMATION_FRAMES_MAX) > GOWHATSAPP_ANIMATION_FRAMES_MAX) {
             purple_debug_warning(GOWHATSAPP_NAME, "Not showing %s: more than %d frames.\n", path, GOWHATSAPP_ANIMATION_FRAMES_MAX);
             fine = FALSE;
         }
     }
-    g_free(contents);
+    fine = fine && !ferror(file);
+    g_free(chunk);
+    fclose(file);
     // closed even when given up on, as a loader must be
     fine = gdk_pixbuf_loader_close(loader, fine ? &error : NULL) && fine;
     if (!fine) {
@@ -604,11 +610,19 @@ static gboolean forget_menu_box(gpointer data) {
     return FALSE;
 }
 
+// forgets the picture before the main loop is idle, its own forgetting not left to come later
+static void drop_menu_box(void) {
+    if (menu_box_source) {
+        g_source_remove(menu_box_source);
+    }
+    forget_menu_box(NULL);
+}
+
 static gboolean picture_event_seen(GSignalInvocationHint *hint, guint count, const GValue *params, gpointer data) {
     GtkWidget *box = count > 1 ? g_value_get_object(&params[0]) : NULL;
     GdkEvent *event = box ? g_value_get_boxed(&params[1]) : NULL;
     if (event != NULL && event->type == GDK_BUTTON_RELEASE && event->button.button == 3 && g_object_get_data(G_OBJECT(box), ACTIONS_KEY) != NULL) {
-        forget_menu_box(NULL);
+        drop_menu_box();
         menu_box = g_object_ref(box);
         menu_box_source = g_idle_add(forget_menu_box, NULL);
     }
@@ -642,11 +656,7 @@ static gboolean menu_shown(GSignalInvocationHint *hint, guint count, const GValu
         p_gtk_menu_shell_append((GtkMenuShell *)menu, item);
     }
     p_gtk_widget_show_all(menu);
-    forget_menu_box(NULL);
-    if (menu_box_source) {
-        g_source_remove(menu_box_source);
-        menu_box_source = 0;
-    }
+    drop_menu_box();
     return TRUE;
 }
 
@@ -665,10 +675,7 @@ static void unhook_menus(void) {
         g_signal_remove_emission_hook(show_signal, show_hook);
     }
     event_hook = show_hook = 0;
-    if (menu_box_source) {
-        g_source_remove(menu_box_source);
-    }
-    forget_menu_box(NULL);
+    drop_menu_box();
 }
 
 static gboolean picture_pressed(GtkWidget *box, GdkEventButton *event, gpointer data) {

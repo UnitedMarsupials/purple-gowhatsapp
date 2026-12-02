@@ -103,11 +103,21 @@ func (handler *Handler) fetch_cover(chat string, id string) ([]byte, int, int, e
 		// not encrypted, as whatsmeow tells it
 		media_key, enc_sha256 = nil, nil
 	}
-	data, err := handler.client.DownloadMediaWithPath(context.TODO(), cover.direct_path, enc_sha256, cover.sha256, media_key, cover.media_type, cover.mms_type, false)
+	// downloaded to a file, not into memory, whatever its size: only its header is read before its size is known
+	file, err := os.CreateTemp("", "gowhatsapp-cover-*")
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	return thumbnail_pixels(data)
+	defer os.Remove(file.Name())
+	defer file.Close()
+	err = handler.client.DownloadMediaWithPathToFile(context.TODO(), cover.direct_path, enc_sha256, cover.sha256, media_key, cover.media_type, cover.mms_type, false, file)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	if _, err = file.Seek(0, io.SeekStart); err != nil {
+		return nil, 0, 0, err
+	}
+	return thumbnail_pixels_from(file)
 }
 
 type media_entry struct {
@@ -504,13 +514,19 @@ func video_variants(vm *waE2E.VideoMessage) []media_variant {
 	return variants
 }
 
-// path_for_variant puts what tells a video's other encodings apart into its file name
+// path_for_variant puts what tells a medium's other forms apart into its file name, with the extension of
+// the form's own type, where that is not the medium's
 func path_for_variant(path string, variant media_variant) string {
 	if variant.extension == "" {
+		// the medium's own file, named as its sender says
 		return path
 	}
 	extension := filepath.Ext(path)
-	return strings.TrimSuffix(path, extension) + variant.extension + extension
+	own := extension
+	if named := mime_base(mime.TypeByExtension(extension)); variant.mimetype != "" && named != "" && !same_type(variant.mimetype, named) {
+		own = extension_from_mimetype(&variant.mimetype)
+	}
+	return strings.TrimSuffix(path, extension) + variant.extension + own
 }
 
 /*
@@ -603,10 +619,19 @@ const max_thumbnail_side = 1021
  * no decoder in C sees what the sender's app made.
  */
 func thumbnail_pixels(data []byte) ([]byte, int, int, error) {
-	if !is_thumbnail(data) {
+	return thumbnail_pixels_from(bytes.NewReader(data))
+}
+
+func thumbnail_pixels_from(file io.ReadSeeker) ([]byte, int, int, error) {
+	start := make([]byte, 512) // as much as http.DetectContentType looks at
+	n, _ := io.ReadFull(file, start)
+	if !is_thumbnail(start[:n]) {
 		return nil, 0, 0, errors.New("The thumbnail is not a picture.")
 	}
-	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, 0, 0, err
+	}
+	config, format, err := image.DecodeConfig(file)
 	if err != nil {
 		return nil, 0, 0, err
 	}
@@ -614,7 +639,10 @@ func thumbnail_pixels(data []byte) ([]byte, int, int, error) {
 		config.Width > max_thumbnail_side || config.Height > max_thumbnail_side {
 		return nil, 0, 0, fmt.Errorf("A thumbnail of %d×%d in %s is not shown.", config.Width, config.Height, format)
 	}
-	picture, _, err := image.Decode(bytes.NewReader(data))
+	if _, err = file.Seek(0, io.SeekStart); err != nil {
+		return nil, 0, 0, err
+	}
+	picture, _, err := image.Decode(file)
 	if err != nil {
 		return nil, 0, 0, err
 	}

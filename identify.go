@@ -88,14 +88,19 @@ func identify(path string, data []byte) (string, string) {
 	if len(data) == 0 {
 		return "", ""
 	}
-	mimetype := C.gowhatsapp_gio_guess(unsafe.Pointer(&data[0]), C.gsize(len(data)))
-	if mimetype == nil {
-		// nothing GIO is sure of, as on Windows, where it looks at no contents: a program still shows
-		// by its first bytes, as tdlib-purple tells it too
-		return program_by_start(data), ""
+	guessed := ""
+	if mimetype := C.gowhatsapp_gio_guess(unsafe.Pointer(&data[0]), C.gsize(len(data))); mimetype != nil {
+		guessed = mime_base(C.GoString(mimetype))
+		C.g_free(C.gpointer(mimetype))
 	}
-	defer C.g_free(C.gpointer(mimetype))
-	return mime_base(C.GoString(mimetype)), ""
+	if guessed == "" || is_generic(guessed) || guessed == "text/plain" {
+		// nothing GIO is sure of, or only that it is some data or text, as on Windows, where it looks at no
+		// contents: a program still shows by its first bytes, as tdlib-purple tells it too
+		if program := program_by_start(data); program != "" {
+			return program, ""
+		}
+	}
+	return guessed, ""
 }
 
 // type_is_a tells whether the type is the other, or a kind of it (as a Word document is a ZIP

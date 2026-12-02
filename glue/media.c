@@ -38,6 +38,7 @@ enum {
     FETCH_SAVE = 1 << 3, // saved where the user picks
     FETCH_COPY = 1 << 4, // put on the clipboard
     FETCH_DRAG = 1 << 5, // given to the drag under way
+    FETCH_WARNED = 1 << 6, // asked for with something found against the file said already
 };
 // what gives the file to the user, which a file just downloaded with something found against it is not
 #define FETCH_GIVES (FETCH_OPEN | FETCH_SAVE | FETCH_COPY | FETCH_DRAG)
@@ -214,7 +215,17 @@ static gboolean downloads_media(PurpleAccount *account, const char *chat, gboole
     return account_downloads_media(account);
 }
 
+static media_link *find_link(media_item *item, const char *variant);
+
 static void fetch(PurpleAccount *account, const char *chat, const char *id, const char *variant, const char *path, const char *sha256_hex, int what) {
+    if (what & FETCH_GIVES) {
+        // asked for again after a warning: one said while the file came, after it was asked for, is not heeded yet
+        media_item *item = find_item(account, chat, id);
+        media_link *link = item ? find_link(item, variant) : NULL;
+        if (link != NULL && link->found->len > 0) {
+            what |= FETCH_WARNED;
+        }
+    }
     char *key = fetch_key(account, chat, id, variant);
     what |= GPOINTER_TO_INT(g_hash_table_lookup(fetches, key));
     // a variant being fetched already is not fetched twice: its outcome serves both
@@ -1054,8 +1065,9 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
         }
     }
     // a file with something found against it is not given, opened or otherwise, until that has been said for this
-    // message: asked once more, it is; where the message is not known, as after a restart, it was said then
-    gboolean warned = item == NULL || said_before(item, variant, gwamsg->name);
+    // message and it is asked for once more; where the message is not known, as after a restart, it was said then
+    gboolean warned = item == NULL || find_link(item, variant) == NULL || gwamsg->name == NULL || gwamsg->name[0] == '\0' ||
+        ((what & FETCH_WARNED) && said_before(item, variant, gwamsg->name));
     gboolean gives = (what & FETCH_GIVES) && path && path[0] && !(verdict & GOWHATSAPP_VERDICT_UNCLICKABLE) &&
         (!(verdict & GOWHATSAPP_VERDICT_WITHHOLD) || warned);
     const char *addition = NULL;
