@@ -51,8 +51,13 @@ In the buddy list, right-click the second account's buddy (add it first, if need
 
 * WhatsApp has them blocked: the phone lists them under blocked contacts, and messages from them
   stop coming; unblocked, they come again.
-* A failure says so in their conversation, and Pidgin's list of those blocked goes back to
-  WhatsApp's.
+* Only they are blocked: everyone blocked before stays blocked (compare the phone's list before
+  and after). The account's privacy setting is "Block only the users below" from the first
+  connection on.
+* A failure is in the debug log, and Pidgin's list of those blocked goes back to WhatsApp's.
+
+Since: with the account's privacy setting at libpurple's default, "Allow all users", libpurple's
+"Block" emptied the list first, and every contact blocked before was unblocked on WhatsApp.
 
 ### B2. Blocking elsewhere
 

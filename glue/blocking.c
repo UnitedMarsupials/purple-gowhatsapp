@@ -6,7 +6,12 @@
  * blocked changed by libpurple itself.
  */
 void gowhatsapp_add_deny(PurpleConnection *pc, const char *who) {
-    gowhatsapp_go_block(purple_connection_get_account(pc), (char *)who, 1);
+    PurpleAccount *account = purple_connection_get_account(pc);
+    // as gowhatsapp_handle_blocked has it, should libpurple come here first
+    if (purple_account_get_privacy_type(account) != PURPLE_PRIVACY_DENY_USERS) {
+        purple_account_set_privacy_type(account, PURPLE_PRIVACY_DENY_USERS);
+    }
+    gowhatsapp_go_block(account, (char *)who, 1);
 }
 
 void gowhatsapp_rem_deny(PurpleConnection *pc, const char *who) {
@@ -19,6 +24,14 @@ void gowhatsapp_rem_deny(PurpleConnection *pc, const char *who) {
  */
 void gowhatsapp_handle_blocked(gowhatsapp_message_t *gwamsg) {
     PurpleAccount *account = gwamsg->account;
+    /*
+     * WhatsApp has a list of those blocked, and lets all others write: purple's "deny the users
+     * listed". In purple's default, "allow all", libpurple's "Block" first empties the list, every
+     * one in it unblocked on WhatsApp, before blocking the one asked for.
+     */
+    if (purple_account_get_privacy_type(account) != PURPLE_PRIVACY_DENY_USERS) {
+        purple_account_set_privacy_type(account, PURPLE_PRIVACY_DENY_USERS);
+    }
     if (gwamsg->subtype == 2) {
         // the whole list: those no longer in it unblocked, those in it blocked
         GSList *unblocked = NULL;

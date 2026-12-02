@@ -68,8 +68,9 @@ func gowhatsapp_go_block(account *PurpleAccount, who *C.char, block C.int) {
 			if block != 0 {
 				verb = "block"
 			}
-			purple_display_system_message(handler.account, name, false, escape_text("Unable to "+verb+" "+name+": "+err.Error()))
-			// purple's list follows WhatsApp's again
+			// told in the log, not in a conversation of the contact's, which it would open; purple's
+			// list, changed by libpurple already, is WhatsApp's again
+			handler.log.Warnf("Unable to %s %s: %v", verb, name, err)
 			handler.sync_blocklist()
 		}
 	}()
