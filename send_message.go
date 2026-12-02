@@ -353,7 +353,8 @@ func (handler *Handler) send_link_message(recipient types.JID, isGroup bool, lin
 }
 
 func decompose_html(htmldata string) (string, []int, error) {
-	var plaintext strings.Builder
+	// formatting as WhatsApp's marks
+	var plaintext marked_text
 	var image_ids []int
 	var err error
 	tokenizer := html.NewTokenizer(strings.NewReader(htmldata))
@@ -382,17 +383,15 @@ func decompose_html(htmldata string) (string, []int, error) {
 					}
 				}
 			case strings.EqualFold(token.Data, "br"):
-				plaintext.WriteString("\n")
-			case strings.EqualFold(token.Data, "b"):
-				// TODO
-			case strings.EqualFold(token.Data, "i"):
-				// TODO
+				plaintext.write("\n")
+			default:
+				plaintext.open(token.Data)
 			}
 		case next == html.EndTagToken:
-			// TODO
+			plaintext.close(tokenizer.Token().Data)
 		case next == html.TextToken:
 			token := tokenizer.Token()
-			plaintext.WriteString(token.Data)
+			plaintext.write(token.Data)
 		}
 	}
 }
