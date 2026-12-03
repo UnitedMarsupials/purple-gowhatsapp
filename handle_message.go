@@ -194,6 +194,7 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 				text += fmt.Sprintf("deleted %s.", handler.describe_cached_message(pm.GetKey().GetID()))
 				// struck out, or taken out, where it stands
 				purple_show_deletion(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, pm.GetKey().GetID())
+				handler.forget_cached_message(pm.GetKey().GetID())
 			}
 		}
 	}
