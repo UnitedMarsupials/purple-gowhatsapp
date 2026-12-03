@@ -214,6 +214,25 @@ static gboolean can_send_file(PurpleAccount *account, const char *who) {
 }
 
 /*
+ * Whether the chat's protocol takes files there, as purple lets it since 2.14 (Telegram's does);
+ * the chat's open conversation, NULL if none.
+ */
+static gboolean can_send_file_to_chat(PurpleAccount *account, PurpleConversation *conv) {
+#if PURPLE_VERSION_CHECK(2, 14, 0)
+    PurpleConnection *gc = purple_account_get_connection(account);
+    PurplePlugin *prpl = gc != NULL ? purple_connection_get_prpl(gc) : NULL;
+    PurplePluginProtocolInfo *info = prpl != NULL ? PURPLE_PLUGIN_PROTOCOL_INFO(prpl) : NULL;
+    if (conv == NULL || info == NULL || !PURPLE_PROTOCOL_PLUGIN_HAS_FUNC(info, chat_send_file)) {
+        return FALSE;
+    }
+    int id = purple_conv_chat_get_id(PURPLE_CONV_CHAT(conv));
+    return !PURPLE_PROTOCOL_PLUGIN_HAS_FUNC(info, chat_can_receive_file) || info->chat_can_receive_file(gc, id);
+#else
+    return FALSE;
+#endif
+}
+
+/*
  * A forward to another account's chat that was closed, waiting for it to be entered: sent when
  * it is, told as failed if it is not within a minute.
  */
@@ -264,7 +283,7 @@ static void send_elsewhere(PurpleAccount *source, const char *chat, const char *
     if (!has_file) {
         return;
     }
-    if (is_chat || !can_send_file(account, name)) {
+    if (is_chat ? !can_send_file_to_chat(account, conv) : !can_send_file(account, name)) {
         char *text = g_strdup_printf("The file of the message was not forwarded to %s: files cannot be sent there.", label);
         forward_failed(source, chat, text);
         g_free(text);
@@ -549,7 +568,15 @@ void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg) {
         file->chat = g_strdup(gwamsg->remoteJid);
         file->label = g_strdup(gwamsg->name);
         g_hash_table_replace(staged, g_strdup(gwamsg->text), file);
-        serv_send_file(purple_account_get_connection(to_account), gwamsg->senderJid, gwamsg->text);
+        // to a chat, if its protocol takes files there, else to a buddy
+        PurpleConversation *chat = purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, gwamsg->senderJid, to_account);
+        if (chat != NULL && !purple_conv_chat_has_left(PURPLE_CONV_CHAT(chat)) && can_send_file_to_chat(to_account, chat)) {
+#if PURPLE_VERSION_CHECK(2, 14, 0)
+            serv_chat_send_file(purple_account_get_connection(to_account), purple_conv_chat_get_id(PURPLE_CONV_CHAT(chat)), gwamsg->text);
+#endif
+        } else {
+            serv_send_file(purple_account_get_connection(to_account), gwamsg->senderJid, gwamsg->text);
+        }
     } else {
         char *text = g_strdup_printf("The file of the message was not forwarded to %s: the account is not connected", gwamsg->name);
         forward_failed(gwamsg->account, gwamsg->remoteJid, text);

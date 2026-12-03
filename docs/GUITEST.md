@@ -256,8 +256,9 @@ one, say), and to a chat of another account that is open.
 
 * The buddy gets "Forwarded from <sender>:" and the text, in bold over it; the photo follows as a
   file sent, where the protocol takes files from a buddy, under its own name.
-* To a chat, the text goes, and the conversation the message is in says the file was not
-  forwarded there: files cannot be sent to chats.
+* To a chat whose protocol takes files there (a Telegram group, say), the text goes, then the
+  photo as a file sent to the chat. To one of a protocol that does not, the conversation the
+  message is in says the file was not forwarded there: files cannot be sent there.
 * A chat of another account in the buddy list, but closed (a Telegram group, say), is offered
   too: forwarded to, it opens, and the text is sent there once it is entered. Log: `Entering
   <chat> of <account>, to forward message <id> there`, then `Forwarding message <id> to ...`.
