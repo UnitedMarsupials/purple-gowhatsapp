@@ -72,7 +72,7 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 			go handler.fetch_channel_names()
 		}
 		handler.handle_connected()
-		go handler.sync_blocklist()
+		handler.in_blocklist_order(handler.sync_blocklist)
 	case *events.Disconnected:
 		// TODO: Find out if it would be more sensible to handle this as a non-error disconnect.
 		purple_error(handler.account, "Disconnected.", ERROR_TRANSIENT)
