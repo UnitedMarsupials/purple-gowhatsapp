@@ -209,3 +209,42 @@ test, say 120 lines, so that the window is 100, go back as in H2 past 100 lines.
 * A message read back is reacted to, edited and deleted from its menu as any other.
 
 Put the scrollback back afterwards.
+
+## Blocking
+
+### B1. Blocking a contact
+
+In the buddy list, right-click the second account's buddy (add it first, if need be), and pick
+"Block"; then "Unblock".
+
+* WhatsApp has them blocked: the phone lists them under blocked contacts, and messages from them
+  stop coming; unblocked, they come again.
+* Only they are blocked: everyone blocked before stays blocked (compare the phone's list before
+  and after). The account's privacy setting is "Block only the users below" from the first
+  connection on.
+* A failure is in the debug log, and Pidgin's list of those blocked goes back to WhatsApp's once
+  the list is fetched; if it cannot be, the debug log says so, and it is tried again each minute.
+
+Since: with the account's privacy setting at libpurple's default, "Allow all users", libpurple's
+"Block" emptied the list first, and every contact blocked before was unblocked on WhatsApp.
+
+### B2. Blocking elsewhere
+
+Block a contact from the phone, then unblock them.
+
+* Pidgin's list of those blocked (Tools > Privacy) follows each, without a restart.
+* After a restart, the list is WhatsApp's as it is then.
+
+### B3. Blocking a message's sender
+
+Right-click a message of the second account's in the test group; pick "Block <its name>". Right-click
+it again, and pick "Unblock <its name>".
+
+* No dialog asks first. WhatsApp has them blocked: the phone lists them under blocked contacts,
+  and Pidgin's list of those blocked (Tools > Privacy) has them; one request goes out (debug log:
+  `Blocking <jid> from a message's menu`), and no one blocked before is unblocked. Unblocked, they
+  are taken off both lists.
+* Blocked, a message they send to this account directly does not come; unblocked, it does.
+  WhatsApp does not hold back what they write in a group shared with them: their messages in the
+  test group keep coming either way.
+* A message of ours has neither item.

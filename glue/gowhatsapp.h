@@ -39,6 +39,10 @@ void gowhatsapp_display_text_message(PurpleAccount *account, const gchar * sende
 void gowhatsapp_show_edit(gowhatsapp_message_t *gwamsg);
 void gowhatsapp_show_reactions(gowhatsapp_message_t *gwamsg);
 void gowhatsapp_show_deletion(gowhatsapp_message_t *gwamsg);
+// blocking
+void gowhatsapp_add_deny(PurpleConnection *pc, const char *who);
+void gowhatsapp_rem_deny(PurpleConnection *pc, const char *who);
+void gowhatsapp_handle_blocked(gowhatsapp_message_t *gwamsg);
 
 // message_filtering
 gboolean gowhatsapp_append_message_id_if_not_exists(PurpleAccount *account, char *message_id);
