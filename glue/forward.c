@@ -305,37 +305,29 @@ static gboolean entering_timed_out(gpointer data) {
     return FALSE;
 }
 
+// whether a conversation's name is the chat's, outright or as the account's protocol normalizes it
+static gboolean is_chat_named(PurpleAccount *account, const char *name, const char *wanted) {
+    if (purple_strequal(name, wanted)) {
+        return TRUE;
+    }
+    // purple_normalize gives a buffer of its own, overwritten by the next call
+    char *normalized = g_strdup(purple_normalize(account, name));
+    gboolean same = normalized != NULL && purple_strequal(normalized, purple_normalize(account, wanted));
+    g_free(normalized);
+    return same;
+}
+
 /*
- * A chat entered: the forwards waiting for it are sent. A protocol may name the conversation
- * otherwise than its chat's name from the buddy list: the only one waiting on the account is
- * then taken to be for it.
+ * Each forward waiting for this chat, by its name, is sent there; a chat joined by other means
+ * is taken for none, and the forwards waiting for another chat are left to their timeouts.
  */
 static void chat_joined(PurpleConversation *conv, gpointer data) {
     PurpleAccount *account = purple_conversation_get_account(conv);
-    entering_chat *found = NULL;
-    guint waiting = 0;
-    for (GList *e = entering; e != NULL; e = e->next) {
-        entering_chat *forward = e->data;
-        if (forward->account == account) {
-            waiting++;
-            if (found == NULL || purple_strequal(forward->name, purple_conversation_get_name(conv))) {
-                found = forward;
-            }
-        }
-    }
-    if (found == NULL || (waiting > 1 && !purple_strequal(found->name, purple_conversation_get_name(conv)))) {
-        return;
-    }
-    entering = g_list_remove(entering, found);
-    if (g_list_find(purple_accounts_get_all(), found->source) != NULL) {
-        send_elsewhere(found->source, found->chat, found->id, account, conv, found->label);
-    }
-    entering_chat_free(found);
-    // others waiting for this chat by its name, as when forwarded twice at once
+    const char *name = purple_conversation_get_name(conv);
     for (GList *e = entering; e != NULL;) {
         entering_chat *forward = e->data;
         e = e->next;
-        if (forward->account == account && purple_strequal(forward->name, purple_conversation_get_name(conv))) {
+        if (forward->account == account && is_chat_named(account, name, forward->name)) {
             entering = g_list_remove(entering, forward);
             if (g_list_find(purple_accounts_get_all(), forward->source) != NULL) {
                 send_elsewhere(forward->source, forward->chat, forward->id, account, conv, forward->label);

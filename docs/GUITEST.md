@@ -263,7 +263,8 @@ one, say), and to a chat of another account that is open.
   too: forwarded to, it opens, and the text is sent there once it is entered. Log: `Entering
   <chat> of <account>, to forward message <id> there`, then `Forwarding message <id> to ...`.
   One that cannot be entered within a minute is told as such in the conversation the message is
-  in. A closed chat of IRC or XMPP says under it "Not joined: forwarding joins the room";
+  in. Another chat of that account joined by hand meanwhile gets nothing: the forward waits for
+  its own chat, by name. Two forwards to one closed chat both arrive. A closed chat of IRC or XMPP says under it "Not joined: forwarding joins the room";
   forwarded to, the room is joined, and stays so.
 * A location or a contact goes as the text it is shown with.
 * The file is downloaded into `whatsapp-forwarded` in purple's directory. Once sent, it stays ten
