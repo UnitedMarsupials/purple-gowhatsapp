@@ -204,6 +204,8 @@ from the buddy list).
 * A message from those lines that the plug-in wrote, with its ID in the log (a comment the
   conversation does not show), has its menu: it can be reacted to, and, if ours and recent, edited
   and deleted, as one shown since.
+* A message from those lines with reactions kept by the plug-in (R6) has its line of reactions
+  under it, as one shown since; going back (H2) writes those of earlier messages too.
 * With Pidgin's own History plugin loaded, its lines come too: leave it off.
 
 ### H2. Going back

@@ -1334,7 +1334,8 @@ static GPtrArray *take_newer(PurpleConversation *conv, const log_place *from, gu
  * break before it or after it, its marks set where the log says which message it is, and its
  * place in the logs marked where it starts
  */
-static void write_logged_line(GtkIMHtml *imhtml, history_state *state, const taken_line *line, GtkTextMark *at, const char *before, const char *after, GArray *image_ids) {
+// Returns the ID of the message written, if it got its marks here, for its reactions; the caller frees it
+static char *write_logged_line(GtkIMHtml *imhtml, history_state *state, const taken_line *line, GtkTextMark *at, const char *before, const char *after, GArray *image_ids) {
     GtkTextBuffer *buffer = imhtml->text_buffer;
     char *html = load_logged_images(line->html, line->directory, image_ids);
     char *id = NULL;
@@ -1356,8 +1357,10 @@ static void write_logged_line(GtkIMHtml *imhtml, history_state *state, const tak
     g_object_set_data(G_OBJECT(placed->mark), HISTORY_KEY, placed);
     g_ptr_array_add(state->lines, placed);
     char *header_end = strstr(html, LOG_HEADER_END);
+    gboolean marked = FALSE;
     // a message shown already, as one come since, keeps its marks there
     if (id != NULL && header_end != NULL && get_mark(buffer, MARK_START, id) == NULL) {
+        marked = TRUE;
         set_mark(buffer, MARK_START, id, &where);
         char *header = g_strndup(html, header_end + strlen(LOG_HEADER_END) - html);
         insert_at(imhtml, at, header);
@@ -1373,19 +1376,36 @@ static void write_logged_line(GtkIMHtml *imhtml, history_state *state, const tak
     if (after != NULL) {
         insert_at(imhtml, at, after);
     }
-    g_free(id);
     g_free(html);
+    if (!marked) {
+        g_free(id);
+        return NULL;
+    }
+    return id;
 }
 
 // The lines, newest first, written at the mark, oldest first, line breaks between
-static void write_lines(GtkIMHtml *imhtml, history_state *state, GPtrArray *lines, gboolean newest_first_order, GtkTextMark *at, gboolean break_before_first, gboolean break_after_last) {
+static void write_lines(PurpleConversation *conv, GtkIMHtml *imhtml, history_state *state, GPtrArray *lines, gboolean newest_first_order, GtkTextMark *at, gboolean break_before_first, gboolean break_after_last) {
     GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
+    GPtrArray *ids = g_ptr_array_new_with_free_func(g_free);
     for (guint n = 0; n < lines->len; n++) {
         guint i = newest_first_order ? lines->len - 1 - n : n;
         gboolean first = n == 0;
         gboolean last = n == lines->len - 1;
-        write_logged_line(imhtml, state, g_ptr_array_index(lines, i), at, !first || break_before_first ? "<br>" : NULL, last && break_after_last ? "<br>" : NULL, image_ids);
+        char *id = write_logged_line(imhtml, state, g_ptr_array_index(lines, i), at, !first || break_before_first ? "<br>" : NULL, last && break_after_last ? "<br>" : NULL, image_ids);
+        if (id != NULL) {
+            g_ptr_array_add(ids, id);
+        }
     }
+    // the reactions the plug-in keeps, under the messages they are to: the logs have none
+    for (guint i = 0; i < ids->len; i++) {
+        char *reactions = gowhatsapp_go_reactions_text(purple_conversation_get_account(conv), g_ptr_array_index(ids, i));
+        if (reactions != NULL) {
+            place_reactions(conv, imhtml, g_ptr_array_index(ids, i), reactions);
+            g_free(reactions);
+        }
+    }
+    g_ptr_array_free(ids, TRUE);
     // GtkIMHtml holds its own references by now
     for (guint i = 0; i < image_ids->len; i++) {
         purple_imgstore_unref_by_id(g_array_index(image_ids, int, i));
@@ -1618,7 +1638,7 @@ static gboolean load_earlier(gpointer data) {
         // where the view was: the line at the top, after what goes in above it
         GtkTextMark *kept = p_gtk_text_buffer_create_mark(buffer, NULL, &top, FALSE);
         GtkTextMark *at = p_gtk_text_buffer_create_mark(buffer, NULL, &top, FALSE);
-        write_lines(imhtml, state, lines, TRUE, at, FALSE, TRUE);
+        write_lines(conv, imhtml, state, lines, TRUE, at, FALSE, TRUE);
         GtkTextIter old_top;
         p_gtk_text_buffer_get_iter_at_mark(buffer, &old_top, kept);
         for (GSList *m = at_top; m != NULL; m = m->next) {
@@ -1652,7 +1672,7 @@ static void write_later(GtkIMHtml *imhtml, history_state *state, PurpleConversat
     p_gtk_text_buffer_get_end_iter(buffer, &end);
     GtkTextMark *seen = p_gtk_text_buffer_create_mark(buffer, NULL, &end, TRUE);
     GtkTextMark *at = p_gtk_text_buffer_create_mark(buffer, NULL, &end, FALSE);
-    write_lines(imhtml, state, lines, FALSE, at, p_gtk_text_iter_get_offset(&end) > 0, FALSE);
+    write_lines(conv, imhtml, state, lines, FALSE, at, p_gtk_text_iter_get_offset(&end) > 0, FALSE);
     set_place(&state->end, next.path, next.line);
     if (!more) {
         state->stops_short = FALSE;
@@ -1802,7 +1822,7 @@ static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversat
     GtkTextIter end;
     p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
     GtkTextMark *at = p_gtk_text_buffer_create_mark(imhtml->text_buffer, NULL, &end, FALSE);
-    write_lines(imhtml, state, lines, TRUE, at, p_gtk_text_iter_get_offset(&end) > 0, FALSE);
+    write_lines(conv, imhtml, state, lines, TRUE, at, p_gtk_text_iter_get_offset(&end) > 0, FALSE);
     p_gtk_text_buffer_delete_mark(imhtml->text_buffer, at);
     p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
     state->live_mark = p_gtk_text_buffer_create_mark(imhtml->text_buffer, NULL, &end, TRUE);
