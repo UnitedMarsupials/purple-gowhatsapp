@@ -83,6 +83,8 @@ void gowhatsapp_media_init(PurplePlugin *plugin);
 void gowhatsapp_media_uninit(void);
 void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg);
 void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg);
+// opens the cache of downloads in the desktop's file manager
+void gowhatsapp_open_media_cache(void);
 void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg, gboolean old);
 void gowhatsapp_media_verdict(gowhatsapp_message_t *gwamsg);
 void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg);

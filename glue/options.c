@@ -103,6 +103,20 @@ gowhatsapp_add_account_options(GList *account_options)
     account_options = g_list_append(account_options, option);
     #endif
 
+    {
+        // the cache shared by the accounts, named, for whoever wants to look there or clean it up
+        char *directory = g_build_filename(purple_user_dir(), "whatsapp-media", NULL);
+        char *label = g_strdup_printf("Keep files in %s unopened for (days, 0: for ever)", directory);
+        option = purple_account_option_int_new( // MEMCHECK: account_options takes ownership
+            label,
+            GOWHATSAPP_MEDIA_CACHE_DAYS_OPTION,
+            GOWHATSAPP_MEDIA_CACHE_DAYS_DEFAULT
+            );
+        account_options = g_list_append(account_options, option);
+        g_free(label);
+        g_free(directory);
+    }
+
     option = purple_account_option_int_new(
         "Maximum linked file-size (MB)",
         GOWHATSAPP_EMBED_MAX_FILE_SIZE_OPTION,

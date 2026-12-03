@@ -253,14 +253,22 @@ Since: saving, copying and dragging a picture gave the picture shown, not the fi
 
 ### P15. The cache
 
-With no file-naming template, receive a photo and a document, click both; then, with
-`touch -d '40 days ago'`, age the document's file in `~/.purple/whatsapp-media/<chat>/`, and a file
-the template put elsewhere (from an account that has one), and restart Pidgin.
+With no file-naming template, receive a photo and a document, click both; then, with `touch -a -t
+<date 40 days ago>` (`touch -a -d '40 days ago'` with GNU's), age the access time of the
+document's file in `~/.purple/whatsapp-media/<chat>/`, and of a file the template put elsewhere
+(from an account that has one), and restart Pidgin.
 
-* The photo's file shows today's time after each showing or click: wanted, it is marked so.
+* The account's settings show "Keep files in <purple>/whatsapp-media unopened for (days, 0: for
+  ever)", 29 by default; its menu has "Open the Folder of Downloads", which opens that folder in
+  the desktop's file manager.
+* The photo's file shows today's access time after each showing or click: wanted, it is marked so.
 * After the restart (the first login prunes; then once a day) the aged document is gone from the
   cache, with its directory if that is left empty, and its line from the index; the photo stays.
   The aged file outside the cache stays: the template's files are the user's.
+* A file only written long ago (`touch -m`), but opened since, stays: it goes by access time.
+* With the setting at 0, or at 50, nothing is taken off.
+* A file taken off by hand from the folder is downloaded again when clicked; its line leaves the
+  index at the next pruning.
 * Its link, clicked, downloads it again into the cache.
 * With "How to handle images" set to "download to temporary location and show", a photo goes into
   the cache too; after a restart it is shown at once, not downloaded again.

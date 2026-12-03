@@ -242,9 +242,11 @@ func (store *media_store) end_fetch(key string) {
  * One line per file: the hash in hex, the size and the path, separated by tabs.
  *
  * The plug-in's own directory, whatsapp-media in purple's, is its cache: a file there is
- * taken off once it has not been wanted for media_cache_days, and its line with it. Each time
- * one is wanted its times are set, so that this holds where access times are not kept. Files
- * the file-naming template puts elsewhere are the user's: found here, but never taken off.
+ * taken off once it has not been opened for the days the accounts say (media-cache-days, the
+ * most any account says; 0 for ever), by its access time, and its line with it. Each time the
+ * plug-in finds one here its times are set, so that this holds where access times are not kept.
+ * The user may take files off there too: the index forgets them at the next pruning. Files the
+ * file-naming template puts elsewhere are the user's: found here, but never taken off.
  */
 type indexed_file struct {
 	length uint64
@@ -257,18 +259,21 @@ type media_index struct {
 	cache  string
 	loaded bool
 	files  map[string]indexed_file
+	days   map[*PurpleAccount]int // how long each account would have files kept
 }
 
 var downloaded_media media_index
 
-const media_cache_days = 30
-
 var media_pruning sync.Once
 
-func (index *media_index) set_directory(purple_user_dir string) {
+func (index *media_index) set_directory(purple_user_dir string, account *PurpleAccount, days int) {
 	index.mutex.Lock()
 	index.path = filepath.Join(purple_user_dir, "whatsmeow-media.index")
 	index.cache = filepath.Join(purple_user_dir, "whatsapp-media")
+	if index.days == nil {
+		index.days = map[*PurpleAccount]int{}
+	}
+	index.days[account] = days
 	index.mutex.Unlock()
 	// once for all accounts, at the first login and daily after
 	media_pruning.Do(func() {
@@ -296,17 +301,27 @@ func (index *media_index) wanted(path string) {
 }
 
 /*
- * prune takes off the files of the cache not wanted for media_cache_days, indexed or not, and
+ * prune takes off the files of the cache not opened for the days kept, indexed or not, and
  * the directories they leave empty, then writes the index anew without the files gone.
  */
 func (index *media_index) prune() {
 	index.mutex.Lock()
 	cache := index.cache
+	days := 0
+	for _, d := range index.days {
+		if d <= 0 {
+			days = 0 // one account keeping them for ever keeps them for all
+			break
+		}
+		if d > days {
+			days = d
+		}
+	}
 	index.mutex.Unlock()
-	if cache == "" {
+	if cache == "" || days <= 0 {
 		return
 	}
-	oldest := time.Now().AddDate(0, 0, -media_cache_days)
+	oldest := time.Now().AddDate(0, 0, -days)
 	var directories []string
 	emptied := make(map[string]bool)
 	filepath.WalkDir(cache, func(path string, entry fs.DirEntry, err error) error {
@@ -319,10 +334,10 @@ func (index *media_index) prune() {
 		}
 		if entry.IsDir() {
 			directories = append(directories, path)
-			if info.ModTime().Before(oldest) {
+			if accessed(info).Before(oldest) {
 				emptied[path] = true
 			}
-		} else if info.ModTime().Before(oldest) && os.Remove(path) == nil {
+		} else if accessed(info).Before(oldest) && os.Remove(path) == nil {
 			emptied[filepath.Dir(path)] = true
 		}
 		return nil

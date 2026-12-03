@@ -79,6 +79,10 @@ static void action_logout(PurplePluginAction* action) {
   gowhatsapp_go_logout(account);
 }
 
+static void action_media_cache(PurplePluginAction* action) {
+  gowhatsapp_open_media_cache();
+}
+
 static GList * actions(PurplePlugin *plugin, gpointer context) {
     GList* actions = NULL;
     {
@@ -87,6 +91,10 @@ static GList * actions(PurplePlugin *plugin, gpointer context) {
     }
     {
         PurplePluginAction *act = purple_plugin_action_new("Logout", &action_logout);
+        actions = g_list_append(actions, act);
+    }
+    {
+        PurplePluginAction *act = purple_plugin_action_new("Open the Folder of Downloads", &action_media_cache);
         actions = g_list_append(actions, act);
     }
     return actions;

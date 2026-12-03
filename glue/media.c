@@ -253,6 +253,13 @@ static void open_file(const char *path) {
     }
 }
 
+void gowhatsapp_open_media_cache(void) {
+    char *directory = g_build_filename(purple_user_dir(), "whatsapp-media", NULL);
+    g_mkdir_with_parents(directory, 0700);
+    open_file(directory);
+    g_free(directory);
+}
+
 static const char *picture_tooltip(media_item *item) {
     if (item->type == gowhatsapp_attachment_type_video) {
         return "Click to play the video";

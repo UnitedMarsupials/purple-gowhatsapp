@@ -27,6 +27,9 @@
   Stores a number (default: 0) of messages in local volatile memory. Cached messages are used to provide context when displaying reactions, deleted messages, quoting the message while replying to a specific message and voting in polls. See the [notes](./NOTES.md) for details on how to use the reply feature.  
   Note: Cached messages are persisted to the purple home directory as `username.json`.
 
+* `media-cache-days` int  
+  How many days (default: 29) a file in the plug-in's own folder of downloads, `whatsapp-media` in the purple directory, is kept unopened, by its access time, before it is taken off; 0 keeps them for ever. The folder is shared by all accounts: the most days any account says count, and 0 from any keeps them. It is pruned at the first login and daily after. Its path is shown with the setting, and the account's menu has "Open the Folder of Downloads"; files may be taken off there by hand at any time, to be downloaded again when wanted. Files that `attachment-path-template` puts elsewhere are never taken off.
+
 * `discard-old-messages` bool  
   If set to true (default: false), messages older than the connection will be discarded.  
   Note: This is implemented without time-zone information. This might not work as expected when chatting with someone in a different time-zone.
