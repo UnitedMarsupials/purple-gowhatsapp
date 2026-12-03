@@ -955,13 +955,15 @@ static gint newest_first(gconstpointer a, gconstpointer b) {
     return x->time < y->time ? 1 : x->time > y->time ? -1 : 0;
 }
 
-// A log's lines of messages and notices, oldest first; its document's own lines left out
+// A log's lines of messages and notices, oldest first; its document's own lines left out, and
+// libpurple's notice of each time the account disconnected, which would crowd out the messages
 static GPtrArray *logged_lines(const char *content) {
     GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
+    char *disconnected = g_markup_escape_text(g_dgettext("pidgin", "The account has disconnected and you are no longer in this chat. You will automatically rejoin the chat when the account reconnects."), -1);
     char **all = g_strsplit(content, "\n", -1);
     for (char **line = all; *line != NULL; line++) {
         const char *time_start = strstr(*line, LOG_TIME_START);
-        if (time_start == NULL || time_start - *line > 40 || strstr(time_start, LOG_TIME_END) == NULL) {
+        if (time_start == NULL || time_start - *line > 40 || strstr(time_start, LOG_TIME_END) == NULL || strstr(*line, disconnected) != NULL) {
             continue;
         }
         char *html = g_strdup(*line);
@@ -972,6 +974,7 @@ static GPtrArray *logged_lines(const char *content) {
         g_ptr_array_add(lines, html);
     }
     g_strfreev(all);
+    g_free(disconnected);
     return lines;
 }
 
