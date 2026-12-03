@@ -181,3 +181,14 @@ from the buddy list).
   conversation does not show), has its menu: it can be reacted to, and, if ours and recent, edited
   and deleted, as one shown since.
 * With Pidgin's own History plugin loaded, its lines come too: leave it off.
+
+### H2. Going back
+
+Scroll the test group's conversation, filled as in H1, to its top; then turn the mouse wheel up
+there.
+
+* The next 50 older lines of its logs come above, the line read before staying where it was in
+  the window; the debug log says `Filled the conversation with <chat> with <n> earlier lines of its
+  log`. Again, at the top, until the logs have no more.
+* Lines from more than one log, across days and restarts, come in their order, each picture with
+  its own log's.
