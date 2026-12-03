@@ -50,6 +50,8 @@ static GSList *(*p_gtk_text_iter_get_tags)(const GtkTextIter *iter);
 static void (*p_gtk_widget_set_has_tooltip)(GtkWidget *widget, gboolean has_tooltip);
 static void (*p_gtk_tooltip_set_text)(GtkTooltip *tooltip, const gchar *text);
 static void (*p_gtk_text_buffer_apply_tag_by_name)(GtkTextBuffer *buffer, const gchar *name, const GtkTextIter *start, const GtkTextIter *end);
+static gint (*p_gtk_text_buffer_get_line_count)(GtkTextBuffer *buffer);
+static void (*p_gtk_text_buffer_get_iter_at_line)(GtkTextBuffer *buffer, GtkTextIter *iter, gint line_number);
 static void (*p_gtk_text_view_scroll_to_mark)(GtkTextView *text_view, GtkTextMark *mark, gdouble within_margin, gboolean use_align, gdouble xalign, gdouble yalign);
 static void (*p_gtk_imhtml_delete)(GtkIMHtml *imhtml, GtkTextIter *start, GtkTextIter *end);
 static void (*p_gtk_imhtml_insert_html_at_iter)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GtkTextIter *iter);
@@ -134,11 +136,13 @@ void gowhatsapp_pidgin_echo_message(const char *id) {
  * Emitted by Pidgin as it is about to write into a conversation, with the message as it will be
  * written; TRUE writes nothing.
  */
+static gboolean history_hides(PurpleConversation *conv, PurpleMessageFlags flags);
+
 static gboolean displaying_message(PurpleAccount *account, const char *who, char **message, PurpleConversation *conv, PurpleMessageFlags flags) {
     if (!is_ours(conv)) {
         return FALSE;
     }
-    if (writing_log_only) {
+    if (writing_log_only || history_hides(conv, flags)) {
         // in the log by now
         return TRUE;
     }
@@ -1077,12 +1081,199 @@ static void insert_at(GtkIMHtml *imhtml, GtkTextMark *at, const char *html) {
 }
 
 /*
- * A line of the log written at the mark (of right gravity, so after what goes in), with a line
- * break before it or after it, its marks set where the log says which message it is
+ * A conversation's text, as tdlib-purple keeps a tab: filled from its logs, and going back as it
+ * is scrolled to its top; kept to half of the lines Pidgin keeps (its preference
+ * "scrollback_lines"), trimmed by whole messages: the newest taken off as earlier ones come above,
+ * written back from the logs as it is scrolled to its end, the earliest then taken off. While it
+ * stops short of the newest, what comes is logged and not shown, until it is scrolled there, or a
+ * message is sent.
+ *
+ * Each line read back has a mark where it starts, with its place in the logs: the log's path, and
+ * the line's number among those logged_lines() gives of it.
  */
-static void write_logged_line(GtkIMHtml *imhtml, const char *logged, GtkTextMark *at, const char *before, const char *after) {
+#define HISTORY_KEY "gowhatsapp-history"
+#define SCROLLBACK_PREF "/pidgin/conversations/scrollback_lines"
+#define LATER_LINES 50
+
+typedef struct {
+    char *path; // NULL: before all logs
+    gint line;  // G_MAXINT: after the log's last line
+} log_place;
+
+typedef struct {
+    GtkTextMark *mark;
+    log_place place;
+} line_mark;
+
+typedef struct {
+    GtkTextBuffer *buffer;
+    GPtrArray *lines;       // of line_mark
+    log_place live;         // where what is shown as it comes starts in the logs
+    GtkTextMark *live_mark; // and in the text; NULL while it stops short of the newest
+    gboolean stops_short;
+    log_place end;          // the first line not shown, where it stops short
+    guint idle;
+} history_state;
+
+typedef struct {
+    char *html;
+    char *directory;
+    log_place place;
+} taken_line;
+
+static void line_mark_free(gpointer data) {
+    line_mark *line = data;
+    g_free(line->place.path);
+    g_free(line);
+}
+
+static void taken_line_free(gpointer data) {
+    taken_line *line = data;
+    g_free(line->html);
+    g_free(line->directory);
+    g_free(line->place.path);
+    g_free(line);
+}
+
+static void set_place(log_place *place, const char *path, gint line) {
+    char *copy = g_strdup(path);
+    g_free(place->path);
+    place->path = copy;
+    place->line = line;
+}
+
+// logs by their names, which start with the time they were opened
+static gint compare_paths(const char *a, const char *b) {
+    if (a == NULL || b == NULL) {
+        return a == NULL ? (b == NULL ? 0 : -1) : 1;
+    }
+    char *x = g_path_get_basename(a);
+    char *y = g_path_get_basename(b);
+    gint result = strcmp(x, y);
+    g_free(x);
+    g_free(y);
+    return result;
+}
+
+static gint compare_places(const log_place *a, const log_place *b) {
+    gint by_path = compare_paths(a->path, b->path);
+    return by_path != 0 ? by_path : (a->line > b->line) - (a->line < b->line);
+}
+
+static gint oldest_first(gconstpointer a, gconstpointer b) {
+    return newest_first(b, a);
+}
+
+// The conversation's logs in HTML, oldest first
+static GPtrArray *list_logs(PurpleConversation *conv) {
+    PurpleLogType type = purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT ? PURPLE_LOG_CHAT : PURPLE_LOG_IM;
+    GList *logs = g_list_sort(purple_log_get_logs(type, purple_conversation_get_name(conv), purple_conversation_get_account(conv)), oldest_first);
+    GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
+    for (GList *l = logs; l != NULL; l = l->next) {
+        PurpleLogCommonLoggerData *data = ((PurpleLog *)l->data)->logger_data;
+        if (data != NULL && data->path != NULL && g_str_has_suffix(data->path, ".html")) {
+            g_ptr_array_add(paths, g_strdup(data->path));
+        }
+    }
+    g_list_free_full(logs, (GDestroyNotify)purple_log_free);
+    return paths;
+}
+
+static GPtrArray *read_log(const char *path) {
+    gchar *content = NULL;
+    GPtrArray *lines = g_file_get_contents(path, &content, NULL, NULL) ? logged_lines(content) : g_ptr_array_new_with_free_func(g_free);
+    g_free(content);
+    return lines;
+}
+
+static void take(GPtrArray *taken, GPtrArray *logged, const char *path, gint line) {
+    taken_line *one = g_new0(taken_line, 1);
+    one->html = g_strdup(g_ptr_array_index(logged, line));
+    one->directory = g_path_get_dirname(path);
+    set_place(&one->place, path, line);
+    g_ptr_array_add(taken, one);
+}
+
+// Up to so many lines of the logs before the place, newest first
+static GPtrArray *take_older(PurpleConversation *conv, const log_place *from, guint count) {
+    GPtrArray *taken = g_ptr_array_new_with_free_func(taken_line_free);
+    if (from->path == NULL) {
+        return taken;
+    }
+    GPtrArray *paths = list_logs(conv);
+    // the log it is in, or, gone, the last one before it
+    gint file = -1;
+    gint end = G_MAXINT;
+    for (guint i = 0; i < paths->len; i++) {
+        gint order = compare_paths(g_ptr_array_index(paths, i), from->path);
+        if (order < 0) {
+            file = i;
+        } else {
+            if (order == 0) {
+                file = i;
+                end = from->line;
+            }
+            break;
+        }
+    }
+    for (; file >= 0 && taken->len < count; file--, end = G_MAXINT) {
+        const char *path = g_ptr_array_index(paths, file);
+        GPtrArray *logged = read_log(path);
+        gint line = MIN(end, (gint)logged->len);
+        while (line > 0 && taken->len < count) {
+            line--;
+            take(taken, logged, path, line);
+        }
+        g_ptr_array_free(logged, TRUE);
+    }
+    g_ptr_array_free(paths, TRUE);
+    return taken;
+}
+
+// Up to so many lines of the logs from the place on, oldest first; where the next would be, and whether there are more
+static GPtrArray *take_newer(PurpleConversation *conv, const log_place *from, guint count, log_place *next, gboolean *more) {
+    GPtrArray *taken = g_ptr_array_new_with_free_func(taken_line_free);
+    GPtrArray *paths = list_logs(conv);
+    set_place(next, from->path, from->line);
+    *more = FALSE;
+    guint file = 0;
+    gint start = 0;
+    while (file < paths->len) {
+        gint order = compare_paths(g_ptr_array_index(paths, file), from->path);
+        if (order >= 0) {
+            start = order == 0 ? from->line : 0;
+            break;
+        }
+        file++;
+    }
+    for (; file < paths->len; file++, start = 0) {
+        const char *path = g_ptr_array_index(paths, file);
+        GPtrArray *logged = read_log(path);
+        gint line = start;
+        while (line < (gint)logged->len && taken->len < count) {
+            take(taken, logged, path, line);
+            line++;
+        }
+        set_place(next, path, line < (gint)logged->len ? line : G_MAXINT);
+        gboolean full = taken->len >= count;
+        *more = line < (gint)logged->len || (full && file + 1 < paths->len);
+        g_ptr_array_free(logged, TRUE);
+        if (full) {
+            break;
+        }
+    }
+    g_ptr_array_free(paths, TRUE);
+    return taken;
+}
+
+/*
+ * A line of the log written at the mark (of right gravity, so after what goes in), with a line
+ * break before it or after it, its marks set where the log says which message it is, and its
+ * place in the logs marked where it starts
+ */
+static void write_logged_line(GtkIMHtml *imhtml, history_state *state, const taken_line *line, GtkTextMark *at, const char *before, const char *after, GArray *image_ids) {
     GtkTextBuffer *buffer = imhtml->text_buffer;
-    char *html = g_strdup(logged);
+    char *html = load_logged_images(line->html, line->directory, image_ids);
     char *id = NULL;
     char *marker = strstr(html, GOWHATSAPP_LOG_MARKER_START);
     char *marker_end = marker != NULL ? strstr(marker, GOWHATSAPP_LOG_MARKER_END) : NULL;
@@ -1094,10 +1285,16 @@ static void write_logged_line(GtkIMHtml *imhtml, const char *logged, GtkTextMark
         insert_at(imhtml, at, before);
     }
     GtkTextIter where;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &where, at);
+    line_mark *placed = g_new0(line_mark, 1);
+    // left gravity: the line goes after it
+    placed->mark = p_gtk_text_buffer_create_mark(buffer, NULL, &where, TRUE);
+    set_place(&placed->place, line->place.path, line->place.line);
+    g_object_set_data(G_OBJECT(placed->mark), HISTORY_KEY, placed);
+    g_ptr_array_add(state->lines, placed);
     char *header_end = strstr(html, LOG_HEADER_END);
     // a message shown already, as one come since, keeps its marks there
     if (id != NULL && header_end != NULL && get_mark(buffer, MARK_START, id) == NULL) {
-        p_gtk_text_buffer_get_iter_at_mark(buffer, &where, at);
         set_mark(buffer, MARK_START, id, &where);
         char *header = g_strndup(html, header_end + strlen(LOG_HEADER_END) - html);
         insert_at(imhtml, at, header);
@@ -1117,60 +1314,14 @@ static void write_logged_line(GtkIMHtml *imhtml, const char *logged, GtkTextMark
     g_free(html);
 }
 
-/*
- * How far back a conversation's logs have been read, kept with its text: the logs, newest first,
- * and in the one read last, the line before which none is shown yet (-1: none of it is shown).
- */
-#define HISTORY_KEY "gowhatsapp-history"
-
-typedef struct {
-    GPtrArray *paths;
-    guint file;
-    gint line;
-    gboolean loading;
-    guint idle;
-} history_state;
-
-static void history_state_free(gpointer data) {
-    history_state *state = data;
-    if (state->idle) {
-        g_source_remove(state->idle);
-    }
-    g_ptr_array_free(state->paths, TRUE);
-    g_free(state);
-}
-
-// The next older lines, up to so many, newest first, and the directory of the log of each
-static void take_older(history_state *state, guint count, GPtrArray *lines, GPtrArray *directories) {
-    while (lines->len < count && state->file < state->paths->len) {
-        const char *path = g_ptr_array_index(state->paths, state->file);
-        gchar *content = NULL;
-        GPtrArray *logged = g_file_get_contents(path, &content, NULL, NULL) ? logged_lines(content) : g_ptr_array_new_with_free_func(g_free);
-        g_free(content);
-        gint end = state->line < 0 || (guint)state->line > logged->len ? (gint)logged->len : state->line;
-        while (end > 0 && lines->len < count) {
-            end--;
-            g_ptr_array_add(lines, g_strdup(g_ptr_array_index(logged, end)));
-            g_ptr_array_add(directories, g_path_get_dirname(path));
-        }
-        g_ptr_array_free(logged, TRUE);
-        if (end > 0) {
-            state->line = end;
-        } else {
-            state->file++;
-            state->line = -1;
-        }
-    }
-}
-
 // The lines, newest first, written at the mark, oldest first, line breaks between
-static void write_lines(GtkIMHtml *imhtml, GPtrArray *lines, GPtrArray *directories, GtkTextMark *at, gboolean break_before_first, gboolean break_after_last) {
+static void write_lines(GtkIMHtml *imhtml, history_state *state, GPtrArray *lines, gboolean newest_first_order, GtkTextMark *at, gboolean break_before_first, gboolean break_after_last) {
     GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
-    for (guint i = lines->len; i-- > 0;) {
-        char *html = load_logged_images(g_ptr_array_index(lines, i), g_ptr_array_index(directories, i), image_ids);
-        gboolean first = i == lines->len - 1;
-        write_logged_line(imhtml, html, at, !first || break_before_first ? "<br>" : NULL, i == 0 && break_after_last ? "<br>" : NULL);
-        g_free(html);
+    for (guint n = 0; n < lines->len; n++) {
+        guint i = newest_first_order ? lines->len - 1 - n : n;
+        gboolean first = n == 0;
+        gboolean last = n == lines->len - 1;
+        write_logged_line(imhtml, state, g_ptr_array_index(lines, i), at, !first || break_before_first ? "<br>" : NULL, last && break_after_last ? "<br>" : NULL, image_ids);
     }
     // GtkIMHtml holds its own references by now
     for (guint i = 0; i < image_ids->len; i++) {
@@ -1179,64 +1330,333 @@ static void write_lines(GtkIMHtml *imhtml, GPtrArray *lines, GPtrArray *director
     g_array_free(image_ids, TRUE);
 }
 
+static line_mark *line_mark_of(GtkTextMark *mark) {
+    return g_object_get_data(G_OBJECT(mark), HISTORY_KEY);
+}
+
+static gboolean is_message_start(history_state *state, const GtkTextIter *iter) {
+    gboolean found = FALSE;
+    GSList *marks = p_gtk_text_iter_get_marks(iter);
+    for (GSList *m = marks; m != NULL && !found; m = m->next) {
+        const char *name = p_gtk_text_mark_get_name(m->data);
+        found = m->data == state->live_mark || line_mark_of(m->data) != NULL || (name != NULL && g_str_has_prefix(name, MARK_START));
+    }
+    g_slist_free(marks);
+    return found;
+}
+
+// The first line from this one on that starts a message, or -1
+static gint find_start_line(history_state *state, gint line) {
+    gint lines = p_gtk_text_buffer_get_line_count(state->buffer);
+    for (; line < lines; line++) {
+        GtkTextIter iter;
+        p_gtk_text_buffer_get_iter_at_line(state->buffer, &iter, line);
+        if (line > 0 && is_message_start(state, &iter)) {
+            return line;
+        }
+    }
+    return -1;
+}
+
+static void delete_line_mark(history_state *state, line_mark *line) {
+    p_gtk_text_buffer_delete_mark(state->buffer, line->mark);
+    g_ptr_array_remove(state->lines, line);
+}
+
+// Text taken out, and the marks of ours in it with it, which would otherwise stay where it was
+static void take_out(GtkIMHtml *imhtml, history_state *state, GtkTextIter *from, GtkTextIter *to) {
+    GPtrArray *gone = g_ptr_array_new();
+    GtkTextIter iter = *from;
+    do {
+        GSList *marks = p_gtk_text_iter_get_marks(&iter);
+        for (GSList *m = marks; m != NULL; m = m->next) {
+            const char *name = p_gtk_text_mark_get_name(m->data);
+            if (line_mark_of(m->data) != NULL || m->data == state->live_mark || (name != NULL && g_str_has_prefix(name, "gowhatsapp-") && !g_str_has_prefix(name, EDIT_NOTICE))) {
+                g_ptr_array_add(gone, m->data);
+            }
+        }
+        g_slist_free(marks);
+    } while (p_gtk_text_iter_compare(&iter, to) < 0 && p_gtk_text_iter_forward_char(&iter));
+    p_gtk_imhtml_delete(imhtml, from, to);
+    for (guint i = 0; i < gone->len; i++) {
+        GtkTextMark *mark = g_ptr_array_index(gone, i);
+        line_mark *line = line_mark_of(mark);
+        if (mark == state->live_mark) {
+            state->live_mark = NULL;
+            p_gtk_text_buffer_delete_mark(state->buffer, mark);
+        } else if (line != NULL) {
+            delete_line_mark(state, line);
+        } else {
+            p_gtk_text_buffer_delete_mark(state->buffer, mark);
+        }
+    }
+    g_ptr_array_free(gone, TRUE);
+}
+
+// The lines a conversation is kept to; none if Pidgin keeps all
+static gint window_lines(void) {
+    gint lines = purple_prefs_exists(SCROLLBACK_PREF) ? purple_prefs_get_int(SCROLLBACK_PREF) : 0;
+    return lines > 0 ? MAX(lines / 2, 2 * HISTORY_LINES) : 0;
+}
+
+/*
+ * The first line read back, by its mark: of those where the text starts, as Pidgin trimming it
+ * leaves the marks of the lines it took out there, the latest, the others forgotten
+ */
+static line_mark *first_line(history_state *state) {
+    line_mark *first = NULL;
+    gint first_offset = 0;
+    for (guint i = 0; i < state->lines->len; i++) {
+        line_mark *line = g_ptr_array_index(state->lines, i);
+        GtkTextIter iter;
+        p_gtk_text_buffer_get_iter_at_mark(state->buffer, &iter, line->mark);
+        gint offset = p_gtk_text_iter_get_offset(&iter);
+        if (first == NULL || offset < first_offset || (offset == first_offset && compare_places(&line->place, &first->place) > 0)) {
+            first = line;
+            first_offset = offset;
+        }
+    }
+    for (guint i = 0; first != NULL && i < state->lines->len;) {
+        line_mark *line = g_ptr_array_index(state->lines, i);
+        GtkTextIter iter;
+        p_gtk_text_buffer_get_iter_at_mark(state->buffer, &iter, line->mark);
+        if (line != first && p_gtk_text_iter_get_offset(&iter) == first_offset) {
+            delete_line_mark(state, line);
+        } else {
+            i++;
+        }
+    }
+    return first;
+}
+
+// The newest lines taken off, down to the window's size, by whole messages: what came since the logs were read all of it
+static void trim_end(GtkIMHtml *imhtml, history_state *state, gint window) {
+    if (window <= 0 || p_gtk_text_buffer_get_line_count(state->buffer) <= window) {
+        return;
+    }
+    gint line = find_start_line(state, window);
+    if (line < 0) {
+        return;
+    }
+    GtkTextIter cut;
+    p_gtk_text_buffer_get_iter_at_line(state->buffer, &cut, line);
+    log_place end = {NULL, 0};
+    if (state->live_mark != NULL) {
+        GtkTextIter live;
+        p_gtk_text_buffer_get_iter_at_mark(state->buffer, &live, state->live_mark);
+        if (p_gtk_text_iter_compare(&cut, &live) >= 0) {
+            cut = live;
+            set_place(&end, state->live.path, state->live.line);
+        }
+    }
+    if (end.path == NULL && !(state->live_mark != NULL && state->live.path == NULL)) {
+        // the first line read back from the cut on
+        line_mark *next = NULL;
+        gint next_offset = 0;
+        gint cut_offset = p_gtk_text_iter_get_offset(&cut);
+        for (guint i = 0; i < state->lines->len; i++) {
+            line_mark *one = g_ptr_array_index(state->lines, i);
+            GtkTextIter iter;
+            p_gtk_text_buffer_get_iter_at_mark(state->buffer, &iter, one->mark);
+            gint offset = p_gtk_text_iter_get_offset(&iter);
+            if (offset >= cut_offset && (next == NULL || offset < next_offset)) {
+                next = one;
+                next_offset = offset;
+            }
+        }
+        if (next == NULL) {
+            return;
+        }
+        set_place(&end, next->place.path, next->place.line);
+    }
+    GtkTextIter from = cut, to;
+    p_gtk_text_iter_backward_char(&from);
+    p_gtk_text_buffer_get_end_iter(state->buffer, &to);
+    purple_debug_info(GOWHATSAPP_NAME, "Taking the lines from %d of %d off the conversation's end.\n", line, p_gtk_text_buffer_get_line_count(state->buffer));
+    take_out(imhtml, state, &from, &to);
+    state->stops_short = TRUE;
+    set_place(&state->end, end.path, end.line);
+    g_free(end.path);
+}
+
+// The earliest lines taken off, down to the window's size, by whole messages
+static void trim_start(GtkIMHtml *imhtml, history_state *state, gint window) {
+    gint lines = p_gtk_text_buffer_get_line_count(state->buffer);
+    if (window <= 0 || lines <= window) {
+        return;
+    }
+    gint line = find_start_line(state, lines - window);
+    if (line < 0) {
+        return;
+    }
+    GtkTextIter from, to;
+    p_gtk_text_buffer_get_iter_at_offset(state->buffer, &from, 0);
+    p_gtk_text_buffer_get_iter_at_line(state->buffer, &to, line);
+    purple_debug_info(GOWHATSAPP_NAME, "Taking the lines up to %d of %d off the conversation's start.\n", line, lines);
+    take_out(imhtml, state, &from, &to);
+}
+
+static history_state *history_of(PurpleConversation *conv, GtkIMHtml **imhtml) {
+    *imhtml = g_list_find(purple_get_conversations(), conv) != NULL ? get_imhtml(conv) : NULL;
+    return *imhtml != NULL ? g_object_get_data(G_OBJECT(*imhtml), HISTORY_KEY) : NULL;
+}
+
 /*
  * Scrolled to the top, the conversation gets the next older lines of its logs above, the view
- * kept where it was, as tdlib-purple fills it from further back as it is scrolled up.
+ * kept where it was; the newest go, beyond its window
  */
 static gboolean load_earlier(gpointer data) {
     PurpleConversation *conv = data;
-    GtkIMHtml *imhtml = g_list_find(purple_get_conversations(), conv) != NULL ? get_imhtml(conv) : NULL;
-    history_state *state = imhtml != NULL ? g_object_get_data(G_OBJECT(imhtml), HISTORY_KEY) : NULL;
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
     if (state == NULL) {
         return FALSE;
     }
     state->idle = 0;
-    GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
-    GPtrArray *directories = g_ptr_array_new_with_free_func(g_free);
-    take_older(state, HISTORY_LINES, lines, directories);
+    line_mark *first = first_line(state);
+    const log_place *from = first != NULL ? &first->place : state->live_mark != NULL ? &state->live : &state->end;
+    GPtrArray *lines = take_older(conv, from, HISTORY_LINES);
     if (lines->len > 0) {
         GtkTextBuffer *buffer = imhtml->text_buffer;
         GtkTextIter top;
         p_gtk_text_buffer_get_iter_at_offset(buffer, &top, 0);
+        // marks of left gravity at the top would stay before what goes in: moved after it
+        GSList *at_top = p_gtk_text_iter_get_marks(&top);
         // where the view was: the line at the top, after what goes in above it
         GtkTextMark *kept = p_gtk_text_buffer_create_mark(buffer, NULL, &top, FALSE);
         GtkTextMark *at = p_gtk_text_buffer_create_mark(buffer, NULL, &top, FALSE);
-        write_lines(imhtml, lines, directories, at, FALSE, TRUE);
+        write_lines(imhtml, state, lines, TRUE, at, FALSE, TRUE);
+        GtkTextIter old_top;
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &old_top, kept);
+        for (GSList *m = at_top; m != NULL; m = m->next) {
+            const char *name = p_gtk_text_mark_get_name(m->data);
+            if (line_mark_of(m->data) != NULL || m->data == state->live_mark || (name != NULL && g_str_has_prefix(name, "gowhatsapp-"))) {
+                p_gtk_text_buffer_move_mark(buffer, m->data, &old_top);
+            }
+        }
+        g_slist_free(at_top);
+        trim_end(imhtml, state, window_lines());
         p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, kept, 0, TRUE, 0, 0);
         p_gtk_text_buffer_delete_mark(buffer, at);
         p_gtk_text_buffer_delete_mark(buffer, kept);
         purple_debug_info(GOWHATSAPP_NAME, "Filled the conversation with %s with %u earlier lines of its log.\n", purple_conversation_get_name(conv), lines->len);
     }
-    g_ptr_array_free(directories, TRUE);
     g_ptr_array_free(lines, TRUE);
     return FALSE;
 }
 
-static void load_earlier_later(PurpleConversation *conv, GtkIMHtml *imhtml) {
-    history_state *state = g_object_get_data(G_OBJECT(imhtml), HISTORY_KEY);
-    if (state != NULL && state->idle == 0 && state->file < state->paths->len) {
-        state->idle = g_idle_add(load_earlier, conv);
+/*
+ * The next lines of the logs written at the end, where it stops short of the newest; the earliest
+ * go, beyond the window. Once at the newest, what comes is shown again. The view is kept with the
+ * line that was at the bottom, unless told to go to the end.
+ */
+static void write_later(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv, guint count, gboolean keep_view) {
+    log_place next = {NULL, 0};
+    gboolean more = FALSE;
+    GPtrArray *lines = take_newer(conv, &state->end, count, &next, &more);
+    GtkTextBuffer *buffer = imhtml->text_buffer;
+    GtkTextIter end;
+    p_gtk_text_buffer_get_end_iter(buffer, &end);
+    GtkTextMark *seen = p_gtk_text_buffer_create_mark(buffer, NULL, &end, TRUE);
+    GtkTextMark *at = p_gtk_text_buffer_create_mark(buffer, NULL, &end, FALSE);
+    write_lines(imhtml, state, lines, FALSE, at, p_gtk_text_iter_get_offset(&end) > 0, FALSE);
+    set_place(&state->end, next.path, next.line);
+    if (!more) {
+        state->stops_short = FALSE;
+        set_place(&state->live, next.path, next.line);
+        p_gtk_text_buffer_get_end_iter(buffer, &end);
+        state->live_mark = p_gtk_text_buffer_create_mark(buffer, NULL, &end, TRUE);
     }
+    trim_start(imhtml, state, window_lines());
+    if (keep_view) {
+        p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, seen, 0, TRUE, 0, 1.0);
+    } else {
+        p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, at, 0, TRUE, 0, 1.0);
+    }
+    p_gtk_text_buffer_delete_mark(buffer, at);
+    p_gtk_text_buffer_delete_mark(buffer, seen);
+    purple_debug_info(GOWHATSAPP_NAME, "Filled the conversation with %s with %u later lines of its log%s.\n", purple_conversation_get_name(conv), lines->len, more ? "" : ", up to the newest");
+    g_ptr_array_free(lines, TRUE);
+    g_free(next.path);
 }
 
-// the scrollbar at its top
-static void scrolled(GtkAdjustment *adjustment, gpointer data) {
+static gboolean load_later(gpointer data) {
     PurpleConversation *conv = data;
-    GtkIMHtml *imhtml = g_list_find(purple_get_conversations(), conv) != NULL ? get_imhtml(conv) : NULL;
-    if (imhtml != NULL && adjustment->value <= adjustment->lower && adjustment->upper > adjustment->page_size) {
-        load_earlier_later(conv, imhtml);
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
+    if (state == NULL) {
+        return FALSE;
     }
-}
-
-// the mouse wheel turned up at the top, where the scrollbar moves no further
-static gboolean wheel_turned(GtkWidget *view, GdkEventScroll *event, gpointer data) {
-    PurpleConversation *conv = data;
-    GtkAdjustment *adjustment = ((GtkTextView *)view)->vadjustment;
-    if (event->direction == GDK_SCROLL_UP && adjustment != NULL && adjustment->value <= adjustment->lower &&
-        g_list_find(purple_get_conversations(), conv) != NULL) {
-        load_earlier_later(conv, (GtkIMHtml *)view);
+    state->idle = 0;
+    if (state->stops_short) {
+        write_later(imhtml, state, conv, LATER_LINES, TRUE);
     }
     return FALSE;
+}
+
+/*
+ * While it stops short of the newest, a message is logged and not shown; one sent takes the
+ * conversation to the newest, itself among them, as read from the log.
+ */
+static gboolean history_hides(PurpleConversation *conv, PurpleMessageFlags flags) {
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
+    if (state == NULL || !state->stops_short) {
+        return FALSE;
+    }
+    if (flags & PURPLE_MESSAGE_SEND) {
+        write_later(imhtml, state, conv, G_MAXUINT, FALSE);
+    }
+    return TRUE;
+}
+
+static void load_later_idle(PurpleConversation *conv, history_state *state, GSourceFunc load) {
+    if (state->idle == 0) {
+        state->idle = g_idle_add(load, conv);
+    }
+}
+
+// the scrollbar at its top or its end
+static void scrolled(GtkAdjustment *adjustment, gpointer data) {
+    PurpleConversation *conv = data;
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
+    if (state == NULL || adjustment->upper <= adjustment->page_size) {
+        return;
+    }
+    if (adjustment->value <= adjustment->lower) {
+        load_later_idle(conv, state, load_earlier);
+    } else if (state->stops_short && adjustment->value + adjustment->page_size >= adjustment->upper) {
+        load_later_idle(conv, state, load_later);
+    }
+}
+
+// the mouse wheel turned at the top or the end, where the scrollbar moves no further
+static gboolean wheel_turned(GtkWidget *view, GdkEventScroll *event, gpointer data) {
+    PurpleConversation *conv = data;
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
+    GtkAdjustment *adjustment = ((GtkTextView *)view)->vadjustment;
+    if (state == NULL || adjustment == NULL) {
+        return FALSE;
+    }
+    if (event->direction == GDK_SCROLL_UP && adjustment->value <= adjustment->lower) {
+        load_later_idle(conv, state, load_earlier);
+    } else if (event->direction == GDK_SCROLL_DOWN && state->stops_short && adjustment->value + adjustment->page_size >= adjustment->upper) {
+        load_later_idle(conv, state, load_later);
+    }
+    return FALSE;
+}
+
+static void history_state_free(gpointer data) {
+    history_state *state = data;
+    if (state->idle) {
+        g_source_remove(state->idle);
+    }
+    g_ptr_array_free(state->lines, TRUE);
+    g_free(state->live.path);
+    g_free(state->end.path);
+    g_free(state);
 }
 
 static void fill_history(PurpleConversation *conv) {
@@ -1244,30 +1664,26 @@ static void fill_history(PurpleConversation *conv) {
     if (imhtml == NULL) {
         return;
     }
-    PurpleLogType type = purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT ? PURPLE_LOG_CHAT : PURPLE_LOG_IM;
-    GList *logs = g_list_sort(purple_log_get_logs(type, purple_conversation_get_name(conv), purple_conversation_get_account(conv)), newest_first);
     history_state *state = g_new0(history_state, 1);
-    state->paths = g_ptr_array_new_with_free_func(g_free);
-    state->line = -1;
-    for (GList *l = logs; l != NULL; l = l->next) {
-        PurpleLogCommonLoggerData *data = ((PurpleLog *)l->data)->logger_data;
-        if (data != NULL && data->path != NULL && g_str_has_suffix(data->path, ".html")) {
-            g_ptr_array_add(state->paths, g_strdup(data->path));
-        }
+    state->buffer = imhtml->text_buffer;
+    state->lines = g_ptr_array_new_with_free_func(line_mark_free);
+    // what comes from now on: after the newest log
+    GPtrArray *paths = list_logs(conv);
+    if (paths->len > 0) {
+        set_place(&state->live, g_ptr_array_index(paths, paths->len - 1), G_MAXINT);
     }
-    g_list_free_full(logs, (GDestroyNotify)purple_log_free);
-    GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
-    GPtrArray *directories = g_ptr_array_new_with_free_func(g_free);
-    take_older(state, HISTORY_LINES, lines, directories);
+    g_ptr_array_free(paths, TRUE);
+    GPtrArray *lines = take_older(conv, &state->live, HISTORY_LINES);
     GtkTextIter end;
     p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
     GtkTextMark *at = p_gtk_text_buffer_create_mark(imhtml->text_buffer, NULL, &end, FALSE);
-    write_lines(imhtml, lines, directories, at, p_gtk_text_iter_get_offset(&end) > 0, FALSE);
+    write_lines(imhtml, state, lines, TRUE, at, p_gtk_text_iter_get_offset(&end) > 0, FALSE);
     p_gtk_text_buffer_delete_mark(imhtml->text_buffer, at);
+    p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
+    state->live_mark = p_gtk_text_buffer_create_mark(imhtml->text_buffer, NULL, &end, TRUE);
     if (lines->len > 0) {
         purple_debug_info(GOWHATSAPP_NAME, "Filled the conversation with %s with %u lines of its log.\n", purple_conversation_get_name(conv), lines->len);
     }
-    g_ptr_array_free(directories, TRUE);
     g_ptr_array_free(lines, TRUE);
     g_object_set_data_full(G_OBJECT(imhtml), HISTORY_KEY, state, history_state_free);
     GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
@@ -1349,6 +1765,8 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_widget_set_has_tooltip) &&
         LOOK_UP(self, gtk_tooltip_set_text) &&
         LOOK_UP(self, gtk_text_buffer_apply_tag_by_name) &&
+        LOOK_UP(self, gtk_text_buffer_get_line_count) &&
+        LOOK_UP(self, gtk_text_buffer_get_iter_at_line) &&
         LOOK_UP(self, gtk_text_view_scroll_to_mark);
     g_module_close(self);
     if (!ui_available) {
