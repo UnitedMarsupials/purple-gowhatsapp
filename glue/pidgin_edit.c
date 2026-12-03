@@ -791,30 +791,98 @@ static void reaction_chosen(GtkWidget *item, gpointer data) {
     }
 }
 
-static GtkWidget *reaction_item(PurpleConversation *conv, const char *label, const char *id, const char *emoji) {
+static GtkWidget *reaction_item(PurpleConversation *conv, const char *label, const char *id, const char *emoji, GCallback chosen) {
     reaction_request *request = g_new0(reaction_request, 1);
     request->conv = conv;
     request->id = g_strdup(id);
     request->emoji = g_strdup(emoji);
     GtkWidget *item = p_gtk_menu_item_new_with_mnemonic(label);
-    g_signal_connect_data(item, "activate", G_CALLBACK(reaction_chosen), request, reaction_request_free, 0);
+    g_signal_connect_data(item, "activate", chosen, request, reaction_request_free, 0);
     return item;
 }
 
-// "React" with WhatsApp's quick reactions, ours marked, and "Take Back Reaction" if we gave one
+/*
+ * Whether what was typed as a reaction can be one: WhatsApp takes any emoji, of one or more
+ * characters (a flag, a skin tone, a family joined by zero-width joiners), but no words and no
+ * spaces.
+ */
+static gboolean emoji_acceptable(const char *text) {
+    if (text == NULL || *text == '\0' || strlen(text) > 64 || !g_utf8_validate(text, -1, NULL)) {
+        return FALSE;
+    }
+    gboolean pictured = FALSE;
+    for (const char *p = text; *p != '\0'; p = g_utf8_next_char(p)) {
+        gunichar c = g_utf8_get_char(p);
+        if (g_unichar_isspace(c) || g_unichar_isalpha(c)) {
+            return FALSE;
+        }
+        pictured = pictured || c >= 0xa9;
+    }
+    return pictured;
+}
+
+static void other_reaction_typed(gpointer data, const char *typed) {
+    reaction_request *request = data;
+    char *emoji = g_strstrip(g_strdup(typed != NULL ? typed : ""));
+    if (g_list_find(purple_get_conversations(), request->conv) == NULL) {
+        // closed meanwhile
+    } else if (emoji_acceptable(emoji)) {
+        purple_debug_info(GOWHATSAPP_NAME, "Reaction %s to message %s typed.\n", emoji, request->id);
+        react(request->conv, request->id, emoji);
+    } else if (*emoji != '\0') {
+        purple_conversation_write(request->conv, "", "Not sent as a reaction: a reaction is an emoji, with no letters or spaces.", PURPLE_MESSAGE_SYSTEM | PURPLE_MESSAGE_NO_LOG | PURPLE_MESSAGE_ERROR, time(NULL));
+    }
+    g_free(emoji);
+    reaction_request_free(request, NULL);
+}
+
+static void other_reaction_cancelled(gpointer data, const char *typed) {
+    reaction_request_free(data, NULL);
+}
+
+// Any emoji, as the phone app takes: typed, pasted or picked by the desktop's emoji input
+static void other_reaction_chosen(GtkWidget *item, gpointer data) {
+    reaction_request *picked = data;
+    if (g_list_find(purple_get_conversations(), picked->conv) == NULL) {
+        return;
+    }
+    reaction_request *request = g_new0(reaction_request, 1);
+    request->conv = picked->conv;
+    request->id = g_strdup(picked->id);
+    purple_request_input(picked->conv, "React", "React with any emoji",
+        "Type or paste the emoji to react with: one, as a flag or a skin tone counts as one.",
+        picked->emoji, FALSE, FALSE, NULL,
+        "_React", G_CALLBACK(other_reaction_typed), "_Cancel", G_CALLBACK(other_reaction_cancelled),
+        purple_conversation_get_account(picked->conv), NULL, picked->conv, request);
+}
+
+/*
+ * "React" with WhatsApp's quick reactions, then ours if it is none of them, ours marked, and
+ * "Other Emoji..." for any; and "Take Back Reaction" if we gave one.
+ */
 static void add_reaction_items(PurpleConversation *conv, GtkWidget *menu, const char *id, const char *own) {
     GtkWidget *submenu = p_gtk_menu_new();
+    gboolean own_listed = own[0] == '\0';
     for (gsize i = 0; i < G_N_ELEMENTS(quick_reactions); i++) {
+        own_listed = own_listed || purple_strequal(own, quick_reactions[i]);
         char *label = purple_strequal(own, quick_reactions[i]) ? g_strdup_printf("%s \xe2\x9c\x93", quick_reactions[i]) : g_strdup(quick_reactions[i]);
-        p_gtk_menu_shell_append((GtkMenuShell *)submenu, reaction_item(conv, label, id, quick_reactions[i]));
+        p_gtk_menu_shell_append((GtkMenuShell *)submenu, reaction_item(conv, label, id, quick_reactions[i], G_CALLBACK(reaction_chosen)));
         g_free(label);
     }
+    if (!own_listed) {
+        char *label = g_strdup_printf("%s \xe2\x9c\x93", own);
+        p_gtk_menu_shell_append((GtkMenuShell *)submenu, reaction_item(conv, label, id, own, G_CALLBACK(reaction_chosen)));
+        g_free(label);
+    }
+    GtkWidget *other = reaction_item(conv, "_Other Emoji\xe2\x80\xa6", id, own, G_CALLBACK(other_reaction_chosen));
+    p_gtk_menu_shell_append((GtkMenuShell *)submenu, p_gtk_separator_menu_item_new());
+    p_gtk_menu_shell_append((GtkMenuShell *)submenu, other);
     GtkWidget *item = p_gtk_menu_item_new_with_mnemonic("_React");
     p_gtk_menu_item_set_submenu((GtkMenuItem *)item, submenu);
     p_gtk_menu_shell_append((GtkMenuShell *)menu, p_gtk_separator_menu_item_new());
     p_gtk_menu_shell_append((GtkMenuShell *)menu, item);
     if (own[0]) {
-        p_gtk_menu_shell_append((GtkMenuShell *)menu, reaction_item(conv, "_Take Back Reaction", id, ""));
+        p_gtk_menu_shell_append((GtkMenuShell *)menu, reaction_item(conv, "_Take Back Reaction", id, "", G_CALLBACK(reaction_chosen)));
     }
     p_gtk_widget_show_all(menu);
 }
