@@ -192,3 +192,20 @@ there.
   log`. Again, at the top, until the logs have no more.
 * Lines from more than one log, across days and restarts, come in their order, each picture with
   its own log's.
+
+### H3. Kept to a window
+
+With Pidgin's scrollback (`/pidgin/conversations/scrollback_lines` in `prefs.xml`) set low for the
+test, say 120 lines, so that the window is 100, go back as in H2 past 100 lines.
+
+* The newest lines go off the end, whole messages, as earlier ones come above (debug log: `Taking
+  the lines from <n> of <m> off the conversation's end`); a message coming meanwhile is logged, not
+  shown.
+* Scrolled to the end, the next 50 lines come from the logs, the earliest going off the top, until
+  the newest, the message that came among them (`... later lines of its log, up to the newest`);
+  what comes after that is shown at once again.
+* Sending a message while it stops short takes the conversation to the newest, the message sent
+  last, once.
+* A message read back is reacted to, edited and deleted from its menu as any other.
+
+Put the scrollback back afterwards.
