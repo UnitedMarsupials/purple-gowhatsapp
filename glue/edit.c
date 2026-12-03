@@ -47,6 +47,17 @@ void gowhatsapp_show_reactions(gowhatsapp_message_t *gwamsg) {
 }
 
 /*
+ * A message was deleted for everyone: Pidgin's window strikes it out, or takes it out, as set for
+ * the account. The notice of the deletion is a message of its own.
+ */
+void gowhatsapp_show_deletion(gowhatsapp_message_t *gwamsg) {
+    PurpleConversation *conv = purple_find_conversation_with_account(gwamsg->isGroup ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, gwamsg->account);
+    if (conv != NULL) {
+        gowhatsapp_pidgin_delete_message(conv, gwamsg->messageId, purple_account_get_bool(gwamsg->account, GOWHATSAPP_KEEP_DELETED_MESSAGES_OPTION, TRUE));
+    }
+}
+
+/*
  * A message was edited. Pidgin's window writes the new text over the earlier one, its changes
  * marked, and a line after it in the conversation says it was edited; the log has that line with
  * the new text, after the message as it was. Elsewhere, the line with the new text is all.

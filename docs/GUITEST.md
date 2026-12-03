@@ -155,3 +155,24 @@ Point at a reaction under a group's message.
 React to a message, then have it edited (as in E1).
 
 * The edit is written over the text; the line of reactions stays under it.
+
+## Deletions
+
+### D1. A message deleted for everyone
+
+Have the second account send the test group a message, and delete it for everyone (from the phone
+of that account, or `?delete <a word of it>` from its client).
+
+* The message is struck out where it stands; the notice "deleted message ..." follows, as before.
+* With "Keep messages deleted for everyone, struck out" unticked in the account's settings, it is
+  taken out of the conversation instead, with the line of its reactions, if any.
+* The log has the message as it was, and the notice.
+
+### D2. Deleting a message of ours
+
+Send the test group a message from Pidgin, right-click it, and pick "Delete Message...".
+
+* A dialog asks first; "Cancel" leaves it as it was.
+* "Delete" takes it off every member's device; in Pidgin it is struck out (or taken out), and a
+  notice says we deleted it. Log: `Deleting message <id>`.
+* A message of someone else's has no "Delete Message..." in its menu.
