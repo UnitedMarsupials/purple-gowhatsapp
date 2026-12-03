@@ -67,6 +67,8 @@ static gulong popup_hook = 0;
  * where it ends. Marks, not offsets, as Pidgin takes the oldest lines out of a long conversation.
  */
 #define MARK_START "gowhatsapp-start-"
+// where the first of a message's parts starts, as a picture and its caption are written apart
+#define MARK_FIRST "gowhatsapp-first-"
 #define MARK_BODY "gowhatsapp-body-"
 #define MARK_END "gowhatsapp-end-"
 // the end of the line of its reactions under it, if it has one
@@ -120,6 +122,9 @@ void gowhatsapp_pidgin_log_only(gboolean log_only) {
     writing_log_only = log_only;
 }
 
+// whether the part being written is a message's first
+static gboolean writing_first = FALSE;
+
 // libpurple's echo of an IM sent is written after the sending returns: the ID goes with the next message written only
 static gboolean echo_pending = FALSE;
 
@@ -145,6 +150,7 @@ static gboolean displaying_message(PurpleAccount *account, const char *who, char
         GtkTextIter end;
         p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
         set_mark(imhtml->text_buffer, MARK_START, writing_id, &end);
+        writing_first = get_mark(imhtml->text_buffer, MARK_FIRST, writing_id) == NULL;
         char *marked = g_strconcat(BODY_MARKER, *message, NULL);
         g_free(*message);
         *message = marked;
@@ -166,6 +172,10 @@ static void displayed_message(PurpleAccount *account, const char *who, char *mes
     if (p_gtk_text_iter_get_char(&start) == '\n') {
         p_gtk_text_iter_forward_char(&start);
         set_mark(buffer, MARK_START, writing_id, &start);
+    }
+    if (writing_first) {
+        set_mark(buffer, MARK_FIRST, writing_id, &start);
+        writing_first = FALSE;
     }
     p_gtk_text_buffer_get_end_iter(buffer, &end);
     if (p_gtk_text_iter_forward_search(&start, BODY_MARKER, GTK_TEXT_SEARCH_TEXT_ONLY, &marker, &past_marker, &end)) {
@@ -420,12 +430,14 @@ void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, 
             }
         }
     }
-    p_gtk_text_buffer_get_iter_at_mark(buffer, &from, start_mark);
+    // all of its parts
+    GtkTextMark *first_mark = get_mark(buffer, MARK_FIRST, id);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &from, first_mark != NULL ? first_mark : start_mark);
     if (p_gtk_text_iter_backward_char(&from) && p_gtk_text_iter_get_char(&from) != '\n') {
         p_gtk_text_iter_forward_char(&from);
     }
     p_gtk_imhtml_delete(imhtml, &from, &to);
-    const char *kinds[] = {MARK_START, MARK_BODY, MARK_END, MARK_REACTIONS, NULL};
+    const char *kinds[] = {MARK_FIRST, MARK_START, MARK_BODY, MARK_END, MARK_REACTIONS, NULL};
     for (const char **kind = kinds; *kind != NULL; kind++) {
         GtkTextMark *mark = get_mark(buffer, *kind, id);
         if (mark != NULL) {
