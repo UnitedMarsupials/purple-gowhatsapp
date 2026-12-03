@@ -225,7 +225,7 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 					ContextInfo: &waE2E.ContextInfo{
 						StanzaID:      &cached_message.ID,
 						Participant:   &participant,
-						QuotedMessage: &cached_message.Message,
+						QuotedMessage: proto.Clone(&cached_message.Message).(*waE2E.Message), // its own copy: an edit of the message quoted changes the cache's, not the quote sent
 					},
 				},
 			}

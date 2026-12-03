@@ -23,17 +23,18 @@ import (
  * what an edit can change.
  */
 func message_text(message *waE2E.Message) string {
+	// a medium's caption first: one sent from here is cached with its file's name as its text
 	switch {
-	case message.ExtendedTextMessage != nil:
-		return message.ExtendedTextMessage.GetText()
-	case message.Conversation != nil:
-		return message.GetConversation()
 	case message.ImageMessage != nil:
 		return message.ImageMessage.GetCaption()
 	case message.VideoMessage != nil:
 		return message.VideoMessage.GetCaption()
 	case message.DocumentMessage != nil:
 		return message.DocumentMessage.GetCaption()
+	case message.ExtendedTextMessage != nil:
+		return message.ExtendedTextMessage.GetText()
+	case message.Conversation != nil:
+		return message.GetConversation()
 	}
 	return ""
 }
@@ -51,12 +52,6 @@ func has_message_text(message *waE2E.Message) bool {
  */
 func set_message_text(message *waE2E.Message, text string) bool {
 	switch {
-	case message.ExtendedTextMessage != nil:
-		etm := proto.Clone(message.ExtendedTextMessage).(*waE2E.ExtendedTextMessage)
-		etm.Text = proto.String(text)
-		message.ExtendedTextMessage = etm
-	case message.Conversation != nil:
-		message.Conversation = proto.String(text)
 	case message.ImageMessage != nil:
 		im := proto.Clone(message.ImageMessage).(*waE2E.ImageMessage)
 		im.Caption = proto.String(text)
@@ -69,6 +64,12 @@ func set_message_text(message *waE2E.Message, text string) bool {
 		dm := proto.Clone(message.DocumentMessage).(*waE2E.DocumentMessage)
 		dm.Caption = proto.String(text)
 		message.DocumentMessage = dm
+	case message.ExtendedTextMessage != nil:
+		etm := proto.Clone(message.ExtendedTextMessage).(*waE2E.ExtendedTextMessage)
+		etm.Text = proto.String(text)
+		message.ExtendedTextMessage = etm
+	case message.Conversation != nil:
+		message.Conversation = proto.String(text)
 	default:
 		return false
 	}
@@ -138,7 +139,12 @@ func (handler *Handler) lookup_editable_message(chat types.JID, id string) *Cach
  */
 func (handler *Handler) send_edit(recipient types.JID, isGroup bool, reference string, text string) bool {
 	fail := func(reason string) bool {
-		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to edit: "+reason)
+		// the text written is kept in the notice, the input field having been emptied already
+		notice := "Unable to edit: " + reason
+		if text != "" {
+			notice += "\nThe text was: " + text
+		}
+		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, escape_text(notice))
 		return false
 	}
 	if reference == "" {
@@ -154,13 +160,16 @@ func (handler *Handler) send_edit(recipient types.JID, isGroup bool, reference s
 	if time.Since(cached_message.Timestamp) > whatsmeow.EditWindow {
 		return fail(fmt.Sprintf("a message can be edited only within %v of being sent.", whatsmeow.EditWindow))
 	}
-	// the message as sent, but for the text: a reply's quote and a picture stay
+	// the message as sent, but for the text: a reply's quote and a picture stay; a medium's file
+	// name, which the cache keeps as its text, is no part of it
 	content := &waE2E.Message{
-		Conversation:        cached_message.Message.Conversation,
-		ExtendedTextMessage: cached_message.Message.ExtendedTextMessage,
-		ImageMessage:        cached_message.Message.ImageMessage,
-		VideoMessage:        cached_message.Message.VideoMessage,
-		DocumentMessage:     cached_message.Message.DocumentMessage,
+		ImageMessage:    cached_message.Message.ImageMessage,
+		VideoMessage:    cached_message.Message.VideoMessage,
+		DocumentMessage: cached_message.Message.DocumentMessage,
+	}
+	if content.ImageMessage == nil && content.VideoMessage == nil && content.DocumentMessage == nil {
+		content.Conversation = cached_message.Message.Conversation
+		content.ExtendedTextMessage = cached_message.Message.ExtendedTextMessage
 	}
 	if !set_message_text(content, text) {
 		return fail("the message has neither a text nor a caption.")
@@ -218,6 +227,7 @@ func (handler *Handler) note_sent(id string) {
 }
 
 // The ID of the message just sent, if the sending waited for it, and is over; NULL otherwise. The caller frees it.
+//
 //export gowhatsapp_go_last_sent_id
 func gowhatsapp_go_last_sent_id(account *PurpleAccount) *C.char {
 	last_sent.Lock()
