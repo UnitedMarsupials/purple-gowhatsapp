@@ -65,6 +65,15 @@ func (handler *Handler) is_own(jid types.JID) bool {
  * (an empty emoji). The line of reactions under the message is written anew.
  */
 func (handler *Handler) note_reaction(chat types.JID, isGroup bool, sender types.JID, id types.MessageID, emoji string) {
+	handler.record_reaction(sender, id, emoji)
+	handler.show_reactions(chat, isGroup, id)
+}
+
+/*
+ * Keeps a member's reaction to a message, replacing any earlier one of theirs, or takes theirs
+ * back (an empty emoji), without showing it: for reactions that come in a batch, as with history.
+ */
+func (handler *Handler) record_reaction(sender types.JID, id types.MessageID, emoji string) {
 	if handler.is_own(sender) && handler.client.Store.ID != nil {
 		// ours by our anonymous id (@lid) too, from another device: one sender, by our number
 		sender = *handler.client.Store.ID
@@ -91,7 +100,6 @@ func (handler *Handler) note_reaction(chat types.JID, isGroup bool, sender types
 		store.saving = time.AfterFunc(reactions_saved_after, func() { handler.save_reactions(path) })
 	}
 	store.mutex.Unlock()
-	handler.show_reactions(chat, isGroup, id)
 }
 
 // the emoji of our own reaction to the message, or ""
