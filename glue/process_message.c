@@ -1,6 +1,7 @@
 #include "gowhatsapp.h"
 #include "constants.h"
 #include "libwhatsmeow.h" // for gowhatsapp_go_query_contacts
+#include "pidgin_edit.h"
 
 static const char *gowhatsapp_message_type_string[] = {
     FOREACH_MESSAGE_TYPE(GENERATE_STRING)
@@ -142,6 +143,9 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
             break;
         case gowhatsapp_message_type_reactions:
             gowhatsapp_show_reactions(gwamsg);
+            break;
+        case gowhatsapp_message_type_history_log:
+            gowhatsapp_pidgin_history_logged(gwamsg);
             break;
         case gowhatsapp_message_type_edit:
             if (!gowhatsapp_message_is_old(gwamsg)) {

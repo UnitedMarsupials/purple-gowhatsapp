@@ -10,12 +10,82 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
 )
+
+/*
+ * The chats whose history was asked for past their logs: the answer goes into a log of its own,
+ * not into the conversation (see gowhatsapp_pidgin_history_logged).
+ */
+var history_to_log sync.Map
+
+/*
+ * Asks the phone for the messages before the oldest of Pidgin's logs: the anchor is that message,
+ * its ID, whether ours and when, as the logs have it; with no ID, as request_history does.
+ */
+//export gowhatsapp_go_request_history_before
+func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, id *C.char, from_me C.int, timestamp C.long, count C.int) {
+	handler, ok := handlers[account]
+	if !ok || handler.client.Store.ID == nil {
+		return
+	}
+	chatJid := C.GoString(chat)
+	jid, err := parseJID(chatJid)
+	if err != nil {
+		return
+	}
+	history_to_log.Store(account_chat(account, jid), true)
+	anchor := C.GoString(id)
+	if anchor == "" {
+		// the logs have no message with an ID: before the newest the cache knows, or now
+		delete(handler.historyRequests, chatJid)
+		handler.request_history(chatJid, int(count))
+		return
+	}
+	info := types.MessageInfo{
+		MessageSource: types.MessageSource{
+			Chat:     jid,
+			IsGroup:  jid.Server == types.GroupServer,
+			IsFromMe: from_me != 0,
+		},
+		ID:        anchor,
+		Timestamp: time.Unix(int64(timestamp), 0),
+	}
+	handler.log.Infof("Requesting history for %s before message %s of %s, past the logs.", chatJid, anchor, info.Timestamp)
+	request := handler.client.BuildHistorySyncRequest(&info, int(count))
+	go func() {
+		if _, err := handler.client.SendPeerMessage(context.Background(), request); err != nil {
+			handler.log.Warnf("Unable to request history for %s: %v", chatJid, err)
+			history_to_log.Delete(account_chat(account, jid))
+		}
+	}()
+}
+
+func account_chat(account *PurpleAccount, chat types.JID) string {
+	return fmt.Sprintf("%p\t%s", account, chat.ToNonAD().String())
+}
+
+// passes a message of the phone's history to be logged; with no ID, the answer's end
+func purple_log_history_message(account *PurpleAccount, chat string, isGroup bool, sender string, name string, ours bool, timestamp time.Time, html string, id string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:    account,
+		msgtype:    C.char(C.gowhatsapp_message_type_history_log),
+		remoteJid:  C.CString(chat),
+		senderJid:  C.CString(sender),
+		messageId:  C.CString(id),
+		timestamp:  C.time_t(timestamp.Unix()),
+		text:       C.CString(html),
+		name:       C.CString(name),
+		isGroup:    bool_to_Cchar(isGroup),
+		isOutgoing: bool_to_Cchar(ours),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
 
 /*
  * Asks the primary device for the messages preceding the newest message this
@@ -275,7 +345,8 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 		 * the cache happens to hold is one the phone chose not to send, and it
 		 * is not this client's place to overrule that. An answer that brought no
 		 * messages marks no gap, so the cache stays out of it entirely. */
-		if len(entries) > 0 {
+		_, to_log := history_to_log.LoadAndDelete(account_chat(handler.account, chat))
+		if len(entries) > 0 && !to_log {
 			entries = append(entries, handler.history_entries_from_cache(chat, seen, newestFromPhone)...)
 		}
 
@@ -288,6 +359,21 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 			entries = entries[len(entries)-wanted:]
 		}
 
+		if to_log {
+			// before the oldest of the logs: a log of its own, then the conversation goes on into it
+			for _, entry := range entries {
+				name := entry.pushName
+				ours := entry.sender.ToNonAD() == ownJid
+				if !ours {
+					if alias := purple_get_alias(handler.account, entry.sender.ToNonAD().String()); alias != "" {
+						name = alias
+					}
+				}
+				purple_log_history_message(handler.account, chat.ToNonAD().String(), isGroup, entry.sender.ToNonAD().String(), name, ours, entry.timestamp, escape_text(entry.text), entry.id)
+			}
+			purple_log_history_message(handler.account, chat.ToNonAD().String(), isGroup, "", "", false, time.Time{}, "", "")
+			continue
+		}
 		for _, entry := range entries {
 			var pushName *string
 			if entry.pushName != "" {

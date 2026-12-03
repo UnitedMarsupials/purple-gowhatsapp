@@ -17,6 +17,10 @@
 // Looks Pidgin up, and follows what its conversation window writes once it can
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin);
 void gowhatsapp_pidgin_edit_uninit(void);
+// A message of the phone's history, written to a log of its own; with no ID, the answer's end
+void gowhatsapp_pidgin_history_logged(gowhatsapp_message_t *gwamsg);
+// Whether conversations are filled from their logs, and scrolled back into the phone's history
+gboolean gowhatsapp_pidgin_history_available(void);
 
 // The message with this ID is being written into a conversation, which marks where it is; NULL once it is written
 void gowhatsapp_pidgin_writing_message(const char *id);

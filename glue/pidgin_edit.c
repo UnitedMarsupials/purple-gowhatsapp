@@ -1171,6 +1171,7 @@ typedef struct {
     gboolean stops_short;
     log_place end;          // the first line not shown, where it stops short
     guint idle;
+    gboolean asked_phone;   // past the oldest log, the phone was asked for what came before
 } history_state;
 
 typedef struct {
@@ -1619,6 +1620,137 @@ static history_state *history_of(PurpleConversation *conv, GtkIMHtml **imhtml) {
  * Scrolled to the top, the conversation gets the next older lines of its logs above, the view
  * kept where it was; the newest go, beyond its window
  */
+static gboolean load_earlier(gpointer data);
+
+/*
+ * Past the oldest of the logs, the phone is asked for what came before (when the account says how
+ * much: fetch-history-on-open), the oldest message of the logs the anchor. Its answer is written to
+ * a log of its own, dated by its first message, so that it takes its place among the logs, and the
+ * scrolling back goes on into it, as into any other (gowhatsapp_pidgin_history_logged).
+ */
+#define LOG_OURS_COLOR "#16569E" // as libpurple's HTML logger writes what was sent
+
+// when a logged line was written: its log's date and zone, from the log's name, and its own time
+static time_t logged_time(const char *path, const char *line) {
+    char *base = g_path_get_basename(path);
+    int year, month, day, hour, minute, second, zone_hours, zone_minutes;
+    char sign;
+    time_t when = 0;
+    if (sscanf(base, "%4d-%2d-%2d.%2d%2d%2d%c%2d%2d", &year, &month, &day, &hour, &minute, &second, &sign, &zone_hours, &zone_minutes) == 9) {
+        char *zone_name = g_strdup_printf("%c%02d:%02d", sign, zone_hours, zone_minutes);
+        GTimeZone *zone = g_time_zone_new(zone_name);
+        const char *time_start = strstr(line, LOG_TIME_START);
+        const char *time_end = time_start != NULL ? strstr(time_start, LOG_TIME_END) : NULL;
+        int h = hour, m = minute, s = second;
+        if (time_end != NULL && time_end - time_start - strlen(LOG_TIME_START) >= 8) {
+            // the line's time is its last eight characters, a date before it or not
+            sscanf(time_end - 8, "%2d:%2d:%2d", &h, &m, &s);
+        }
+        GDateTime *at = g_date_time_new(zone, year, month, day, h, m, s);
+        if (at != NULL) {
+            when = g_date_time_to_unix(at);
+            if (h * 3600 + m * 60 + s < hour * 3600 + minute * 60 + second) {
+                when += 24 * 3600; // past midnight, in a log begun the day before
+            }
+            g_date_time_unref(at);
+        }
+        g_time_zone_unref(zone);
+        g_free(zone_name);
+    }
+    g_free(base);
+    return when;
+}
+
+// the oldest message of the logs with an ID: the ID, whether ours, when; FALSE if there is none
+static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *ours, time_t *when) {
+    GPtrArray *paths = list_logs(conv);
+    gboolean found = FALSE;
+    for (guint p = 0; p < paths->len && !found; p++) {
+        const char *path = g_ptr_array_index(paths, p);
+        GPtrArray *lines = read_log(path);
+        for (guint i = 0; lines != NULL && i < lines->len && !found; i++) {
+            const char *line = g_ptr_array_index(lines, i);
+            const char *marker = strstr(line, GOWHATSAPP_LOG_MARKER_START);
+            const char *end = marker != NULL ? strstr(marker, GOWHATSAPP_LOG_MARKER_END) : NULL;
+            if (end == NULL) {
+                continue;
+            }
+            *id = g_strndup(marker + strlen(GOWHATSAPP_LOG_MARKER_START), end - marker - strlen(GOWHATSAPP_LOG_MARKER_START));
+            const char *color = strstr(line, LOG_OURS_COLOR);
+            *ours = color != NULL && color < marker;
+            *when = logged_time(path, line);
+            found = TRUE;
+        }
+        if (lines != NULL) {
+            g_ptr_array_free(lines, TRUE);
+        }
+    }
+    g_ptr_array_free(paths, TRUE);
+    return found;
+}
+
+static void ask_phone(PurpleConversation *conv, history_state *state) {
+    PurpleAccount *account = purple_conversation_get_account(conv);
+    int count = purple_account_get_int(account, GOWHATSAPP_FETCH_HISTORY_OPTION, 0);
+    if (count <= 0 || state->asked_phone || !purple_account_is_connected(account)) {
+        return;
+    }
+    state->asked_phone = TRUE;
+    char *id = NULL;
+    gboolean ours = FALSE;
+    time_t when = 0;
+    oldest_logged(conv, &id, &ours, &when);
+    purple_debug_info(GOWHATSAPP_NAME, "Asking the phone for %d messages of %s before %s.\n", count, purple_conversation_get_name(conv), id != NULL ? id : "the newest it knows");
+    gowhatsapp_go_request_history_before(account, (char *)purple_conversation_get_name(conv), id != NULL ? id : "", ours, (long)when, count);
+    g_free(id);
+}
+
+static GHashTable *phone_logs = NULL; // the log an answer of the phone is being written to, by account and chat
+
+/*
+ * A message of the phone's answer, written to a log of its own; with no ID, the answer's end:
+ * the log is closed, and the conversation, scrolled back to its top, goes on into it.
+ */
+void gowhatsapp_pidgin_history_logged(gowhatsapp_message_t *gwamsg) {
+    if (phone_logs == NULL) {
+        phone_logs = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)purple_log_free);
+    }
+    PurpleLogType type = gwamsg->isGroup ? PURPLE_LOG_CHAT : PURPLE_LOG_IM;
+    char *key = g_strdup_printf("%s\t%s", purple_account_get_username(gwamsg->account), gwamsg->remoteJid);
+    if (gwamsg->messageId != NULL && gwamsg->messageId[0] != '\0') {
+        PurpleLog *log = g_hash_table_lookup(phone_logs, key);
+        if (log == NULL) {
+            log = purple_log_new(type, gwamsg->remoteJid, gwamsg->account, NULL, gwamsg->timestamp, NULL);
+            g_hash_table_insert(phone_logs, g_strdup(key), log);
+        }
+        char *html = g_strdup_printf("%s" GOWHATSAPP_LOG_MARKER_START "%s" GOWHATSAPP_LOG_MARKER_END, gwamsg->text != NULL ? gwamsg->text : "", gwamsg->messageId);
+        const char *from = gwamsg->name != NULL && gwamsg->name[0] != '\0' ? gwamsg->name : gwamsg->senderJid;
+        if (gwamsg->isOutgoing) {
+            const char *own = purple_account_get_alias(gwamsg->account);
+            from = own != NULL && own[0] != '\0' ? own : purple_account_get_username(gwamsg->account);
+        }
+        purple_log_write(log, gwamsg->isOutgoing ? PURPLE_MESSAGE_SEND : PURPLE_MESSAGE_RECV, from, gwamsg->timestamp, html);
+        g_free(html);
+        g_free(key);
+        return;
+    }
+    gboolean any = g_hash_table_remove(phone_logs, key); // closes the log
+    g_free(key);
+    PurpleConversation *conv = purple_find_conversation_with_account(gwamsg->isGroup ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, gwamsg->account);
+    GtkIMHtml *imhtml = NULL;
+    history_state *state = conv != NULL ? history_of(conv, &imhtml) : NULL;
+    purple_debug_info(GOWHATSAPP_NAME, "The phone's answer for %s %s.\n", gwamsg->remoteJid, any ? "is logged" : "has nothing more");
+    if (state != NULL && any) {
+        // asked again when scrolled past this answer too
+        state->asked_phone = FALSE;
+        load_earlier(conv);
+    }
+}
+
+gboolean gowhatsapp_pidgin_history_available(void) {
+    return ui_available;
+}
+
 static gboolean load_earlier(gpointer data) {
     PurpleConversation *conv = data;
     GtkIMHtml *imhtml;
@@ -1659,6 +1791,9 @@ static gboolean load_earlier(gpointer data) {
         p_gtk_text_buffer_delete_mark(buffer, at);
         p_gtk_text_buffer_delete_mark(buffer, kept);
         purple_debug_info(GOWHATSAPP_NAME, "Filled the conversation with %s with %u earlier lines of its log.\n", purple_conversation_get_name(conv), lines->len);
+    } else {
+        // the logs have no more
+        ask_phone(conv, state);
     }
     g_ptr_array_free(lines, TRUE);
     return FALSE;
@@ -1963,6 +2098,11 @@ void gowhatsapp_pidgin_edit_uninit(void) {
 // built without Pidgin's headers
 
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
+}
+void gowhatsapp_pidgin_history_logged(gowhatsapp_message_t *gwamsg) {
+}
+gboolean gowhatsapp_pidgin_history_available(void) {
+    return FALSE;
 }
 
 void gowhatsapp_pidgin_edit_uninit(void) {

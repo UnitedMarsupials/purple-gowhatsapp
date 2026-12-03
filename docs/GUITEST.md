@@ -222,6 +222,23 @@ there.
 * Lines from more than one log, across days and restarts, come in their order, each picture with
   its own log's.
 
+### H2b. Past the logs: the phone's history
+
+With "History to fetch from the phone" set (say 20) in the account's settings, the device linked
+anew since the readiness for it was fixed, and WhatsApp running on the phone, scroll the test
+group's conversation back past the oldest line of its logs, and turn the wheel up at the top.
+
+* The debug log says `Asking the phone for 20 messages of <chat> before <the oldest ID>`, then
+  `History for <chat>: ...` and `The phone's answer for <chat> is logged`.
+* A new log of the conversation, dated by the first message of the answer, holds those messages,
+  each with its ID; the conversation, at its top again, goes on into it, as into any other log:
+  the messages have their menus and reactions.
+* Nothing is logged twice: the answer stops before the oldest message of the logs.
+* Asked again past that log, the phone is asked for what came before it; with nothing more, the
+  debug log says `has nothing more`, and it is not asked again in that conversation.
+* Elsewhere than in Pidgin (Finch, Bitlbee), the phone is asked when a conversation opens, as
+  before.
+
 ### H3. Kept to a window
 
 With Pidgin's scrollback (`/pidgin/conversations/scrollback_lines` in `prefs.xml`) set low for the

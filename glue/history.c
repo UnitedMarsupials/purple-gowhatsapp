@@ -57,6 +57,10 @@ static void conversation_created(PurpleConversation *conv, gpointer data) {
         // a message brought this conversation into being, not the user
         return;
     }
+    if (gowhatsapp_pidgin_history_available()) {
+        // Pidgin's window is filled from the logs; the phone is asked when scrolled back past them
+        return;
+    }
     if (!purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID)) {
         return;
     }
