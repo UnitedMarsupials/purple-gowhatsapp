@@ -238,3 +238,22 @@ test, say 120 lines, so that the window is 100, go back as in H2 past 100 lines.
 * A message read back is reacted to, edited and deleted from its menu as any other.
 
 Put the scrollback back afterwards.
+
+## Media, files and links
+
+### M1. The window of a conversation's media, files and links
+
+From the test group's menu in the buddy list, or from its conversation's menu (Conversation >
+More), choose "Media, Files and Links...".
+
+* A window titled "Media, files and links: <the group>" opens, with the tabs "Photos and Videos",
+  "Files", "Voice and Music" and "Links"; the first is filled at once, each other when first
+  chosen.
+* Each tab lists the lines of the conversation's logs with such a thing, newest first, each after
+  the date of its log: pictures and videos with their previews and links, documents with theirs,
+  voice messages, and lines with web links. At most 200; then a line says the logs have more.
+* A tab of a kind the logs have none of says so.
+* A link clicked opens (or fetches, then opens) its file, as in the conversation.
+* Chosen again, the window is brought up, not opened twice; closed, it is gone; with the plug-in
+  unloaded, it closes.
+* The same for a contact, from their menu in the buddy list.
