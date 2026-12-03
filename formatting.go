@@ -33,6 +33,9 @@ func closes_at(text []rune, i int, start int) bool {
 
 // one line's text as HTML, its marks as formatting, nested as written
 func format_inline(text []rune) string {
+	// for each mark, where it was last looked for in vain: no later one of it can close either,
+	// so that a text of many marks that close nothing takes no more than a look each
+	no_closing := map[rune]int{}
 	var out strings.Builder
 	last := 0
 	for i := 0; i < len(text); i++ {
@@ -44,14 +47,12 @@ func format_inline(text []rune) string {
 		if !is_mark || !opens_at(text, i) {
 			continue
 		}
-		end := -1
-		for j := i + 2; j < len(text); j++ {
-			if text[j] == mark && closes_at(text, j, i) {
-				end = j
-				break
-			}
+		if after, ok := no_closing[mark]; ok && i > after {
+			continue
 		}
+		end := closing_mark(text, i, no_closing)
 		if end < 0 {
+			no_closing[mark] = i
 			continue
 		}
 		out.WriteString(html.EscapeString(string(text[last:i])))
@@ -68,11 +69,34 @@ func format_inline(text []rune) string {
 	return out.String()
 }
 
-// lines of text as HTML: a quote's lines after a bar, as the phone app has them
-func format_lines(text string) string {
+// Where the mark opening at start closes, or -1: a code span within is passed over whole, as its
+// marks are text
+func closing_mark(text []rune, start int, no_closing map[rune]int) int {
+	mark := text[start]
+	for j := start + 2; j < len(text); j++ {
+		if text[j] == mark && closes_at(text, j, start) {
+			return j
+		}
+		if mark != '`' && text[j] == '`' && opens_at(text, j) {
+			if after, ok := no_closing['`']; ok && j > after {
+				continue
+			}
+			if end := closing_mark(text, j, no_closing); end >= 0 {
+				j = end
+			} else {
+				no_closing['`'] = j
+			}
+		}
+	}
+	return -1
+}
+
+// Lines of text as HTML: a quote's lines after a bar, as the phone app has them. The first line
+// may go on from text before it, as after a block of code, and is then no quote.
+func format_lines(text string, at_line_start bool) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
-		if strings.HasPrefix(line, "> ") {
+		if strings.HasPrefix(line, "> ") && (i > 0 || at_line_start) {
 			lines[i] = `<font color="#777777">┃</font> ` + format_inline([]rune(line[len("> "):]))
 		} else {
 			lines[i] = format_inline([]rune(line))
@@ -88,6 +112,7 @@ func format_lines(text string) string {
  */
 func escape_text(text string) string {
 	var out strings.Builder
+	at_line_start := true
 	for {
 		start := strings.Index(text, "```")
 		end := -1
@@ -95,14 +120,16 @@ func escape_text(text string) string {
 			end = strings.Index(text[start+3:], "```")
 		}
 		if end < 0 {
-			out.WriteString(format_lines(text))
+			out.WriteString(format_lines(text, at_line_start))
 			return out.String()
 		}
 		end += start + 3
-		out.WriteString(format_lines(text[:start]))
+		out.WriteString(format_lines(text[:start], at_line_start))
 		code := strings.ReplaceAll(html.EscapeString(text[start+3:end]), "\n", "<br>")
 		out.WriteString(monospace_start + code + monospace_end)
 		text = text[end+3:]
+		// what follows goes on from the block's line
+		at_line_start = false
 	}
 }
 
@@ -115,6 +142,11 @@ func escape_text(text string) string {
 type marked_text struct {
 	text    strings.Builder
 	pending []string // marks opened before any text of theirs
+	closing []string // marks closed in a word, put after its end
+}
+
+func is_word_rune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
 var html_marks = map[string]string{"b": "*", "strong": "*", "i": "_", "em": "_", "s": "~", "strike": "~", "del": "~"}
@@ -139,18 +171,53 @@ func (marked *marked_text) close(tag string) {
 	}
 	written := marked.text.String()
 	trimmed := strings.TrimRightFunc(written, unicode.IsSpace)
+	if trimmed == written && written != "" {
+		// in a word: put after its end, which the text to come says
+		marked.closing = append(marked.closing, mark)
+		return
+	}
 	marked.text.Reset()
 	marked.text.WriteString(trimmed + mark + written[len(trimmed):])
 }
 
+// the marks closed in a word go where it ends
+func (marked *marked_text) close_words(text string) string {
+	if len(marked.closing) == 0 {
+		return text
+	}
+	rest := strings.TrimLeftFunc(text, is_word_rune)
+	if rest == "" && text != "" {
+		// the word goes on past this text
+		marked.text.WriteString(text)
+		return ""
+	}
+	marked.text.WriteString(text[:len(text)-len(rest)] + strings.Join(marked.closing, ""))
+	marked.closing = nil
+	return rest
+}
+
 func (marked *marked_text) write(text string) {
+	text = marked.close_words(text)
 	if len(marked.pending) > 0 {
 		trimmed := strings.TrimLeftFunc(text, unicode.IsSpace)
 		if trimmed == "" {
 			marked.text.WriteString(text)
 			return
 		}
-		marked.text.WriteString(text[:len(text)-len(trimmed)] + strings.Join(marked.pending, ""))
+		spaces := text[:len(text)-len(trimmed)]
+		written := marked.text.String()
+		if spaces == "" && written != "" {
+			// in a word: put before its start
+			word := strings.TrimRightFunc(written, is_word_rune)
+			if len(word) < len(written) {
+				marked.text.Reset()
+				marked.text.WriteString(word + strings.Join(marked.pending, "") + written[len(word):])
+				marked.pending = nil
+				marked.text.WriteString(trimmed)
+				return
+			}
+		}
+		marked.text.WriteString(spaces + strings.Join(marked.pending, ""))
 		marked.pending = nil
 		text = trimmed
 	}
@@ -158,5 +225,30 @@ func (marked *marked_text) write(text string) {
 }
 
 func (marked *marked_text) String() string {
-	return marked.text.String()
+	return marked.text.String() + strings.Join(marked.closing, "")
+}
+
+/*
+ * A command, as ?reply ID, written in a formatting all through, is taken out of it: the
+ * formatting is the text's after the command and its argument.
+ */
+func command_outside_marks(text string) string {
+	lead := len(text) - len(strings.TrimLeft(text, "*_~"))
+	if lead == 0 || lead >= len(text) || text[lead] != '?' {
+		return text
+	}
+	marks := []rune(text[:lead])
+	for i, j := 0, len(marks)-1; i < j; i, j = i+1, j-1 {
+		marks[i], marks[j] = marks[j], marks[i]
+	}
+	closing := string(marks)
+	if !strings.HasSuffix(text, closing) || len(text) < 2*lead {
+		return text
+	}
+	inner := text[lead : len(text)-lead]
+	parts := strings.SplitN(inner, " ", 3)
+	if len(parts) < 3 {
+		return inner
+	}
+	return parts[0] + " " + parts[1] + " " + text[:lead] + parts[2] + closing
 }

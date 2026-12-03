@@ -165,6 +165,7 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, err.Error())
 		return false
 	}
+	body_text = command_outside_marks(body_text)
 	handler.log.Infof("After decomposing, message is „%s“ with %d images.", body_text, len(image_ids))
 	if len(image_ids) > 1 {
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "May only sent one image per message.")
@@ -266,6 +267,10 @@ func (handler *Handler) send_message(who string, message string, isGroup bool) b
 		// I am interacting with this recipient. Mark all messages they have sent as "read".
 		handler.mark_read_if_on_answer(recipient)
 		// now do the actual sending
+		// Pidgin, writing HTML, sends a link as an anchor: its text is the URL, as the check wants it
+		if plain, images, err := decompose_html(message); err == nil && len(images) == 0 && handler.is_link_only_message(plain) {
+			message = plain
+		}
 		if handler.is_link_only_message(message) {
 			// this is a link-only message – try to send the linked file, if compatible
 			if handler.send_link_message(recipient, isGroup, message) {
