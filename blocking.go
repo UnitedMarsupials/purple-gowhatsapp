@@ -7,7 +7,9 @@ import "C"
 
 import (
 	"context"
+	"sync"
 
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
 
@@ -16,6 +18,38 @@ import (
  * tdlib-purple has a member's or a stranger's menu block them: purple's list of those blocked
  * follows WhatsApp's, as it is on connecting and as it changes, on any device.
  */
+
+/*
+ * What changes purple's list, or WhatsApp's, is done in the order it comes, one at a time: a block
+ * asked for after an unblock is the last sent, and a list fetched is published before the changes
+ * that come after it, and never over them.
+ */
+var blocklist_queues = map[*Handler][]func(){}
+var blocklist_mutex sync.Mutex
+
+func (handler *Handler) in_blocklist_order(work func()) {
+	blocklist_mutex.Lock()
+	queue, running := blocklist_queues[handler]
+	blocklist_queues[handler] = append(queue, work)
+	blocklist_mutex.Unlock()
+	if running {
+		return
+	}
+	go func() {
+		for {
+			blocklist_mutex.Lock()
+			queue := blocklist_queues[handler]
+			if len(queue) == 0 {
+				delete(blocklist_queues, handler)
+				blocklist_mutex.Unlock()
+				return
+			}
+			blocklist_queues[handler] = queue[1:]
+			blocklist_mutex.Unlock()
+			queue[0]()
+		}
+	}()
+}
 
 // Purple's list of those blocked is WhatsApp's from now on
 func (handler *Handler) sync_blocklist() {
@@ -36,15 +70,27 @@ func (handler *Handler) sync_blocklist() {
 }
 
 func (handler *Handler) handle_blocklist(evt *events.Blocklist) {
-	if evt.Action == events.BlocklistActionModify || len(evt.Changes) == 0 {
-		// the whole list is to be asked for again
-		go handler.sync_blocklist()
-		return
-	}
-	for _, change := range evt.Changes {
-		jid := handler.lidToPn(change.JID, "blocklist change").ToNonAD().String()
-		purple_set_blocked(handler.account, jid, change.Action == events.BlocklistChangeActionBlock)
-	}
+	handler.in_blocklist_order(func() {
+		if evt.Action == events.BlocklistActionModify || len(evt.Changes) == 0 {
+			// the whole list is to be asked for again
+			handler.sync_blocklist()
+			return
+		}
+		jids := make([]string, 0, len(evt.Changes))
+		for _, change := range evt.Changes {
+			jid := handler.lidToPn(change.JID, "blocklist change")
+			if jid.Server == types.HiddenUserServer {
+				// one whose number is not known: purple's list may have them by number, which the
+				// whole list says
+				handler.sync_blocklist()
+				return
+			}
+			jids = append(jids, jid.ToNonAD().String())
+		}
+		for i, change := range evt.Changes {
+			purple_set_blocked(handler.account, jids[i], change.Action == events.BlocklistChangeActionBlock)
+		}
+	})
 }
 
 //export gowhatsapp_go_block
@@ -54,7 +100,7 @@ func gowhatsapp_go_block(account *PurpleAccount, who *C.char, block C.int) {
 		return
 	}
 	name := C.GoString(who)
-	go func() {
+	handler.in_blocklist_order(func() {
 		jid, err := parseJID(name)
 		if err == nil {
 			action := events.BlocklistChangeActionUnblock
@@ -73,5 +119,5 @@ func gowhatsapp_go_block(account *PurpleAccount, who *C.char, block C.int) {
 			handler.log.Warnf("Unable to %s %s: %v", verb, name, err)
 			handler.sync_blocklist()
 		}
-	}()
+	})
 }
