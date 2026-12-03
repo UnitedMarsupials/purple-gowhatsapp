@@ -13,15 +13,14 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"go.mau.fi/whatsmeow/types"
 )
 
 /*
  * The reactions to a message, one per member at most, as WhatsApp has them, in the order given.
- * Kept as they come while connected, and across restarts in a file next to the message cache:
- * WhatsApp tells of each reaction, not of all a message has.
+ * Kept as they come, all of them, across restarts in a file next to the message cache: WhatsApp
+ * tells of each reaction once, as a message, and keeps none to be asked for later.
  */
 type given_reaction struct {
 	sender types.JID
@@ -31,11 +30,7 @@ type given_reaction struct {
 type reaction_store struct {
 	mutex     sync.Mutex
 	reactions map[types.MessageID][]given_reaction
-	changed   map[types.MessageID]time.Time // when each message's reactions last changed
 }
-
-// the messages whose reactions are kept, those changed last
-const reactions_kept = 5000
 
 var reactions_by_account = struct {
 	sync.Mutex
@@ -47,7 +42,7 @@ func (handler *Handler) reaction_store() *reaction_store {
 	defer reactions_by_account.Unlock()
 	store, ok := reactions_by_account.stores[handler.account]
 	if !ok {
-		store = &reaction_store{reactions: map[types.MessageID][]given_reaction{}, changed: map[types.MessageID]time.Time{}}
+		store = &reaction_store{reactions: map[types.MessageID][]given_reaction{}}
 		reactions_by_account.stores[handler.account] = store
 	}
 	return store
@@ -82,10 +77,8 @@ func (handler *Handler) note_reaction(chat types.JID, isGroup bool, sender types
 	}
 	if len(kept) > 0 {
 		store.reactions[id] = kept
-		store.changed[id] = time.Now()
 	} else {
 		delete(store.reactions, id)
-		delete(store.changed, id)
 	}
 	store.mutex.Unlock()
 	handler.show_reactions(chat, isGroup, id)
@@ -160,30 +153,15 @@ type saved_reaction struct {
 	Emoji  string
 }
 
-type saved_reactions struct {
-	Changed   time.Time
-	Reactions []saved_reaction
-}
-
-// Writes the reactions kept to the file, those of the messages changed last only
+// Writes all the reactions heard on this device to the file: WhatsApp keeps none to be asked for
 func (handler *Handler) save_reactions(path string) {
 	store := handler.reaction_store()
 	store.mutex.Lock()
-	ids := make([]types.MessageID, 0, len(store.reactions))
-	for id := range store.reactions {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return store.changed[ids[i]].After(store.changed[ids[j]]) })
-	if len(ids) > reactions_kept {
-		ids = ids[:reactions_kept]
-	}
-	saved := make(map[types.MessageID]saved_reactions, len(ids))
-	for _, id := range ids {
-		entry := saved_reactions{Changed: store.changed[id]}
-		for _, r := range store.reactions[id] {
-			entry.Reactions = append(entry.Reactions, saved_reaction{Sender: r.sender, Emoji: r.emoji})
+	saved := make(map[types.MessageID][]saved_reaction, len(store.reactions))
+	for id, reactions := range store.reactions {
+		for _, r := range reactions {
+			saved[id] = append(saved[id], saved_reaction{Sender: r.sender, Emoji: r.emoji})
 		}
-		saved[id] = entry
 	}
 	store.mutex.Unlock()
 	data, err := json.Marshal(saved)
@@ -207,7 +185,7 @@ func (handler *Handler) load_reactions(path string) {
 		}
 		return
 	}
-	saved := map[types.MessageID]saved_reactions{}
+	saved := map[types.MessageID][]saved_reaction{}
 	if err := json.Unmarshal(data, &saved); err != nil {
 		handler.log.Errorf("Failed to read the reactions: %v", err)
 		return
@@ -215,14 +193,13 @@ func (handler *Handler) load_reactions(path string) {
 	store := handler.reaction_store()
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
-	for id, entry := range saved {
+	for id, reactions := range saved {
 		if _, known := store.reactions[id]; known {
 			continue
 		}
-		for _, r := range entry.Reactions {
+		for _, r := range reactions {
 			store.reactions[id] = append(store.reactions[id], given_reaction{sender: r.Sender, emoji: r.Emoji})
 		}
-		store.changed[id] = entry.Changed
 	}
 	handler.log.Infof("Loaded the reactions to %d messages.", len(saved))
 }
