@@ -127,6 +127,16 @@ Reaction".
 * "React" marks ours with a tick; "Take Back Reaction" is there only while we gave one.
 * Log: `Reaction <emoji> to message <id> picked`.
 
+Then pick "Other Emoji…" under "React": type or paste an emoji none of the six is, such as 🎉,
+or a flag, or one with a skin tone; then, from it again, a word.
+
+* The emoji is given as ours, as the six are, on the phone too; "React" now lists it after the
+  six, ticked, and "Other Emoji…" offers it to change.
+* The word is not sent: a grey line says a reaction is an emoji. Cancelling sends nothing.
+* Log: `Reaction <emoji> to message <id> typed`.
+
+Since: only the six could be picked, where the phone app takes any emoji.
+
 ### R3. Clicking a reaction
 
 Click a reaction someone else gave, on the line under a message; then click it again.
