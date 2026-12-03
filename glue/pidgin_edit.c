@@ -1843,6 +1843,12 @@ static void fill_history(PurpleConversation *conv) {
     state->lines = g_ptr_array_new_with_free_func(line_mark_free);
     fill_newest(imhtml, state, conv);
     g_object_set_data_full(G_OBJECT(imhtml), HISTORY_KEY, state, history_state_free);
+    /*
+     * Opened at its newest: GtkIMHtml scrolls to what comes only from the bottom, which a window
+     * still being laid out is not at, so that it showed the top of the lines written. Scrolled
+     * from an idle callback, after the text is laid out.
+     */
+    p_gtk_imhtml_scroll_to_end(imhtml, FALSE);
     GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
     if (adjustment != NULL) {
         g_signal_connect(adjustment, "value-changed", G_CALLBACK(scrolled), conv);
