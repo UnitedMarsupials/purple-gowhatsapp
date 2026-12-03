@@ -176,7 +176,8 @@ void gowhatsapp_handle_invite(PurpleConnection *pc, gowhatsapp_message_t *gwamsg
         }
         g_free(question);
     } else if (gwamsg->subtype == 1) {
-        gowhatsapp_enter_group_chat(pc, gwamsg->remoteJid, NULL);
+        // the participants as the join found them: else looked up
+        gowhatsapp_enter_group_chat(pc, gwamsg->remoteJid, gwamsg->participants);
     } else {
         purple_notify_error(pc, "WhatsApp", "Cannot follow the link", gwamsg->text);
     }

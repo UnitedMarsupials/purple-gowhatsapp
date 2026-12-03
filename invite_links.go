@@ -9,6 +9,8 @@ import "C"
 import (
 	"context"
 	"fmt"
+
+	"go.mau.fi/whatsmeow/types"
 )
 
 /*
@@ -25,10 +27,10 @@ func gowhatsapp_go_follow_invite(account *PurpleAccount, code *C.char) {
 	go func() {
 		group, err := handler.client.GetGroupInfoFromLink(context.TODO(), invite)
 		if err != nil || group == nil {
-			purple_invite(handler.account, 2, "", "", fmt.Sprintf("The invitation cannot be looked up: %v", err))
+			purple_invite(handler.account, 2, "", "", fmt.Sprintf("The invitation cannot be looked up: %v", err), nil)
 			return
 		}
-		purple_invite(handler.account, 0, group.JID.ToNonAD().String(), group.Name, invite)
+		purple_invite(handler.account, 0, group.JID.ToNonAD().String(), group.Name, invite, nil)
 	}()
 }
 
@@ -42,24 +44,27 @@ func gowhatsapp_go_join_invite(account *PurpleAccount, code *C.char) {
 	go func() {
 		jid, err := handler.client.JoinGroupWithLink(context.TODO(), invite)
 		if err != nil {
-			purple_invite(handler.account, 2, "", "", fmt.Sprintf("The group cannot be joined: %v", err))
+			purple_invite(handler.account, 2, "", "", fmt.Sprintf("The group cannot be joined: %v", err), nil)
 			return
 		}
 		name := ""
+		var participants []types.GroupParticipant
 		if group, err := handler.client.GetGroupInfo(context.TODO(), jid); err == nil && group != nil {
 			group.Participants = handler.groupChatParticipantsLidToPn(group.Participants, "group joined by a link")
 			purple_update_group(handler.account, group)
 			name = group.Name
+			participants = group.Participants
 		}
-		purple_invite(handler.account, 1, jid.ToNonAD().String(), name, "")
+		// the conversation entered has them at once, with no lookup of its own
+		purple_invite(handler.account, 1, jid.ToNonAD().String(), name, "", participants)
 	}()
 }
 
 /*
  * An invitation's progress, for purple: looked up (0), asking to join the group; joined (1), its
- * conversation entered; or failed (2), the text saying why.
+ * conversation entered, with the participants if known; or failed (2), the text saying why.
  */
-func purple_invite(account *PurpleAccount, stage int, remoteJid string, name string, text string) {
+func purple_invite(account *PurpleAccount, stage int, remoteJid string, name string, text string, participants []types.GroupParticipant) {
 	cmessage := C.struct_gowhatsapp_message{
 		account: account,
 		msgtype: C.char(C.gowhatsapp_message_type_invite),
@@ -71,6 +76,9 @@ func purple_invite(account *PurpleAccount, stage int, remoteJid string, name str
 	}
 	if name != "" {
 		cmessage.name = C.CString(name)
+	}
+	if participants != nil {
+		cmessage.participants = participants_to_ntcstrarray(participants)
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)
 }
