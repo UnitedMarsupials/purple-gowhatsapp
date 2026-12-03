@@ -48,6 +48,7 @@ static void (*p_gtk_text_buffer_get_iter_at_offset)(GtkTextBuffer *buffer, GtkTe
 static gint (*p_gtk_text_iter_get_offset)(const GtkTextIter *iter);
 static GSList *(*p_gtk_text_iter_get_tags)(const GtkTextIter *iter);
 static void (*p_gtk_widget_set_has_tooltip)(GtkWidget *widget, gboolean has_tooltip);
+static void (*p_gtk_imhtml_scroll_to_end)(GtkIMHtml *imhtml, gboolean smooth);
 static void (*p_gtk_tooltip_set_text)(GtkTooltip *tooltip, const gchar *text);
 static void (*p_gtk_text_buffer_apply_tag_by_name)(GtkTextBuffer *buffer, const gchar *name, const GtkTextIter *start, const GtkTextIter *end);
 static gint (*p_gtk_text_buffer_get_line_count)(GtkTextBuffer *buffer);
@@ -971,6 +972,9 @@ void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, 
     if (start_mark == NULL || end_mark == NULL) {
         return;
     }
+    // shown at the bottom, the conversation stays there with the line under its last message
+    GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
+    gboolean at_bottom = adjustment != NULL && adjustment->value >= adjustment->upper - adjustment->page_size - 1;
     GtkTextIter start;
     p_gtk_text_buffer_get_iter_at_mark(buffer, &start, start_mark);
     // the line as it was goes
@@ -1027,6 +1031,9 @@ void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, 
     g_strfreev(lines);
     set_mark(buffer, MARK_REACTIONS, id, &end);
     p_gtk_text_buffer_delete_mark(buffer, after);
+    if (at_bottom) {
+        p_gtk_imhtml_scroll_to_end(imhtml, FALSE);
+    }
     if (g_object_get_data(G_OBJECT(imhtml), REACTION_TIPS_KEY) == NULL) {
         g_signal_connect(imhtml, "query-tooltip", G_CALLBACK(querying_tooltip), NULL);
         g_object_set_data(G_OBJECT(imhtml), REACTION_TIPS_KEY, GINT_TO_POINTER(1));
@@ -1948,6 +1955,7 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_text_iter_get_offset) &&
         LOOK_UP(self, gtk_text_iter_get_tags) &&
         LOOK_UP(self, gtk_widget_set_has_tooltip) &&
+        LOOK_UP(self, gtk_imhtml_scroll_to_end) &&
         LOOK_UP(self, gtk_tooltip_set_text) &&
         LOOK_UP(self, gtk_text_buffer_apply_tag_by_name) &&
         LOOK_UP(self, gtk_text_buffer_get_line_count) &&
