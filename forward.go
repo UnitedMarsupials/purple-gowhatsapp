@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 	"unsafe"
 
 	"go.mau.fi/whatsmeow"
@@ -256,48 +255,22 @@ func message_caption(message *waE2E.Message) string {
 }
 
 /*
- * Files downloaded to be forwarded stay, by their SHA-256, in whatsapp-forwarded in purple's
- * directory: a file forwarded again, to whichever destination, is not downloaded again. Whoever
- * sends it reads it when it will, as long as it needs, and nothing waits for its transfer to end:
- * a file is taken off once it has not been forwarded for FORWARDED_KEPT_DAYS. Its times are set
- * at each forward, so that this holds where access times are not kept.
+ * Files downloaded to be forwarded stay, by their SHA-256, in a directory of the plug-in's: a file
+ * forwarded again, to whichever destination, is not downloaded again, and whoever sends it reads
+ * it as long as it needs. Nothing here takes them off: where the plug-in keeps a cache of media,
+ * the three below put them there, to be found by the rest of it and pruned with the rest.
  */
-const FORWARDED_KEPT_DAYS = 30
 
-// A file downloaded already, wherever it went, found by its hash: none here, the media of another
-// branch may have one.
+// where files to forward go
+var forward_directory = func(purple_user_dir string) string {
+	return filepath.Join(purple_user_dir, "whatsapp-forwarded")
+}
+
+// a file downloaded already, wherever it went, found by its hash
 var find_downloaded = func(sha256_hex string, length uint64) string { return "" }
 
-// A file downloaded for a forward, told to whoever indexes downloads
+// a file downloaded for a forward, told to whoever indexes downloads
 var note_downloaded = func(sha256_hex string, length uint64, path string) {}
-
-var forwarded_pruning sync.Mutex
-
-func prune_forwarded(directory string) {
-	forwarded_pruning.Lock()
-	defer forwarded_pruning.Unlock()
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return
-	}
-	oldest := time.Now().AddDate(0, 0, -FORWARDED_KEPT_DAYS)
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		sub := filepath.Join(directory, entry.Name())
-		files, _ := os.ReadDir(sub)
-		stale := true
-		for _, file := range files {
-			if info, err := file.Info(); err == nil && info.ModTime().After(oldest) {
-				stale = false
-			}
-		}
-		if stale {
-			os.RemoveAll(sub)
-		}
-	}
-}
 
 // forwarded_file_matches tells whether the file at path is the one with this hash
 func forwarded_file_matches(path string, sha256_hex string, length uint64) bool {
@@ -328,7 +301,7 @@ func (handler *Handler) forwarded_file(directory string, file whatsmeow.Download
 		length = sized.GetFileLength()
 	}
 	if len(file.GetFileSHA256()) == 0 {
-		// no hash to find it by: a directory of its own, taken off with the rest when old
+		// no hash to find it by: a directory of its own
 		sub, err := os.MkdirTemp(directory, "")
 		if err != nil {
 			return "", err
@@ -355,8 +328,6 @@ func (handler *Handler) forwarded_file(directory string, file whatsmeow.Download
 		}
 		note_downloaded(sha256_hex, length, path)
 	}
-	now := time.Now()
-	os.Chtimes(path, now, now)
 	return path, nil
 }
 
@@ -382,9 +353,8 @@ func gowhatsapp_go_forward_file(account *PurpleAccount, chat *C.char, id *C.char
 			handler.forward_failed(chat_string, label_string, "its file is gone")
 			return
 		}
-		directory := filepath.Join(dir, "whatsapp-forwarded")
+		directory := forward_directory(dir)
 		os.MkdirAll(directory, 0o700)
-		prune_forwarded(directory)
 		path, err := handler.forwarded_file(directory, file, name)
 		if err != nil {
 			handler.forward_failed(chat_string, label_string, err.Error())
