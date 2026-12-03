@@ -144,9 +144,27 @@ void gowhatsapp_pidgin_echo_message(const char *id) {
 static gboolean history_hides(PurpleConversation *conv, PurpleMessageFlags flags);
 static void history_shown(PurpleConversation *conv);
 
+/*
+ * Emitted by libpurple before a message is logged, with its text: one of ours being written, an
+ * echo of what was sent among them, gets its ID as the comment after it, as display_message gives
+ * those received, so that its line can be found again in the log.
+ */
+static gboolean writing_message(PurpleAccount *account, const char *who, char **message, PurpleConversation *conv, PurpleMessageFlags flags) {
+    if (is_ours(conv) && writing_id != NULL && *message != NULL && strstr(*message, GOWHATSAPP_LOG_MARKER_START) == NULL) {
+        char *marked = g_strdup_printf("%s" GOWHATSAPP_LOG_MARKER_START "%s" GOWHATSAPP_LOG_MARKER_END, *message, writing_id);
+        g_free(*message);
+        *message = marked;
+    }
+    return FALSE;
+}
+
 static gboolean displaying_message(PurpleAccount *account, const char *who, char **message, PurpleConversation *conv, PurpleMessageFlags flags) {
     if (!is_ours(conv)) {
         return FALSE;
+    }
+    if (writing_id != NULL && !writing_log_only) {
+        // in the log by now: where its line ends, for the store of messages
+        gowhatsapp_store_logged_conv(conv, writing_id, FALSE);
     }
     if (writing_log_only || history_hides(conv, flags)) {
         // in the log by now
@@ -1270,16 +1288,19 @@ static GPtrArray *take_older(PurpleConversation *conv, const log_place *from, gu
             break;
         }
     }
-    for (; file >= 0 && taken->len < count; file--, end = G_MAXINT) {
+    gboolean cleared = FALSE;
+    for (; file >= 0 && taken->len < count && !cleared; file--, end = G_MAXINT) {
         const char *path = g_ptr_array_index(paths, file);
         GPtrArray *logged = read_log(path);
         if (logged == NULL) {
             break;
         }
         gint line = MIN(end, (gint)logged->len);
-        while (line > 0 && taken->len < count) {
+        while (line > 0 && taken->len < count && !cleared) {
             line--;
             take(taken, logged, path, line);
+            // cleared on another device: what came before is not shown again
+            cleared = strstr(g_ptr_array_index(logged, line), GOWHATSAPP_CLEARED_MARKER) != NULL;
         }
         g_ptr_array_free(logged, TRUE);
     }
@@ -1833,6 +1854,24 @@ static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversat
     g_ptr_array_free(lines, TRUE);
 }
 
+/*
+ * The conversation emptied, as a chat cleared on another device: filled anew from the logs, which
+ * by now end with the notice of it, marked, and so give that only.
+ */
+void gowhatsapp_pidgin_history_cleared(PurpleConversation *conv) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    if (imhtml == NULL || g_object_get_data(G_OBJECT(imhtml), HISTORY_KEY) == NULL) {
+        return;
+    }
+    p_gtk_imhtml_delete(imhtml, NULL, NULL);
+    history_state *state = g_new0(history_state, 1);
+    state->buffer = imhtml->text_buffer;
+    state->lines = g_ptr_array_new_with_free_func(line_mark_free);
+    fill_newest(imhtml, state, conv);
+    // the earlier state goes with it
+    g_object_set_data_full(G_OBJECT(imhtml), HISTORY_KEY, state, history_state_free);
+}
+
 static void fill_history(PurpleConversation *conv) {
     GtkIMHtml *imhtml = get_imhtml(conv);
     if (imhtml == NULL) {
@@ -1866,6 +1905,8 @@ static void conversation_created(PurpleConversation *conv, gpointer data) {
 static gboolean connect_signals(gpointer plugin) {
     connect_source = 0;
     void *handle = p_pidgin_conversations_get_handle();
+    purple_signal_connect(purple_conversations_get_handle(), "writing-im-msg", plugin, PURPLE_CALLBACK(writing_message), NULL);
+    purple_signal_connect(purple_conversations_get_handle(), "writing-chat-msg", plugin, PURPLE_CALLBACK(writing_message), NULL);
     purple_signal_connect(handle, "displaying-im-msg", plugin, PURPLE_CALLBACK(displaying_message), NULL);
     purple_signal_connect(handle, "displaying-chat-msg", plugin, PURPLE_CALLBACK(displaying_message), NULL);
     purple_signal_connect(handle, "displayed-im-msg", plugin, PURPLE_CALLBACK(displayed_message), NULL);
@@ -1957,6 +1998,8 @@ void gowhatsapp_pidgin_edit_uninit(void) {
 // built without Pidgin's headers
 
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
+}
+void gowhatsapp_pidgin_history_cleared(PurpleConversation *conv) {
 }
 
 void gowhatsapp_pidgin_edit_uninit(void) {
