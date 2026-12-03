@@ -909,17 +909,14 @@ static gboolean querying_tooltip(GtkWidget *view, gint x, gint y, gboolean keybo
     return TRUE;
 }
 
-void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text) {
-    GtkIMHtml *imhtml = get_imhtml(conv);
-    GtkTextBuffer *buffer = imhtml != NULL ? imhtml->text_buffer : NULL;
-    GtkTextMark *start_mark = buffer != NULL ? get_mark(buffer, MARK_START, id) : NULL;
-    GtkTextMark *end_mark = buffer != NULL ? get_mark(buffer, MARK_END, id) : NULL;
+// Writes the line of a message's reactions under it anew, the view left as it is
+static void place_reactions(PurpleConversation *conv, GtkIMHtml *imhtml, const char *id, const char *text) {
+    GtkTextBuffer *buffer = imhtml->text_buffer;
+    GtkTextMark *start_mark = get_mark(buffer, MARK_START, id);
+    GtkTextMark *end_mark = get_mark(buffer, MARK_END, id);
     if (start_mark == NULL || end_mark == NULL) {
         return;
     }
-    // shown at the bottom, the conversation stays there with the line under its last message
-    GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
-    gboolean at_bottom = adjustment != NULL && adjustment->value >= adjustment->upper - adjustment->page_size - 1;
     GtkTextIter start;
     p_gtk_text_buffer_get_iter_at_mark(buffer, &start, start_mark);
     // the line as it was goes
@@ -976,13 +973,24 @@ void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, 
     g_strfreev(lines);
     set_mark(buffer, MARK_REACTIONS, id, &end);
     p_gtk_text_buffer_delete_mark(buffer, after);
-    if (at_bottom) {
-        p_gtk_imhtml_scroll_to_end(imhtml, FALSE);
-    }
     if (g_object_get_data(G_OBJECT(imhtml), REACTION_TIPS_KEY) == NULL) {
         g_signal_connect(imhtml, "query-tooltip", G_CALLBACK(querying_tooltip), NULL);
         g_object_set_data(G_OBJECT(imhtml), REACTION_TIPS_KEY, GINT_TO_POINTER(1));
         p_gtk_widget_set_has_tooltip((GtkWidget *)imhtml, TRUE);
+    }
+}
+
+void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    if (imhtml == NULL) {
+        return;
+    }
+    // shown at the bottom, the conversation stays there with the line under its last message
+    GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
+    gboolean at_bottom = adjustment != NULL && adjustment->value >= adjustment->upper - adjustment->page_size - 1;
+    place_reactions(conv, imhtml, id, text);
+    if (at_bottom) {
+        p_gtk_imhtml_scroll_to_end(imhtml, FALSE);
     }
 }
 
