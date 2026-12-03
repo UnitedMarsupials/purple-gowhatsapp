@@ -32,10 +32,11 @@ void gowhatsapp_handle_blocked(gowhatsapp_message_t *gwamsg) {
     if (purple_account_get_privacy_type(account) != PURPLE_PRIVACY_DENY_USERS) {
         purple_account_set_privacy_type(account, PURPLE_PRIVACY_DENY_USERS);
     }
-    if (gwamsg->subtype == 2) {
-        // the whole list: those no longer in it unblocked, those in it blocked
+    if (gwamsg->subtype == 2 || gwamsg->subtype == 3) {
+        // the whole list: those no longer in it unblocked, those in it blocked; with some in it by
+        // a LID only (3), none unblocked, as they may be among those
         GSList *unblocked = NULL;
-        for (GSList *denied = account->deny; denied != NULL; denied = denied->next) {
+        for (GSList *denied = gwamsg->subtype == 2 ? account->deny : NULL; denied != NULL; denied = denied->next) {
             gboolean listed = FALSE;
             for (char **jid = gwamsg->participants; jid != NULL && *jid != NULL && !listed; jid++) {
                 listed = purple_strequal(*jid, denied->data);

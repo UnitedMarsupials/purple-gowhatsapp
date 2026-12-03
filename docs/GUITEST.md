@@ -222,7 +222,8 @@ In the buddy list, right-click the second account's buddy (add it first, if need
 * Only they are blocked: everyone blocked before stays blocked (compare the phone's list before
   and after). The account's privacy setting is "Block only the users below" from the first
   connection on.
-* A failure is in the debug log, and Pidgin's list of those blocked goes back to WhatsApp's.
+* A failure is in the debug log, and Pidgin's list of those blocked goes back to WhatsApp's once
+  the list is fetched; if it cannot be, the debug log says so, and it is tried again each minute.
 
 Since: with the account's privacy setting at libpurple's default, "Allow all users", libpurple's
 "Block" emptied the list first, and every contact blocked before was unblocked on WhatsApp.

@@ -748,9 +748,10 @@ func purple_set_blocked(account *PurpleAccount, remoteJid string, blocked bool) 
 }
 
 /*
- * This will make purple's list of those blocked WhatsApp's, as a whole.
+ * This will make purple's list of those blocked WhatsApp's, as a whole; unless complete, those
+ * not in it are kept.
  */
-func purple_set_blocklist(account *PurpleAccount, jids []string) {
+func purple_set_blocklist(account *PurpleAccount, jids []string, complete bool) {
 	participants := make([]types.GroupParticipant, 0, len(jids))
 	for _, jid := range jids {
 		parsed, err := types.ParseJID(jid)
@@ -762,6 +763,9 @@ func purple_set_blocklist(account *PurpleAccount, jids []string) {
 		account: account,
 		msgtype: C.char(C.gowhatsapp_message_type_blocked),
 		subtype: 2,
+	}
+	if !complete {
+		cmessage.subtype = 3
 	}
 	cmessage.participants = participants_to_ntcstrarray(participants)
 	C.gowhatsapp_process_message_bridge(cmessage)

@@ -8,6 +8,7 @@ import "C"
 import (
 	"context"
 	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -39,7 +40,8 @@ func (handler *Handler) in_blocklist_order(work func()) {
 		for {
 			blocklist_mutex.Lock()
 			queue := blocklist_queues[handler]
-			if len(queue) == 0 {
+			if len(queue) == 0 || handlers[handler.account] != handler {
+				// done, or the account signed off: what is left is dropped
 				delete(blocklist_queues, handler)
 				blocklist_mutex.Unlock()
 				return
@@ -51,22 +53,30 @@ func (handler *Handler) in_blocklist_order(work func()) {
 	}()
 }
 
-// Purple's list of those blocked is WhatsApp's from now on
+// Purple's list of those blocked is WhatsApp's from now on; not got, it is asked for again a minute later
 func (handler *Handler) sync_blocklist() {
 	blocklist, err := handler.client.GetBlocklist(context.TODO(), "")
 	if err != nil || blocklist == nil {
-		handler.log.Warnf("Cannot get the list of those blocked: %v", err)
+		handler.log.Warnf("Cannot get the list of those blocked, trying again in a minute: %v", err)
+		time.AfterFunc(time.Minute, func() {
+			if handlers[handler.account] == handler {
+				handler.in_blocklist_order(handler.sync_blocklist)
+			}
+		})
 		return
 	}
 	jids := make([]string, 0, len(blocklist.Items))
+	complete := true
 	for _, item := range blocklist.Items {
 		jid := item.PN
 		if jid.IsEmpty() {
 			jid = handler.lidToPn(item.LID, "blocklist")
 		}
+		// one whose number is not known may be in purple's list by number, which then stays
+		complete = complete && jid.Server != types.HiddenUserServer
 		jids = append(jids, jid.ToNonAD().String())
 	}
-	purple_set_blocklist(handler.account, jids)
+	purple_set_blocklist(handler.account, jids, complete)
 }
 
 func (handler *Handler) handle_blocklist(evt *events.Blocklist) {
@@ -109,7 +119,10 @@ func gowhatsapp_go_block(account *PurpleAccount, who *C.char, block C.int) {
 			}
 			_, err = handler.client.UpdateBlocklist(context.TODO(), jid.ToNonAD(), action, "")
 		}
-		if err != nil {
+		if err == nil {
+			// as WhatsApp has it now, whatever a list fetched meanwhile said
+			purple_set_blocked(handler.account, jid.ToNonAD().String(), block != 0)
+		} else {
 			verb := "unblock"
 			if block != 0 {
 				verb = "block"
