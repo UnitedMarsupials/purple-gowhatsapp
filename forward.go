@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unsafe"
 
 	"go.mau.fi/whatsmeow"
@@ -296,4 +297,68 @@ func gowhatsapp_go_forward_file(account *PurpleAccount, chat *C.char, id *C.char
 		}
 		C.gowhatsapp_process_message_bridge(cmessage)
 	}()
+}
+
+/*
+ * What kind of group each joined one is, for the forward dialog: a community's own group takes no
+ * messages, and its announcements group has the community's name. Learnt from the list of joined
+ * groups on connecting, and from each group joined since.
+ */
+const (
+	group_plain         = 0
+	group_community     = 1
+	group_announcements = 2
+)
+
+var group_kinds = map[*Handler]map[string]int{}
+var group_kinds_mutex sync.Mutex
+
+func group_kind(group *types.GroupInfo) int {
+	if group.IsParent {
+		return group_community
+	}
+	if group.IsDefaultSubGroup {
+		return group_announcements
+	}
+	return group_plain
+}
+
+func (handler *Handler) learn_group(group *types.GroupInfo) {
+	group_kinds_mutex.Lock()
+	defer group_kinds_mutex.Unlock()
+	if group_kinds[handler] == nil {
+		group_kinds[handler] = map[string]int{}
+	}
+	group_kinds[handler][group.JID.ToNonAD().String()] = group_kind(group)
+}
+
+func (handler *Handler) learn_groups() {
+	groups, err := handler.client.GetJoinedGroups(context.TODO())
+	if err != nil {
+		handler.log.Warnf("Could not get the joined groups, for their kinds: %v", err)
+		return
+	}
+	kinds := map[string]int{}
+	for _, group := range groups {
+		kinds[group.JID.ToNonAD().String()] = group_kind(group)
+	}
+	group_kinds_mutex.Lock()
+	defer group_kinds_mutex.Unlock()
+	for handler_of := range group_kinds {
+		if handlers[handler_of.account] != handler_of {
+			delete(group_kinds, handler_of)
+		}
+	}
+	group_kinds[handler] = kinds
+}
+
+//export gowhatsapp_go_group_kind
+func gowhatsapp_go_group_kind(account *PurpleAccount, jid *C.char) C.int {
+	handler, ok := handlers[account]
+	if !ok {
+		return group_plain
+	}
+	group_kinds_mutex.Lock()
+	defer group_kinds_mutex.Unlock()
+	return C.int(group_kinds[handler][C.GoString(jid)])
 }

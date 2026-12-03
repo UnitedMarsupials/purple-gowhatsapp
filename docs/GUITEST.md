@@ -228,6 +228,12 @@ that too, and press OK.
 * The test group shows ours once sent, "Forwarded" over it, with any echo setting but "never":
   "internal" too, as nothing typed is echoed by libpurple.
 * A message of ours forwards as well; one cached no more has no "Forward..." item.
+* With a community joined, look for it in the list: its own group, which takes no messages, is
+  not there; its announcements group is, "— announcements" after the community's name. Chats of
+  one name, as two groups called alike, are each labelled with their JIDs, not only the later.
+
+Since: a community and its announcements group were both listed by the community's name, one of
+them with its JID and the other without.
 
 ### F2. Forwarding to another account
 

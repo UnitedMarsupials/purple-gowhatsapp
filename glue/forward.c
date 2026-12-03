@@ -42,6 +42,10 @@ static void forward_request_free(forward_request *request) {
     g_free(request);
 }
 
+static gboolean is_ours(PurpleAccount *account) {
+    return purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID);
+}
+
 static void add_destination(GPtrArray *list, PurpleAccount *account, gboolean is_chat, const char *name, const char *alias) {
     if (account == NULL || !purple_account_is_connected(account) || name == NULL || *name == '\0') {
         return;
@@ -53,31 +57,40 @@ static void add_destination(GPtrArray *list, PurpleAccount *account, gboolean is
             return;
         }
     }
+    int kind = is_chat && is_ours(account) ? gowhatsapp_go_group_kind(account, (char *)name) : 0;
+    if (kind == 1) {
+        // a community's own group takes no messages: its announcements group, or its groups, do
+        return;
+    }
     destination *to = g_new0(destination, 1);
     to->account_name = g_strdup(purple_account_get_username(account));
     to->protocol_id = g_strdup(purple_account_get_protocol_id(account));
     to->is_chat = is_chat;
     to->name = g_strdup(name);
-    to->label = g_strdup_printf("%s (%s)", alias != NULL && *alias != '\0' ? alias : name, to->account_name);
+    // a community's announcements group has the community's name
+    to->label = g_strdup_printf("%s%s (%s)", alias != NULL && *alias != '\0' ? alias : name, kind == 2 ? " \xe2\x80\x94 announcements" : "", to->account_name);
     g_ptr_array_add(list, to);
-}
-
-static gboolean is_ours(PurpleAccount *account) {
-    return purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID);
 }
 
 // Labels alike, as two buddies of one alias, told apart by the names, then by the protocols: purple's list tells its items by their labels
 static void make_labels_unique(GPtrArray *list, gboolean by_name) {
+    // all those alike first, then each told apart: told apart at once, the first would no longer be like the others
+    gboolean *alike = g_new0(gboolean, list->len);
     for (guint i = 0; i < list->len; i++) {
         destination *to = g_ptr_array_index(list, i);
-        gboolean alike = FALSE;
-        for (guint j = 0; j < list->len && !alike; j++) {
-            alike = j != i && purple_strequal(((destination *)g_ptr_array_index(list, j))->label, to->label);
-        }
-        if (alike) {
-            to->label = g_strdup_printf("%s [%s]", to->label, by_name ? to->name : to->protocol_id);
+        for (guint j = 0; j < list->len && !alike[i]; j++) {
+            alike[i] = j != i && purple_strequal(((destination *)g_ptr_array_index(list, j))->label, to->label);
         }
     }
+    for (guint i = 0; i < list->len; i++) {
+        destination *to = g_ptr_array_index(list, i);
+        if (alike[i]) {
+            char *label = g_strdup_printf("%s [%s]", to->label, by_name ? to->name : to->protocol_id);
+            g_free(to->label);
+            to->label = label;
+        }
+    }
+    g_free(alike);
 }
 
 static gint by_label(gconstpointer a, gconstpointer b) {
