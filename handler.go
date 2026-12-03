@@ -32,9 +32,9 @@ type Handler struct {
 	deferredReceipts map[types.JID]map[types.JID][]types.MessageID // holds ID and sender of a received message so the receipt can be sent later.
 	cachedMessages   []CachedMessage                               // for looking up reactions and quotes
 	cacheMutex       sync.Mutex                                    // cachedMessages is reached from purple's thread as well, see handle_history.go
+	historyRequests  map[string]time.Time                          // chats a history request was recently sent for, see request_history
 	pictureRequests  chan ProfilePictureRequest
-	httpClient       *http.Client         // for executing picture requests
-	historyRequests  map[string]time.Time // chats a history request was recently sent for, see request_history
+	httpClient       *http.Client // for executing picture requests
 }
 
 /*
