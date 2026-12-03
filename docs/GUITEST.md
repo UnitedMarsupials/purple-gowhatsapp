@@ -241,7 +241,10 @@ Right-click a message of the second account's in the test group; pick "Block <it
 it again, and pick "Unblock <its name>".
 
 * No dialog asks first. WhatsApp has them blocked: the phone lists them under blocked contacts,
-  Pidgin's list of those blocked (Tools > Privacy) has them, and their messages stop coming; one
-  request goes out (debug log: `Blocking <jid> from a message's menu`), and no one blocked before
-  is unblocked. Unblocked, they are taken off both lists, and their messages come again.
+  and Pidgin's list of those blocked (Tools > Privacy) has them; one request goes out (debug log:
+  `Blocking <jid> from a message's menu`), and no one blocked before is unblocked. Unblocked, they
+  are taken off both lists.
+* Blocked, a message they send to this account directly does not come; unblocked, it does.
+  WhatsApp does not hold back what they write in a group shared with them: their messages in the
+  test group keep coming either way.
 * A message of ours has neither item.
