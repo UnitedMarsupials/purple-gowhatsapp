@@ -505,15 +505,33 @@ static void staged_transfer_ended(PurpleXfer *xfer, gpointer data) {
     g_hash_table_remove(staged, path);
 }
 
-void gowhatsapp_forward_init(PurplePlugin *plugin) {
+static guint connect_source = 0;
+
+/*
+ * Connected once the core is up: a protocol plug-in is loaded before purple's transfers and
+ * conversations are, and connecting to their signals then fails.
+ */
+static gboolean connect_signals(gpointer plugin) {
+    connect_source = 0;
     void *handle = purple_xfers_get_handle();
     purple_signal_connect(handle, "file-send-complete", plugin, PURPLE_CALLBACK(staged_transfer_ended), GINT_TO_POINTER(TRUE));
     purple_signal_connect(handle, "file-send-cancel", plugin, PURPLE_CALLBACK(staged_transfer_ended), GINT_TO_POINTER(FALSE));
     purple_signal_connect(purple_conversations_get_handle(), "chat-joined", plugin, PURPLE_CALLBACK(chat_joined), NULL);
+    return FALSE;
+}
+
+void gowhatsapp_forward_init(PurplePlugin *plugin) {
+    if (connect_source == 0) {
+        connect_source = g_idle_add(connect_signals, plugin);
+    }
 }
 
 // the forwards still waiting for chats to be entered are given up, their timeouts with them
 void gowhatsapp_forward_uninit(void) {
+    if (connect_source) {
+        g_source_remove(connect_source);
+        connect_source = 0;
+    }
     g_list_free_full(entering, (GDestroyNotify)entering_chat_free);
     entering = NULL;
 }
