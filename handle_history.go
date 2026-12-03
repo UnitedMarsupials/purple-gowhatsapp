@@ -182,7 +182,14 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 		seen := map[string]bool{}
 		var newestFromPhone time.Time
 		var unshowable int
-		var reactionsSetAside int
+		// the reactions the answer names, kept in the order given, so that a member's later one wins
+		type history_reaction struct {
+			sender types.JID
+			id     types.MessageID
+			emoji  string
+			at     int64
+		}
+		reactions := []history_reaction{}
 		for _, historyMsg := range conversation.GetMessages() {
 			webMsg := historyMsg.GetMessage()
 			evt, err := handler.client.ParseWebMessage(chat, webMsg)
@@ -201,11 +208,27 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 			}
 
 			/* A reaction is a message in its own right here, naming the message
-			 * it belongs to. It is not a line of conversation, and the textual
-			 * rendering has nothing to hang it on, so it is set aside. */
-			if evt.Message.GetReactionMessage() != nil {
-				reactionsSetAside++
+			 * it belongs to. It is not a line of conversation: it is kept with the
+			 * reactions heard live, and shown under its message. */
+			if reaction := evt.Message.GetReactionMessage(); reaction != nil {
+				reactions = append(reactions, history_reaction{sender, reaction.GetKey().GetID(), reaction.GetText(), reaction.GetSenderTimestampMS()})
 				continue
+			}
+			// those the phone has gathered on the message itself
+			for _, reaction := range webMsg.GetReactions() {
+				reactor := ownJid
+				if !reaction.GetKey().GetFromMe() {
+					who := reaction.GetKey().GetParticipant()
+					if who == "" {
+						who = reaction.GetKey().GetRemoteJID()
+					}
+					parsed, err := types.ParseJID(who)
+					if err != nil {
+						continue
+					}
+					reactor = handler.lidToPn(parsed, "handling history reaction")
+				}
+				reactions = append(reactions, history_reaction{reactor, evt.Info.ID, reaction.GetText(), reaction.GetSenderTimestampMS()})
 			}
 
 			text := history_text(evt.Message)
@@ -237,8 +260,14 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 			}
 		}
 
-		handler.log.Infof("History for %s: %d in the answer, %d to show, %d reaction(s) set aside, %d with nothing to show.",
-			chat, len(conversation.GetMessages()), len(entries), reactionsSetAside, unshowable)
+		handler.log.Infof("History for %s: %d in the answer, %d to show, %d reaction(s) kept, %d with nothing to show.",
+			chat, len(conversation.GetMessages()), len(entries), len(reactions), unshowable)
+		sort.SliceStable(reactions, func(i, j int) bool { return reactions[i].at < reactions[j].at })
+		reacted := map[types.MessageID]bool{}
+		for _, reaction := range reactions {
+			handler.record_reaction(reaction.sender, reaction.id, reaction.emoji)
+			reacted[reaction.id] = true
+		}
 
 		/* The phone answers with what lies before the anchor and stops there, so
 		 * the anchor itself and anything after it is missing from its answer.
@@ -266,6 +295,10 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 				pushName = &name
 			}
 			purple_display_history_message(handler.account, chat.ToNonAD().String(), isGroup, entry.sender.ToNonAD().String(), pushName, entry.timestamp, escape_text(entry.text), entry.id)
+		}
+		// under the messages they are to, written by now (or shown before), in the order of the bridge
+		for id := range reacted {
+			handler.show_reactions(chat, isGroup, id)
 		}
 	}
 }
