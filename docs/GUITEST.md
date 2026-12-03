@@ -258,12 +258,12 @@ one, say), and to a chat of another account that is open.
   file sent, where the protocol takes files from a buddy, under its own name.
 * To a chat, the text goes, and the conversation the message is in says the file was not
   forwarded there: files cannot be sent to chats.
-* A chat of another WhatsApp or Telegram account in the buddy list, but closed, is offered
+* A chat of another account in the buddy list, but closed (a Telegram group, say), is offered
   too: forwarded to, it opens, and the text is sent there once it is entered. Log: `Entering
   <chat> of <account>, to forward message <id> there`, then `Forwarding message <id> to ...`.
   One that cannot be entered within a minute is told as such in the conversation the message is
-  in. A closed chat of IRC or XMPP is not offered: entering it would join the room before
-  everyone.
+  in. A closed chat of IRC or XMPP says under it "Not joined: forwarding joins the room";
+  forwarded to, the room is joined, and stays so.
 * A location or a contact goes as the text it is shown with.
 * The file is downloaded into `whatsapp-forwarded` in purple's directory, and taken off once its
   transfer ends; a transfer cancelled, or failed, is told in the conversation the message is in.

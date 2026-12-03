@@ -114,8 +114,7 @@ static gint by_label(gconstpointer a, gconstpointer b) {
 
 /*
  * Whether entering the account's chat only opens its window, as on WhatsApp and Telegram, where
- * one is a member already: on IRC or XMPP it joins the room before everyone, may want a password,
- * and stays in it.
+ * one is a member already: on IRC or XMPP it joins the room before everyone, and stays in it.
  */
 static gboolean enters_locally(PurpleAccount *account) {
     static const char *const local[] = {GOWHATSAPP_PRPL_ID, "telegram-tdlib"};
@@ -127,7 +126,7 @@ static gboolean enters_locally(PurpleAccount *account) {
     return FALSE;
 }
 
-// Those of the buddy list, its chats entered first if closed where that is only opening them, and the chats open
+// Those of the buddy list, its chats entered first if closed, and the chats open
 static GPtrArray *destinations(PurpleAccount *source) {
     GPtrArray *list = g_ptr_array_new_with_free_func(destination_free);
     for (PurpleBlistNode *group = purple_blist_get_root(); group != NULL; group = purple_blist_node_get_sibling_next(group)) {
@@ -138,13 +137,17 @@ static GPtrArray *destinations(PurpleAccount *source) {
                 PurpleConnection *gc = purple_account_get_connection(account);
                 PurplePlugin *prpl = gc != NULL ? purple_connection_get_prpl(gc) : NULL;
                 PurplePluginProtocolInfo *info = prpl != NULL ? PURPLE_PLUGIN_PROTOCOL_INFO(prpl) : NULL;
-                // another account's closed chat is entered, then sent to, its components kept for it:
-                // only where entering only opens a window
-                if (info != NULL && info->get_chat_name != NULL && (account == source || enters_locally(account))) {
+                // a closed chat is entered, then sent to, its components kept for it
+                if (info != NULL && info->get_chat_name != NULL) {
                     GHashTable *components = purple_chat_get_components(chat);
                     char *name = info->get_chat_name(components);
                     destination *to = add_destination(list, account, TRUE, name, purple_chat_get_name(chat));
                     g_free(name);
+                    if (to != NULL && to->details == NULL && !enters_locally(account) &&
+                        (to->name == NULL || purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, to->name, account) == NULL)) {
+                        // picked deliberately, it is joined, as anyone posting there must be: said, so that it is
+                        to->details = g_strdup("Not joined: forwarding joins the room");
+                    }
                     if (to != NULL && components != NULL) {
                         to->components = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
                         GHashTableIter iter;
