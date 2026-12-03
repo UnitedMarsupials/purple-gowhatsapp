@@ -64,6 +64,9 @@ This plug-in supports a couple of "IRC-style" commands. The user can write them 
 * `?edit ID text` and `?edit needle text`  
   Edits a message of ours, sent from any device, giving it the new text, or a picture's, video's or document's new caption. The message must have been previously cached, and sent no more than 20 minutes ago, as WhatsApp allows. In case the ID lookup fails, the most recent message of ours containing the needle is edited. In Pidgin, right-clicking a message of ours offers "Edit Message", which puts its text into the input field: what is sent from there replaces it, and Esc leaves it as it was.
 
+* `?react ID emoji` and `?react needle emoji`  
+  Gives the emoji as our reaction to a message, replacing an earlier one of ours; without the emoji, our reaction is taken back. The message must have been previously cached. In case the ID lookup fails, the most recent message containing the needle is used. In Pidgin, each message's reactions are listed in a line under it, each with its count, ours in bold, who gave it in its tooltip; clicking one gives it as ours too, or takes ours back, and right-clicking a message offers "React" and "Take Back Reaction". The line is not logged.
+
 * `?logout`  
   Performs a log-out. The QR-code will be requested upon connecting again.
 
