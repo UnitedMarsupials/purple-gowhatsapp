@@ -67,6 +67,8 @@ func (handler *Handler) add_to_cache(message *waE2E.Message, id types.MessageID,
 	if len(handler.cachedMessages) > purple_get_int(handler.account, C.GOWHATSAPP_MESSAGE_CACHE_SIZE_OPTION, 0) {
 		handler.cachedMessages = handler.cachedMessages[1:]
 	}
+	// beyond the cache, kept in the database (see message_store.go)
+	handler.store_message(message, id, chat, sender, source, timestamp)
 }
 
 func (handler *Handler) lookup_cached_message_by_id(id string) *CachedMessage {
@@ -75,7 +77,8 @@ func (handler *Handler) lookup_cached_message_by_id(id string) *CachedMessage {
 			return &handler.cachedMessages[i]
 		}
 	}
-	return nil
+	// one heard before, kept in the database, its text from Pidgin's log
+	return handler.stored_message(id)
 }
 
 /*

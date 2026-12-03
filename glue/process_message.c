@@ -147,6 +147,9 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
         case gowhatsapp_message_type_history_log:
             gowhatsapp_pidgin_history_logged(gwamsg);
             break;
+        case gowhatsapp_message_type_chat_action:
+            gowhatsapp_chat_action(gwamsg);
+            break;
         case gowhatsapp_message_type_edit:
             if (!gowhatsapp_message_is_old(gwamsg)) {
                 gowhatsapp_show_edit(gwamsg);

@@ -21,6 +21,7 @@ add_library(${TARGET_NAME} SHARED
     "pixbuf.c"
     "pixbuf.h"
     "commands.c"
+    "message_store.c"
     "edit.c"
     "pidgin_edit.c"
     "pidgin_edit.h"

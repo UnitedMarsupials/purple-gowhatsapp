@@ -30,12 +30,20 @@
     MESSAGE_TYPE(reactions) \
     MESSAGE_TYPE(deletion) \
     MESSAGE_TYPE(history_log) \
+    MESSAGE_TYPE(chat_action) \
     MESSAGE_TYPE(max) \
 
 #define GENERATE_MESSAGE_ENUM(ENUM) gowhatsapp_message_type_##ENUM,
 
 enum gowhatsapp_message_type {
     FOREACH_MESSAGE_TYPE(GENERATE_MESSAGE_ENUM)
+};
+
+// done on another device to a chat (gowhatsapp_message_type_chat_action, the subtype)
+enum gowhatsapp_chat_action {
+    gowhatsapp_chat_action_delete_for_me = 0, // a message, messageId, deleted for us
+    gowhatsapp_chat_action_clear,             // the chat emptied
+    gowhatsapp_chat_action_delete,            // the chat deleted
 };
 
 #define FOREACH_ATTACHMENT_TYPE(ATTACHMENT_TYPE) \

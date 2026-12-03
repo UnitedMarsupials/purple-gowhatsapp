@@ -13,6 +13,11 @@
 // The comment after a message logged, saying which message it is: <!--gowhatsapp-message ID-->
 #define GOWHATSAPP_LOG_MARKER_START "<!--gowhatsapp-message "
 #define GOWHATSAPP_LOG_MARKER_END "-->"
+// an edit's notice in the log: the new text after this, the edited message's ID in a comment after it
+#define GOWHATSAPP_TEXT_MARKER "<!--gowhatsapp-text-->"
+#define GOWHATSAPP_EDIT_MARKER_START "<!--gowhatsapp-edit "
+// where a chat was cleared or deleted on another device: the logs before it are not filled in
+#define GOWHATSAPP_CLEARED_MARKER "<!--gowhatsapp-cleared-->"
 
 // Looks Pidgin up, and follows what its conversation window writes once it can
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin);
@@ -22,6 +27,8 @@ struct gowhatsapp_message;
 void gowhatsapp_pidgin_history_logged(struct gowhatsapp_message *gwamsg);
 // Whether conversations are filled from their logs, and scrolled back into the phone's history
 gboolean gowhatsapp_pidgin_history_available(void);
+// The conversation emptied, filled anew from its logs after the notice that it was cleared
+void gowhatsapp_pidgin_history_cleared(PurpleConversation *conv);
 
 // The message with this ID is being written into a conversation, which marks where it is; NULL once it is written
 void gowhatsapp_pidgin_writing_message(const char *id);
