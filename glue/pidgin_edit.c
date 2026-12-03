@@ -716,13 +716,20 @@ static gboolean querying_tooltip(GtkWidget *view, gint x, gint y, gboolean keybo
 void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text) {
     GtkIMHtml *imhtml = get_imhtml(conv);
     GtkTextBuffer *buffer = imhtml != NULL ? imhtml->text_buffer : NULL;
+    GtkTextMark *start_mark = buffer != NULL ? get_mark(buffer, MARK_START, id) : NULL;
     GtkTextMark *end_mark = buffer != NULL ? get_mark(buffer, MARK_END, id) : NULL;
-    if (end_mark == NULL) {
+    if (start_mark == NULL || end_mark == NULL) {
         return;
     }
+    GtkTextIter start;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &start, start_mark);
     // the line as it was goes
     GtkTextIter end, line_end;
     p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+    if (p_gtk_text_iter_compare(&start, &end) >= 0) {
+        // trimmed away by Pidgin, its marks left at the top: no line for it
+        return;
+    }
     GtkTextMark *line_mark = get_mark(buffer, MARK_REACTIONS, id);
     if (line_mark != NULL) {
         p_gtk_text_buffer_get_iter_at_mark(buffer, &line_end, line_mark);

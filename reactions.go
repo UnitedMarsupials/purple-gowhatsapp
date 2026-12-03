@@ -56,6 +56,10 @@ func (handler *Handler) is_own(jid types.JID) bool {
  * (an empty emoji). The line of reactions under the message is written anew.
  */
 func (handler *Handler) note_reaction(chat types.JID, isGroup bool, sender types.JID, id types.MessageID, emoji string) {
+	if handler.is_own(sender) && handler.client.Store.ID != nil {
+		// ours by our anonymous id (@lid) too, from another device: one sender, by our number
+		sender = *handler.client.Store.ID
+	}
 	store := handler.reaction_store()
 	store.mutex.Lock()
 	sender = sender.ToNonAD()
@@ -93,7 +97,9 @@ func (handler *Handler) own_reaction(id types.MessageID) string {
  */
 func (handler *Handler) show_reactions(chat types.JID, isGroup bool, id types.MessageID) {
 	store := handler.reaction_store()
+	// held until the line is passed on, so that lines are passed on in the order their reactions came
 	store.mutex.Lock()
+	defer store.mutex.Unlock()
 	type shown struct {
 		emoji string
 		names []string
@@ -115,7 +121,6 @@ func (handler *Handler) show_reactions(chat types.JID, isGroup bool, id types.Me
 			s.names = append(s.names, purple_get_alias(handler.account, r.sender.String()))
 		}
 	}
-	store.mutex.Unlock()
 	lines := make([]string, 0, len(order))
 	for _, emoji := range order {
 		s := by_emoji[emoji]

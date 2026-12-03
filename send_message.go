@@ -167,6 +167,10 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	}
 	handler.log.Infof("After decomposing, message is „%s“ with %d images.", body_text, len(image_ids))
 	if is_reaction, reference, emoji := parse_react_command(body_text); is_reaction {
+		if len(image_ids) > 0 {
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to react: a reaction cannot carry a picture.")
+			return false
+		}
 		return handler.send_reaction(recipient, isGroup, reference, emoji)
 	}
 	if is_edit, reference, new_text := parse_edit_command(body_text); is_edit {
