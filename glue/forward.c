@@ -112,7 +112,22 @@ static gint by_label(gconstpointer a, gconstpointer b) {
     return g_utf8_collate(x->label, y->label);
 }
 
-// Those of the buddy list, its chats entered first if closed, and the chats open
+/*
+ * Whether entering the account's chat only opens its window, as on WhatsApp and Telegram, where
+ * one is a member already: on IRC or XMPP it joins the room before everyone, may want a password,
+ * and stays in it.
+ */
+static gboolean enters_locally(PurpleAccount *account) {
+    static const char *const local[] = {GOWHATSAPP_PRPL_ID, "telegram-tdlib"};
+    for (gsize i = 0; i < G_N_ELEMENTS(local); i++) {
+        if (purple_strequal(purple_account_get_protocol_id(account), local[i])) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+// Those of the buddy list, its chats entered first if closed where that is only opening them, and the chats open
 static GPtrArray *destinations(PurpleAccount *source) {
     GPtrArray *list = g_ptr_array_new_with_free_func(destination_free);
     for (PurpleBlistNode *group = purple_blist_get_root(); group != NULL; group = purple_blist_node_get_sibling_next(group)) {
@@ -123,8 +138,9 @@ static GPtrArray *destinations(PurpleAccount *source) {
                 PurpleConnection *gc = purple_account_get_connection(account);
                 PurplePlugin *prpl = gc != NULL ? purple_connection_get_prpl(gc) : NULL;
                 PurplePluginProtocolInfo *info = prpl != NULL ? PURPLE_PLUGIN_PROTOCOL_INFO(prpl) : NULL;
-                // another account's closed chat is entered, then sent to: its components are kept for it
-                if (info != NULL && info->get_chat_name != NULL) {
+                // another account's closed chat is entered, then sent to, its components kept for it:
+                // only where entering only opens a window
+                if (info != NULL && info->get_chat_name != NULL && (account == source || enters_locally(account))) {
                     GHashTable *components = purple_chat_get_components(chat);
                     char *name = info->get_chat_name(components);
                     destination *to = add_destination(list, account, TRUE, name, purple_chat_get_name(chat));
