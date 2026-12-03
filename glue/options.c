@@ -74,7 +74,7 @@ gowhatsapp_add_account_options(GList *account_options)
     account_options = g_list_append(account_options, option);
 
     option = purple_account_option_int_new(
-                "History to fetch from the phone: past the logs, scrolling back in Pidgin; when a conversation opens elsewhere (0 to disable)",
+                "History to fetch from the phone, messages at a time (0: none; the device must be linked anew, scanning a new QR code, once before the phone answers)",
                 GOWHATSAPP_FETCH_HISTORY_OPTION,
                 0
                 );

@@ -24,7 +24,7 @@
     * `never`: never
   
 * `fetch-history-on-open` int  
-  Asks the primary device for this many messages preceding the newest one known of a conversation, when the user opens it (default: 0, off). A request size of 50 works well.
+  Asks the primary device (the phone) for this many messages at a time (default: 0, off; 50 works well). In Pidgin, whose conversations are filled from its logs, it is asked when scrolling back runs past the oldest of them, for what came before that message; its answer is written to a log of its own, dated by its first message, and the scrolling back goes on into it. Elsewhere, it is asked for the messages before the newest one known, when a conversation is opened. The device must be linked anew (scanning a new QR code) once before the phone answers, as the setting says.
   
   The phone answers asynchronously, only while WhatsApp is running on it, and it hands out a given stretch of history once: asking again for what has already been delivered is answered with nothing. There is no error in either case, so the plug-in logs what each request and answer contained. Note also that a device announces whether it can receive history on demand while it is being linked, so an account linked by an earlier version of this plug-in has to be linked again before the phone answers at all.
   
