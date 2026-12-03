@@ -241,9 +241,12 @@ that too, and press OK.
 * With a community joined, look for it in the list: its own group, which takes no messages, is
   not there; its announcements group is, "— announcements" after the community's name. Chats of
   one name, as two groups called alike, are each labelled with their JIDs, not only the later.
+* Under each group of this account, in grey, are its members by name, as on the phone: five at
+  most, "and N more" after them, "You" last. Typing a member's name finds the groups with them.
+* Only other accounts' buddies and chats have the account after their names.
 
 Since: a community and its announcements group were both listed by the community's name, one of
-them with its JID and the other without.
+them with its JID and the other without; groups called alike could be told apart only by JID.
 
 ### F2. Forwarding to another account
 

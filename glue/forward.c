@@ -17,6 +17,7 @@ typedef struct {
     gboolean is_chat;
     char *name;
     char *label;
+    char *details; // a group's members, NULL if not known
 } destination;
 
 typedef struct {
@@ -32,6 +33,7 @@ static void destination_free(gpointer data) {
     g_free(to->protocol_id);
     g_free(to->name);
     g_free(to->label);
+    g_free(to->details);
     g_free(to);
 }
 
@@ -68,7 +70,14 @@ static void add_destination(GPtrArray *list, PurpleAccount *account, gboolean is
     to->is_chat = is_chat;
     to->name = g_strdup(name);
     // a community's announcements group has the community's name
-    to->label = g_strdup_printf("%s%s (%s)", alias != NULL && *alias != '\0' ? alias : name, kind == 2 ? " \xe2\x80\x94 announcements" : "", to->account_name);
+    // another account's is named after, in destinations()
+    to->label = g_strdup_printf("%s%s", alias != NULL && *alias != '\0' ? alias : name, kind == 2 ? " \xe2\x80\x94 announcements" : "");
+    if (is_chat && is_ours(account)) {
+        // told apart by their members, as the phone app does: groups are often called alike
+        char *members = gowhatsapp_go_group_members(account, (char *)name);
+        to->details = g_strdup(members);
+        free(members);
+    }
     g_ptr_array_add(list, to);
 }
 
@@ -128,6 +137,15 @@ static GPtrArray *destinations(PurpleAccount *source) {
     for (GList *c = purple_get_chats(); c != NULL; c = c->next) {
         PurpleConversation *conv = c->data;
         add_destination(list, purple_conversation_get_account(conv), TRUE, purple_conversation_get_name(conv), purple_conversation_get_title(conv));
+    }
+    // the source account's are its own, others' are named after their accounts
+    for (guint i = 0; i < list->len; i++) {
+        destination *to = g_ptr_array_index(list, i);
+        if (!purple_strequal(to->account_name, purple_account_get_username(source)) || !purple_strequal(to->protocol_id, purple_account_get_protocol_id(source))) {
+            char *label = g_strdup_printf("%s (%s)", to->label, to->account_name);
+            g_free(to->label);
+            to->label = label;
+        }
     }
     make_labels_unique(list, TRUE);
     make_labels_unique(list, FALSE);
@@ -264,12 +282,15 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
     request->destinations = list;
     // Pidgin's dialog searches the list; elsewhere, the list is as libpurple shows it
     const char **labels = g_new0(const char *, list->len + 1);
+    const char **details = g_new0(const char *, list->len + 1);
     for (guint i = 0; i < list->len; i++) {
         labels[i] = ((destination *)g_ptr_array_index(list, i))->label;
+        details[i] = ((destination *)g_ptr_array_index(list, i))->details;
     }
     gboolean asked = gowhatsapp_pidgin_choose_from_list("Forward the message", "To whom, or to which chats? Tick several to forward it to each.",
-        labels, list->len, forward_picked, request, forward_request_destroy);
+        labels, details, list->len, forward_picked, request, forward_request_destroy);
     g_free(labels);
+    g_free(details);
     if (asked) {
         return;
     }
@@ -279,7 +300,10 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
     purple_request_field_list_set_multi_select(field, TRUE);
     for (guint i = 0; i < list->len; i++) {
         destination *to = g_ptr_array_index(list, i);
-        purple_request_field_list_add(field, to->label, to);
+        // one line each: the members after the label
+        char *label = to->details != NULL ? g_strdup_printf("%s: %s", to->label, to->details) : g_strdup(to->label);
+        purple_request_field_list_add(field, label, to);
+        g_free(label);
     }
     purple_request_field_group_add_field(group, field);
     purple_request_fields_add_group(fields, group);

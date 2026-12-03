@@ -13,6 +13,7 @@ import (
 	"html"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"unsafe"
@@ -311,6 +312,9 @@ const (
 )
 
 var group_kinds = map[*Handler]map[string]int{}
+
+// and their members, as the phone app shows them to tell groups apart
+var group_members = map[*Handler]map[string][]types.JID{}
 var group_kinds_mutex sync.Mutex
 
 func group_kind(group *types.GroupInfo) int {
@@ -339,17 +343,82 @@ func (handler *Handler) learn_groups() {
 		return
 	}
 	kinds := map[string]int{}
+	members := map[string][]types.JID{}
 	for _, group := range groups {
-		kinds[group.JID.ToNonAD().String()] = group_kind(group)
+		jid := group.JID.ToNonAD().String()
+		kinds[jid] = group_kind(group)
+		for _, participant := range handler.groupChatParticipantsLidToPn(group.Participants, "forward dialog") {
+			members[jid] = append(members[jid], participant.JID.ToNonAD())
+		}
 	}
 	group_kinds_mutex.Lock()
 	defer group_kinds_mutex.Unlock()
 	for handler_of := range group_kinds {
 		if handlers[handler_of.account] != handler_of {
 			delete(group_kinds, handler_of)
+			delete(group_members, handler_of)
 		}
 	}
 	group_kinds[handler] = kinds
+	group_members[handler] = members
+}
+
+// how many members' names a group's line shows, before "and N more"
+const members_shown = 5
+
+/*
+ * The members of a group, by name, as the phone app lists them under each group to forward to:
+ * ourselves as "You", last; NULL if the group's members are not known.
+ */
+//export gowhatsapp_go_group_members
+func gowhatsapp_go_group_members(account *PurpleAccount, jid *C.char) *C.char {
+	handler, ok := handlers[account]
+	if !ok {
+		return nil
+	}
+	group_kinds_mutex.Lock()
+	members := group_members[handler][C.GoString(jid)]
+	group_kinds_mutex.Unlock()
+	if len(members) == 0 {
+		return nil
+	}
+	own := types.EmptyJID
+	if handler.client.Store.ID != nil {
+		own = handler.client.Store.ID.ToNonAD()
+	}
+	names := []string{}
+	with_us := false
+	for _, member := range members {
+		if member == own || (handler.client.Store.LID.User != "" && member.User == handler.client.Store.LID.User) {
+			with_us = true
+			continue
+		}
+		name := member.User
+		if member.Server == types.DefaultUserServer {
+			name = "+" + member.User
+		}
+		who := C.CString(member.String())
+		if display := gowhatsapp_go_get_display_name(account, who); display != nil {
+			name = C.GoString(display)
+			C.free(unsafe.Pointer(display))
+		}
+		C.free(unsafe.Pointer(who))
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	more := 0
+	if len(names) > members_shown {
+		more = len(names) - members_shown
+		names = names[:members_shown]
+	}
+	if with_us {
+		names = append(names, "You")
+	}
+	summary := strings.Join(names, ", ")
+	if more > 0 {
+		summary += fmt.Sprintf(" and %d more", more)
+	}
+	return C.CString(summary)
 }
 
 //export gowhatsapp_go_group_kind

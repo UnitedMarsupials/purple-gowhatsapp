@@ -2004,7 +2004,8 @@ void gowhatsapp_pidgin_edit_uninit(void) {
     ui_available = FALSE;
 }
 
-enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED };
+// the label as shown is its markup, with any details on a line of their own, in grey
+enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP };
 
 typedef struct {
     GtkListStore *store;
@@ -2023,7 +2024,8 @@ static gboolean list_item_visible(GtkTreeModel *model, GtkTreeIter *iter, gpoint
         return TRUE;
     }
     gchar *label = NULL;
-    p_gtk_tree_model_get(model, iter, COLUMN_LABEL, &label, -1);
+    // the details too: a group is found by a member's name
+    p_gtk_tree_model_get(model, iter, COLUMN_MARKUP, &label, -1);
     gchar *folded = label != NULL ? g_utf8_casefold(label, -1) : NULL;
     gboolean visible = folded != NULL && strstr(folded, chooser->needle) != NULL;
     g_free(folded);
@@ -2110,7 +2112,7 @@ static void list_chooser_free(gpointer data) {
     g_free(chooser);
 }
 
-gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
     if (!chooser_available) {
         return FALSE;
     }
@@ -2124,11 +2126,17 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     // let go with the dialog
     g_object_set_data_full(G_OBJECT(dialog), "gowhatsapp-chooser", chooser, list_chooser_free);
     // kept with the chooser, for the ticks of the items not shown
-    chooser->store = p_gtk_list_store_new(3, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN);
+    chooser->store = p_gtk_list_store_new(4, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING);
     for (guint i = 0; i < count; i++) {
         GtkTreeIter iter;
+        char *label = g_markup_escape_text(labels[i], -1);
+        char *more = details != NULL && details[i] != NULL ? g_markup_escape_text(details[i], -1) : NULL;
+        char *markup = more != NULL ? g_strdup_printf("%s\n<small><span foreground=\"#888888\">%s</span></small>", label, more) : g_strdup(label);
         p_gtk_list_store_append(chooser->store, &iter);
-        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, -1);
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, -1);
+        g_free(markup);
+        g_free(more);
+        g_free(label);
     }
     chooser->filter = p_gtk_tree_model_filter_new((GtkTreeModel *)chooser->store, NULL);
     p_gtk_tree_model_filter_set_visible_func((GtkTreeModelFilter *)chooser->filter, list_item_visible, chooser, NULL);
@@ -2138,7 +2146,7 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     GtkCellRenderer *toggle = p_gtk_cell_renderer_toggle_new();
     g_signal_connect(toggle, "toggled", G_CALLBACK(list_item_toggled), chooser);
     p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", toggle, "active", COLUMN_TICKED, NULL));
-    p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_text_new(), "text", COLUMN_LABEL, NULL));
+    p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_text_new(), "markup", COLUMN_MARKUP, NULL));
     g_signal_connect(chooser->view, "row-activated", G_CALLBACK(list_item_activated), dialog);
     chooser->entry = p_gtk_entry_new();
     p_gtk_entry_set_activates_default((GtkEntry *)chooser->entry, TRUE);
@@ -2188,7 +2196,7 @@ void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, 
 void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep) {
 }
 
-gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
     return FALSE;
 }
 
