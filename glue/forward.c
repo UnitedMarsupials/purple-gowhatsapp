@@ -2,7 +2,6 @@
 #include "constants.h"
 #include "libwhatsmeow.h"
 #include "pidgin_edit.h"
-#include <glib/gstdio.h>
 
 /*
  * Forwarding a message, as tdlib-purple does: where to, asked in a list of the buddy list's
@@ -476,10 +475,8 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
 }
 
 /*
- * A file downloaded to be forwarded, by its path, until its transfer ends: then it goes, with its
- * directory, and a transfer cancelled or failed is told where the forward was asked for. A file
- * sent is kept a while longer: a protocol may end the transfer once the file is uploaded and read
- * it again for the message that carries it, as tdlib does.
+ * A file being forwarded, by its path, until its transfer ends: one cancelled or failed is told
+ * where the forward was asked for. The file itself stays (see forward.go).
  */
 typedef struct {
     PurpleAccount *account;
@@ -496,34 +493,6 @@ static void staged_file_free(gpointer data) {
     g_free(file);
 }
 
-static void remove_staged(const char *path) {
-    g_unlink(path);
-    char *directory = g_path_get_dirname(path);
-    g_rmdir(directory);
-    g_free(directory);
-}
-
-#define SENT_KEPT_SECONDS 600
-
-typedef struct {
-    char *path;
-    guint source;
-} sent_file;
-
-static GList *sent = NULL;
-
-static void sent_file_free(sent_file *file) {
-    remove_staged(file->path);
-    g_free(file->path);
-    g_free(file);
-}
-
-static gboolean sent_file_expired(gpointer data) {
-    sent = g_list_remove(sent, data);
-    sent_file_free(data);
-    return FALSE;
-}
-
 static void staged_transfer_ended(PurpleXfer *xfer, gpointer data) {
     const char *path = purple_xfer_get_local_filename(xfer);
     staged_file *file = path != NULL && staged != NULL ? g_hash_table_lookup(staged, path) : NULL;
@@ -534,14 +503,6 @@ static void staged_transfer_ended(PurpleXfer *xfer, gpointer data) {
         char *text = g_strdup_printf("The file of the message was not forwarded to %s: its transfer was cancelled or failed.", file->label);
         forward_failed(file->account, file->chat, text);
         g_free(text);
-    }
-    if (GPOINTER_TO_INT(data)) {
-        sent_file *kept = g_new0(sent_file, 1);
-        kept->path = g_strdup(path);
-        kept->source = purple_timeout_add_seconds(SENT_KEPT_SECONDS, sent_file_expired, kept);
-        sent = g_list_prepend(sent, kept);
-    } else {
-        remove_staged(path);
     }
     g_hash_table_remove(staged, path);
 }
@@ -567,10 +528,7 @@ void gowhatsapp_forward_init(PurplePlugin *plugin) {
     }
 }
 
-/*
- * The forwards still waiting for chats to be entered are given up, their timeouts with them, and
- * the files kept after being sent go now.
- */
+// the forwards still waiting for chats to be entered are given up, their timeouts with them
 void gowhatsapp_forward_uninit(void) {
     if (connect_source) {
         g_source_remove(connect_source);
@@ -578,11 +536,6 @@ void gowhatsapp_forward_uninit(void) {
     }
     g_list_free_full(entering, (GDestroyNotify)entering_chat_free);
     entering = NULL;
-    for (GList *iter = sent; iter != NULL; iter = iter->next) {
-        purple_timeout_remove(((sent_file *)iter->data)->source);
-    }
-    g_list_free_full(sent, (GDestroyNotify)sent_file_free);
-    sent = NULL;
 }
 
 // the message's strings are freed by the caller
@@ -611,6 +564,5 @@ void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg) {
         char *text = g_strdup_printf("The file of the message was not forwarded to %s: the account is not connected", gwamsg->name);
         forward_failed(gwamsg->account, gwamsg->remoteJid, text);
         g_free(text);
-        remove_staged(gwamsg->text);
     }
 }

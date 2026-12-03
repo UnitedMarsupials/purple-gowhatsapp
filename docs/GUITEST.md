@@ -266,10 +266,12 @@ one, say), and to a chat of another account that is open.
   <chat> of <account>, to forward message <id> there`, then `Forwarding message <id> to ...`.
   One that cannot be entered within a minute is told as such in the conversation the message is
   in. Another chat of that account joined by hand meanwhile gets nothing: the forward waits for
-  its own chat, by name. Two forwards to one closed chat both arrive. A closed chat of IRC or XMPP says under it "Not joined: forwarding joins the room";
-  forwarded to, the room is joined, and stays so.
+  its own chat, by name. Two forwards to one closed chat both arrive. A closed chat of IRC or
+  XMPP says under it "Not joined: forwarding joins the room"; forwarded to, the room is joined,
+  and stays so.
 * A location or a contact goes as the text it is shown with.
-* The file is downloaded into `whatsapp-forwarded` in purple's directory. Once sent, it stays ten
-  minutes more (tdlib reads it again for the message after the upload ends: the photo must arrive
-  in the Telegram group), then goes, or at once when the plug-in is unloaded. A transfer cancelled,
-  or failed, takes it off at once and is told in the conversation the message is in.
+* The file is downloaded into `whatsapp-forwarded/<its SHA-256>/` in purple's directory, and stays
+  there: forwarded again, to any destination, it is not downloaded again (no download in the
+  debug log), nor is one already downloaded for its message (shown, or clicked). It is taken off
+  once not forwarded for 30 days, at the next forward. A transfer cancelled, or failed, is told in
+  the conversation the message is in.

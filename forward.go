@@ -9,13 +9,17 @@ import "C"
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"html"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"go.mau.fi/whatsmeow"
@@ -252,8 +256,113 @@ func message_caption(message *waE2E.Message) string {
 }
 
 /*
- * The message's file, downloaded into a directory of its own in purple's, under its own name, for
- * libpurple to send to another account's buddy: handed to the main thread once it is there.
+ * Files downloaded to be forwarded stay, by their SHA-256, in whatsapp-forwarded in purple's
+ * directory: a file forwarded again, to whichever destination, is not downloaded again. Whoever
+ * sends it reads it when it will, as long as it needs, and nothing waits for its transfer to end:
+ * a file is taken off once it has not been forwarded for FORWARDED_KEPT_DAYS. Its times are set
+ * at each forward, so that this holds where access times are not kept.
+ */
+const FORWARDED_KEPT_DAYS = 30
+
+// A file downloaded already, wherever it went, found by its hash: none here, the media of another
+// branch may have one.
+var find_downloaded = func(sha256_hex string, length uint64) string { return "" }
+
+// A file downloaded for a forward, told to whoever indexes downloads
+var note_downloaded = func(sha256_hex string, length uint64, path string) {}
+
+var forwarded_pruning sync.Mutex
+
+func prune_forwarded(directory string) {
+	forwarded_pruning.Lock()
+	defer forwarded_pruning.Unlock()
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return
+	}
+	oldest := time.Now().AddDate(0, 0, -FORWARDED_KEPT_DAYS)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		sub := filepath.Join(directory, entry.Name())
+		files, _ := os.ReadDir(sub)
+		stale := true
+		for _, file := range files {
+			if info, err := file.Info(); err == nil && info.ModTime().After(oldest) {
+				stale = false
+			}
+		}
+		if stale {
+			os.RemoveAll(sub)
+		}
+	}
+}
+
+// forwarded_file_matches tells whether the file at path is the one with this hash
+func forwarded_file_matches(path string, sha256_hex string, length uint64) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || (length != 0 && uint64(info.Size()) != length) {
+		return false
+	}
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return false
+	}
+	return hex.EncodeToString(hash.Sum(nil)) == sha256_hex
+}
+
+/*
+ * The path of the message's file, downloaded if it is not here yet, under its own name in a
+ * directory named by its hash.
+ */
+func (handler *Handler) forwarded_file(directory string, file whatsmeow.DownloadableMessage, name string) (string, error) {
+	sha256_hex := hex.EncodeToString(file.GetFileSHA256())
+	length := uint64(0)
+	if sized, ok := file.(interface{ GetFileLength() uint64 }); ok {
+		length = sized.GetFileLength()
+	}
+	if len(file.GetFileSHA256()) == 0 {
+		// no hash to find it by: a directory of its own, taken off with the rest when old
+		sub, err := os.MkdirTemp(directory, "")
+		if err != nil {
+			return "", err
+		}
+		path := filepath.Join(sub, name)
+		return path, handler.download_attachment(path, file)
+	}
+	if path := find_downloaded(sha256_hex, length); path != "" {
+		return path, nil
+	}
+	sub := filepath.Join(directory, sha256_hex)
+	path := filepath.Join(sub, name)
+	if !forwarded_file_matches(path, sha256_hex, length) {
+		// downloaded beside, and put in place only once whole
+		os.MkdirAll(sub, 0o700)
+		partial := path + ".part"
+		if err := handler.download_attachment(partial, file); err != nil {
+			os.Remove(partial)
+			return "", err
+		}
+		if err := os.Rename(partial, path); err != nil {
+			os.Remove(partial)
+			return "", err
+		}
+		note_downloaded(sha256_hex, length, path)
+	}
+	now := time.Now()
+	os.Chtimes(path, now, now)
+	return path, nil
+}
+
+/*
+ * The message's file, found or downloaded (see above), for libpurple to send to another account's
+ * buddy or chat: handed to the main thread once it is there.
  */
 //export gowhatsapp_go_forward_file
 func gowhatsapp_go_forward_file(account *PurpleAccount, chat *C.char, id *C.char, user_dir *C.char, to_account *PurpleAccount, to *C.char, label *C.char) {
@@ -273,15 +382,11 @@ func gowhatsapp_go_forward_file(account *PurpleAccount, chat *C.char, id *C.char
 			handler.forward_failed(chat_string, label_string, "its file is gone")
 			return
 		}
-		os.MkdirAll(filepath.Join(dir, "whatsapp-forwarded"), 0700)
-		directory, err := os.MkdirTemp(filepath.Join(dir, "whatsapp-forwarded"), "")
+		directory := filepath.Join(dir, "whatsapp-forwarded")
+		os.MkdirAll(directory, 0o700)
+		prune_forwarded(directory)
+		path, err := handler.forwarded_file(directory, file, name)
 		if err != nil {
-			handler.forward_failed(chat_string, label_string, err.Error())
-			return
-		}
-		path := filepath.Join(directory, name)
-		if err := handler.download_attachment(path, file); err != nil {
-			os.RemoveAll(directory)
 			handler.forward_failed(chat_string, label_string, err.Error())
 			return
 		}
