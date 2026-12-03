@@ -1,6 +1,7 @@
 #include "gowhatsapp.h"
 #include "constants.h"
 #include "libwhatsmeow.h"
+#include "pidgin_edit.h"
 
 /*
  * Forwarding a message, as tdlib-purple does: where to, asked in a list of the buddy list's
@@ -188,6 +189,8 @@ static void forward_elsewhere(forward_request *request, const destination *to) {
     gowhatsapp_go_forward_file(request->account, request->chat, request->id, (char *)purple_user_dir(), account, to->name, to->label);
 }
 
+static void forward_to(forward_request *request, const destination *to);
+
 static void forward_chosen(void *data, PurpleRequestFields *fields) {
     forward_request *request = data;
     PurpleRequestField *field = purple_request_fields_get_field(fields, "to");
@@ -197,17 +200,38 @@ static void forward_chosen(void *data, PurpleRequestFields *fields) {
             if (to == NULL) {
                 continue;
             }
-            if (g_ascii_strcasecmp(to->account_name, purple_account_get_username(request->account)) == 0 && purple_strequal(to->protocol_id, GOWHATSAPP_PRPL_ID)) {
-                gowhatsapp_go_forward(request->account, request->chat, request->id, to->name, to->label);
-            } else {
-                forward_elsewhere(request, to);
-            }
+            forward_to(request, to);
         }
     }
     forward_request_free(request);
 }
 
 static void forward_cancelled(void *data, PurpleRequestFields *fields) {
+    forward_request_free(data);
+}
+
+static void forward_to(forward_request *request, const destination *to) {
+    if (g_ascii_strcasecmp(to->account_name, purple_account_get_username(request->account)) == 0 && purple_strequal(to->protocol_id, GOWHATSAPP_PRPL_ID)) {
+        gowhatsapp_go_forward(request->account, request->chat, request->id, to->name, to->label);
+    } else {
+        forward_elsewhere(request, to);
+    }
+}
+
+static void forward_picked(GArray *indices, gpointer data) {
+    forward_request *request = data;
+    if (g_list_find(purple_accounts_get_all(), request->account) == NULL || !purple_account_is_connected(request->account)) {
+        return;
+    }
+    for (guint i = 0; i < indices->len; i++) {
+        int index = g_array_index(indices, int, i);
+        if (index >= 0 && (guint)index < request->destinations->len) {
+            forward_to(request, g_ptr_array_index(request->destinations, index));
+        }
+    }
+}
+
+static void forward_request_destroy(gpointer data) {
     forward_request_free(data);
 }
 
@@ -223,6 +247,17 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
     request->chat = g_strdup(chat);
     request->id = g_strdup(id);
     request->destinations = list;
+    // Pidgin's dialog searches the list; elsewhere, the list is as libpurple shows it
+    const char **labels = g_new0(const char *, list->len + 1);
+    for (guint i = 0; i < list->len; i++) {
+        labels[i] = ((destination *)g_ptr_array_index(list, i))->label;
+    }
+    gboolean asked = gowhatsapp_pidgin_choose_from_list("Forward the message", "To whom, or to which chats? Tick several to forward it to each.",
+        labels, list->len, forward_picked, request, forward_request_destroy);
+    g_free(labels);
+    if (asked) {
+        return;
+    }
     PurpleRequestFields *fields = purple_request_fields_new();
     PurpleRequestFieldGroup *group = purple_request_field_group_new(NULL);
     PurpleRequestField *field = purple_request_field_list_new("to", "To");

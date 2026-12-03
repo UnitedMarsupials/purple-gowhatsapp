@@ -38,3 +38,11 @@ void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, 
 
 // The ID of the message being edited in the conversation's input field, if any, ending the edit
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);
+
+/*
+ * Asks to pick from the labels, several to be ticked, in a dialog of Pidgin's whose list is
+ * searched by typing; then calls chosen with the indices picked, if any, and destroy with data.
+ * FALSE, without Pidgin's window, and nothing asked.
+ */
+typedef void (*gowhatsapp_chosen_func)(GArray *indices, gpointer data);
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy);

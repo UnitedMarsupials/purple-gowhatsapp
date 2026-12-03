@@ -214,9 +214,13 @@ Put the scrollback back afterwards.
 
 ### F1. Forwarding within WhatsApp
 
-Right-click a message of the test group, one with text, then a photo; pick "Forward...", and in
-the dialog tick the second account's buddy and the test group itself (Ctrl-click for the second),
-then "Forward".
+Right-click a message of the test group, one with text, then a photo; pick "Forward...". In the
+dialog, type part of the test group's name, and check the full label of what is left: another
+chat may have the same name. Tick it; type part of the second account's buddy's name, tick that
+too, and press OK.
+
+* Typing narrows the list to the labels with what is typed; the one ticked first stays ticked
+  while the list shows only the second. With none ticked, Enter forwards to the one picked.
 
 * Each arrives at both, marked "Forwarded" on the phone and in the second account; the photo as a
   photo, with its caption.
