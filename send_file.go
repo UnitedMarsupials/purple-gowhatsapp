@@ -21,11 +21,12 @@ import (
 
 // based on https://github.com/tulir/whatsmeow/blob/main/mdtest/main.go
 func (handler *Handler) send_file(who string, filename string) string {
-	isGroup := false // TODO: there is a gowhatsapp_chat_send_file, respect the group chat.
 	recipient, err := parseJID(who)
 	if err != nil {
 		return fmt.Sprintf("%#v", err)
 	}
+	// a group's address says it is one, whether the file came through chat_send_file or not
+	isGroup := recipient.Server == types.GroupServer
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return fmt.Sprintf("Failed to open %s: %v", filename, err)
