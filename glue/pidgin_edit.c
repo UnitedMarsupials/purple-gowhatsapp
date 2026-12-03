@@ -8,6 +8,7 @@
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 #include <gtkconv.h>
 #include <gtkimhtml.h>
+#include <gtkutils.h>
 #include <gdk/gdkkeysyms.h>
 G_GNUC_END_IGNORE_DEPRECATIONS
 
@@ -57,6 +58,53 @@ static void (*p_gtk_imhtml_delete)(GtkIMHtml *imhtml, GtkTextIter *start, GtkTex
 static void (*p_gtk_imhtml_insert_html_at_iter)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GtkTextIter *iter);
 static void (*p_gtk_imhtml_append_text_with_images)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GSList *unused);
 static gchar *(*p_gtk_imhtml_get_markup)(GtkIMHtml *imhtml);
+
+/*
+ * A list to pick from, as tdlib-purple's: a field above it narrows it to the items that have what
+ * is typed in their labels, Enter or a double click takes the one picked, and several can be
+ * ticked, those staying ticked while the list shows others. Its functions are looked up apart
+ * from the rest: without them, purple's own list of request fields is asked instead.
+ */
+static gboolean chooser_available = FALSE;
+static GtkWidget *(*p_gtk_dialog_new_with_buttons)(const gchar *title, GtkWindow *parent, GtkDialogFlags flags, const gchar *first_button_text, ...);
+static void (*p_gtk_dialog_set_default_response)(GtkDialog *dialog, gint response_id);
+static void (*p_gtk_dialog_response)(GtkDialog *dialog, gint response_id);
+static GtkWidget *(*p_gtk_dialog_get_content_area)(GtkDialog *dialog);
+static void (*p_gtk_window_set_default_size)(GtkWindow *window, gint width, gint height);
+static GtkListStore *(*p_gtk_list_store_new)(gint n_columns, ...);
+static void (*p_gtk_list_store_append)(GtkListStore *list_store, GtkTreeIter *iter);
+static void (*p_gtk_list_store_set)(GtkListStore *list_store, GtkTreeIter *iter, ...);
+static GtkTreeModel *(*p_gtk_tree_model_filter_new)(GtkTreeModel *child_model, GtkTreePath *root);
+static void (*p_gtk_tree_model_filter_set_visible_func)(GtkTreeModelFilter *filter, GtkTreeModelFilterVisibleFunc func, gpointer data, GDestroyNotify destroy);
+static void (*p_gtk_tree_model_filter_refilter)(GtkTreeModelFilter *filter);
+static gboolean (*p_gtk_tree_model_filter_convert_iter_to_child_iter)(GtkTreeModelFilter *filter, GtkTreeIter *child_iter, GtkTreeIter *filter_iter);
+static void (*p_gtk_tree_model_get)(GtkTreeModel *tree_model, GtkTreeIter *iter, ...);
+static gboolean (*p_gtk_tree_model_get_iter_first)(GtkTreeModel *tree_model, GtkTreeIter *iter);
+static gboolean (*p_gtk_tree_model_iter_next)(GtkTreeModel *tree_model, GtkTreeIter *iter);
+static gboolean (*p_gtk_tree_model_get_iter_from_string)(GtkTreeModel *tree_model, GtkTreeIter *iter, const gchar *path_string);
+static GtkWidget *(*p_gtk_tree_view_new_with_model)(GtkTreeModel *model);
+static void (*p_gtk_tree_view_set_headers_visible)(GtkTreeView *tree_view, gboolean headers_visible);
+static gint (*p_gtk_tree_view_append_column)(GtkTreeView *tree_view, GtkTreeViewColumn *column);
+static GtkTreeViewColumn *(*p_gtk_tree_view_column_new_with_attributes)(const gchar *title, GtkCellRenderer *cell, ...);
+static GtkTreeSelection *(*p_gtk_tree_view_get_selection)(GtkTreeView *tree_view);
+static void (*p_gtk_tree_selection_select_iter)(GtkTreeSelection *selection, GtkTreeIter *iter);
+static gboolean (*p_gtk_tree_selection_get_selected)(GtkTreeSelection *selection, GtkTreeModel **model, GtkTreeIter *iter);
+static GtkCellRenderer *(*p_gtk_cell_renderer_toggle_new)(void);
+static GtkCellRenderer *(*p_gtk_cell_renderer_text_new)(void);
+static GtkWidget *(*p_gtk_entry_new)(void);
+static void (*p_gtk_entry_set_activates_default)(GtkEntry *entry, gboolean setting);
+static const gchar *(*p_gtk_entry_get_text)(GtkEntry *entry);
+static GtkWidget *(*p_gtk_scrolled_window_new)(GtkAdjustment *hadjustment, GtkAdjustment *vadjustment);
+static void (*p_gtk_scrolled_window_set_policy)(GtkScrolledWindow *scrolled_window, GtkPolicyType hscrollbar_policy, GtkPolicyType vscrollbar_policy);
+static void (*p_gtk_container_add)(GtkContainer *container, GtkWidget *widget);
+static void (*p_gtk_box_pack_start)(GtkBox *box, GtkWidget *child, gboolean expand, gboolean fill, guint padding);
+static GtkWidget *(*p_gtk_label_new)(const gchar *str);
+static void (*p_gtk_widget_destroy)(GtkWidget *widget);
+// the protocols' icons in the list, if these are found too
+static gboolean chooser_icons = FALSE;
+static GdkPixbuf *(*p_pidgin_create_prpl_icon)(PurpleAccount *account, PidginPrplIconSize size);
+static GType (*p_gdk_pixbuf_get_type)(void);
+static GtkCellRenderer *(*p_gtk_cell_renderer_pixbuf_new)(void);
 
 #define LOOK_UP(module, name) g_module_symbol(module, #name, (gpointer *)&p_##name)
 
@@ -672,6 +720,13 @@ static void delete_chosen(GtkWidget *item, gpointer data) {
 }
 
 
+static void forward_chosen_from_menu(GtkWidget *item, gpointer data) {
+    edit_request *request = data;
+    if (g_list_find(purple_get_conversations(), request->conv) != NULL) {
+        gowhatsapp_ask_forward(purple_conversation_get_account(request->conv), chat_of(request->conv), request->id);
+    }
+}
+
 static void edit_chosen(GtkWidget *item, gpointer data) {
     edit_request *request = data;
     if (g_list_find(purple_get_conversations(), request->conv) != NULL) {
@@ -1014,6 +1069,15 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
     if (own != NULL) {
         add_reaction_items(conv, menu, id, own);
         g_free(own);
+    }
+    if (id != NULL && gowhatsapp_go_forwardable(purple_conversation_get_account(conv), (char *)chat_of(conv), id)) {
+        edit_request *request = g_new0(edit_request, 1);
+        request->conv = conv;
+        request->id = g_strdup(id);
+        GtkWidget *item = p_gtk_menu_item_new_with_mnemonic("_Forward...");
+        g_signal_connect_data(item, "activate", G_CALLBACK(forward_chosen_from_menu), request, edit_request_free, 0);
+        p_gtk_menu_shell_append((GtkMenuShell *)(menu), item);
+        p_gtk_widget_show_all(menu);
     }
     if (id != NULL && gowhatsapp_go_deletable(purple_conversation_get_account(conv), (char *)chat_of(conv), id)) {
         edit_request *request = g_new0(edit_request, 1);
@@ -1897,6 +1961,45 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_text_buffer_get_line_count) &&
         LOOK_UP(self, gtk_text_buffer_get_iter_at_line) &&
         LOOK_UP(self, gtk_text_view_scroll_to_mark);
+    chooser_available = ui_available &&
+        LOOK_UP(self, gtk_dialog_new_with_buttons) &&
+        LOOK_UP(self, gtk_dialog_set_default_response) &&
+        LOOK_UP(self, gtk_dialog_response) &&
+        LOOK_UP(self, gtk_dialog_get_content_area) &&
+        LOOK_UP(self, gtk_window_set_default_size) &&
+        LOOK_UP(self, gtk_list_store_new) &&
+        LOOK_UP(self, gtk_list_store_append) &&
+        LOOK_UP(self, gtk_list_store_set) &&
+        LOOK_UP(self, gtk_tree_model_filter_new) &&
+        LOOK_UP(self, gtk_tree_model_filter_set_visible_func) &&
+        LOOK_UP(self, gtk_tree_model_filter_refilter) &&
+        LOOK_UP(self, gtk_tree_model_filter_convert_iter_to_child_iter) &&
+        LOOK_UP(self, gtk_tree_model_get) &&
+        LOOK_UP(self, gtk_tree_model_get_iter_first) &&
+        LOOK_UP(self, gtk_tree_model_iter_next) &&
+        LOOK_UP(self, gtk_tree_model_get_iter_from_string) &&
+        LOOK_UP(self, gtk_tree_view_new_with_model) &&
+        LOOK_UP(self, gtk_tree_view_set_headers_visible) &&
+        LOOK_UP(self, gtk_tree_view_append_column) &&
+        LOOK_UP(self, gtk_tree_view_column_new_with_attributes) &&
+        LOOK_UP(self, gtk_tree_view_get_selection) &&
+        LOOK_UP(self, gtk_tree_selection_select_iter) &&
+        LOOK_UP(self, gtk_tree_selection_get_selected) &&
+        LOOK_UP(self, gtk_cell_renderer_toggle_new) &&
+        LOOK_UP(self, gtk_cell_renderer_text_new) &&
+        LOOK_UP(self, gtk_entry_new) &&
+        LOOK_UP(self, gtk_entry_set_activates_default) &&
+        LOOK_UP(self, gtk_entry_get_text) &&
+        LOOK_UP(self, gtk_scrolled_window_new) &&
+        LOOK_UP(self, gtk_scrolled_window_set_policy) &&
+        LOOK_UP(self, gtk_container_add) &&
+        LOOK_UP(self, gtk_box_pack_start) &&
+        LOOK_UP(self, gtk_label_new) &&
+        LOOK_UP(self, gtk_widget_destroy);
+    chooser_icons = chooser_available &&
+        LOOK_UP(self, pidgin_create_prpl_icon) &&
+        LOOK_UP(self, gdk_pixbuf_get_type) &&
+        LOOK_UP(self, gtk_cell_renderer_pixbuf_new);
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
@@ -1917,6 +2020,173 @@ void gowhatsapp_pidgin_edit_uninit(void) {
     }
     gowhatsapp_pidgin_writing_message(NULL);
     ui_available = FALSE;
+}
+
+// the label as shown is its markup, with any details on a line of their own, in grey
+enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON };
+
+typedef struct {
+    GtkListStore *store;
+    GtkTreeModel *filter;
+    GtkWidget *view;
+    GtkWidget *entry;
+    gchar *needle;
+    gowhatsapp_chosen_func chosen;
+    gpointer data;
+    GDestroyNotify destroy;
+} list_chooser;
+
+static gboolean list_item_visible(GtkTreeModel *model, GtkTreeIter *iter, gpointer data) {
+    list_chooser *chooser = data;
+    if (chooser->needle == NULL || *chooser->needle == '\0') {
+        return TRUE;
+    }
+    gchar *label = NULL;
+    // the details too: a group is found by a member's name
+    p_gtk_tree_model_get(model, iter, COLUMN_MARKUP, &label, -1);
+    gchar *folded = label != NULL ? g_utf8_casefold(label, -1) : NULL;
+    gboolean visible = folded != NULL && strstr(folded, chooser->needle) != NULL;
+    g_free(folded);
+    g_free(label);
+    return visible;
+}
+
+static void list_search_changed(GtkEditable *editable, gpointer data) {
+    list_chooser *chooser = data;
+    g_free(chooser->needle);
+    chooser->needle = g_utf8_casefold(p_gtk_entry_get_text((GtkEntry *)chooser->entry), -1);
+    p_gtk_tree_model_filter_refilter((GtkTreeModelFilter *)chooser->filter);
+    // the first of what is left is what Enter takes
+    GtkTreeIter first;
+    if (p_gtk_tree_model_get_iter_first(chooser->filter, &first)) {
+        p_gtk_tree_selection_select_iter(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &first);
+    }
+}
+
+static void list_item_activated(GtkTreeView *view, GtkTreePath *path, GtkTreeViewColumn *column, gpointer dialog) {
+    p_gtk_dialog_response((GtkDialog *)dialog, GTK_RESPONSE_OK);
+}
+
+// the path is of the list as narrowed down; the tick goes into the whole one
+static void list_item_toggled(GtkCellRendererToggle *cell, gchar *path, gpointer data) {
+    list_chooser *chooser = data;
+    GtkTreeIter shown, item;
+    gboolean ticked = FALSE;
+    if (!p_gtk_tree_model_get_iter_from_string(chooser->filter, &shown, path)) {
+        return;
+    }
+    p_gtk_tree_model_filter_convert_iter_to_child_iter((GtkTreeModelFilter *)chooser->filter, &item, &shown);
+    p_gtk_tree_model_get((GtkTreeModel *)chooser->store, &item, COLUMN_TICKED, &ticked, -1);
+    p_gtk_list_store_set(chooser->store, &item, COLUMN_TICKED, !ticked, -1);
+}
+
+static void list_chooser_response(GtkDialog *dialog, gint response, gpointer data) {
+    list_chooser *chooser = data;
+    GArray *indices = g_array_new(FALSE, FALSE, sizeof(int));
+    GtkTreeModel *store = (GtkTreeModel *)chooser->store;
+    GtkTreeIter iter;
+    for (gboolean more = response == GTK_RESPONSE_OK && p_gtk_tree_model_get_iter_first(store, &iter); more; more = p_gtk_tree_model_iter_next(store, &iter)) {
+        gboolean ticked = FALSE;
+        int index = -1;
+        p_gtk_tree_model_get(store, &iter, COLUMN_TICKED, &ticked, COLUMN_INDEX, &index, -1);
+        if (ticked) {
+            g_array_append_val(indices, index);
+        }
+    }
+    // none ticked: the one picked
+    GtkTreeModel *model = NULL;
+    if (response == GTK_RESPONSE_OK && indices->len == 0 &&
+        p_gtk_tree_selection_get_selected(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &model, &iter)) {
+        int index = -1;
+        p_gtk_tree_model_get(model, &iter, COLUMN_INDEX, &index, -1);
+        if (index >= 0) {
+            g_array_append_val(indices, index);
+        }
+    }
+    gowhatsapp_chosen_func chosen = chooser->chosen;
+    gpointer chosen_data = chooser->data;
+    GDestroyNotify destroy = chooser->destroy;
+    chooser->destroy = NULL;
+    p_gtk_widget_destroy((GtkWidget *)dialog);
+    if (indices->len > 0) {
+        chosen(indices, chosen_data);
+    }
+    g_array_free(indices, TRUE);
+    if (destroy != NULL) {
+        destroy(chosen_data);
+    }
+}
+
+static void list_chooser_free(gpointer data) {
+    list_chooser *chooser = data;
+    if (chooser->destroy != NULL) {
+        // closed by its window: nothing chosen
+        chooser->destroy(chooser->data);
+    }
+    if (chooser->store != NULL) {
+        g_object_unref(chooser->store);
+    }
+    g_free(chooser->needle);
+    g_free(chooser);
+}
+
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
+    if (!chooser_available) {
+        return FALSE;
+    }
+    list_chooser *chooser = g_new0(list_chooser, 1);
+    chooser->chosen = chosen;
+    chooser->data = data;
+    chooser->destroy = destroy;
+    GtkWidget *dialog = p_gtk_dialog_new_with_buttons(title, NULL, 0, GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL, GTK_STOCK_OK, GTK_RESPONSE_OK, NULL);
+    p_gtk_dialog_set_default_response((GtkDialog *)dialog, GTK_RESPONSE_OK);
+    p_gtk_window_set_default_size((GtkWindow *)dialog, 500, 500);
+    // let go with the dialog
+    g_object_set_data_full(G_OBJECT(dialog), "gowhatsapp-chooser", chooser, list_chooser_free);
+    // kept with the chooser, for the ticks of the items not shown
+    chooser->store = p_gtk_list_store_new(5, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING, chooser_icons ? p_gdk_pixbuf_get_type() : G_TYPE_OBJECT);
+    for (guint i = 0; i < count; i++) {
+        GtkTreeIter iter;
+        char *label = g_markup_escape_text(labels[i], -1);
+        char *more = details != NULL && details[i] != NULL ? g_markup_escape_text(details[i], -1) : NULL;
+        char *markup = more != NULL ? g_strdup_printf("%s\n<small><span foreground=\"#888888\">%s</span></small>", label, more) : g_strdup(label);
+        p_gtk_list_store_append(chooser->store, &iter);
+        GdkPixbuf *icon = chooser_icons && accounts != NULL && accounts[i] != NULL ? p_pidgin_create_prpl_icon(accounts[i], PIDGIN_PRPL_ICON_SMALL) : NULL;
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, COLUMN_ICON, icon, -1);
+        if (icon != NULL) {
+            g_object_unref(icon);
+        }
+        g_free(markup);
+        g_free(more);
+        g_free(label);
+    }
+    chooser->filter = p_gtk_tree_model_filter_new((GtkTreeModel *)chooser->store, NULL);
+    p_gtk_tree_model_filter_set_visible_func((GtkTreeModelFilter *)chooser->filter, list_item_visible, chooser, NULL);
+    chooser->view = p_gtk_tree_view_new_with_model(chooser->filter);
+    g_object_unref(chooser->filter);
+    p_gtk_tree_view_set_headers_visible((GtkTreeView *)chooser->view, FALSE);
+    GtkCellRenderer *toggle = p_gtk_cell_renderer_toggle_new();
+    g_signal_connect(toggle, "toggled", G_CALLBACK(list_item_toggled), chooser);
+    p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", toggle, "active", COLUMN_TICKED, NULL));
+    if (chooser_icons) {
+        p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_pixbuf_new(), "pixbuf", COLUMN_ICON, NULL));
+    }
+    p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_text_new(), "markup", COLUMN_MARKUP, NULL));
+    g_signal_connect(chooser->view, "row-activated", G_CALLBACK(list_item_activated), dialog);
+    chooser->entry = p_gtk_entry_new();
+    p_gtk_entry_set_activates_default((GtkEntry *)chooser->entry, TRUE);
+    g_signal_connect(chooser->entry, "changed", G_CALLBACK(list_search_changed), chooser);
+    GtkWidget *scrolled = p_gtk_scrolled_window_new(NULL, NULL);
+    p_gtk_scrolled_window_set_policy((GtkScrolledWindow *)scrolled, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    p_gtk_container_add((GtkContainer *)scrolled, chooser->view);
+    GtkWidget *content = p_gtk_dialog_get_content_area((GtkDialog *)dialog);
+    p_gtk_box_pack_start((GtkBox *)content, p_gtk_label_new(prompt), FALSE, FALSE, 4);
+    p_gtk_box_pack_start((GtkBox *)content, chooser->entry, FALSE, FALSE, 4);
+    p_gtk_box_pack_start((GtkBox *)content, scrolled, TRUE, TRUE, 4);
+    g_signal_connect(dialog, "response", G_CALLBACK(list_chooser_response), chooser);
+    list_search_changed(NULL, chooser);
+    p_gtk_widget_show_all(dialog);
+    return TRUE;
 }
 
 #else
@@ -1949,6 +2219,10 @@ void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, 
 }
 
 void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep) {
+}
+
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
+    return FALSE;
 }
 
 #endif
