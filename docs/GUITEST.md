@@ -166,3 +166,18 @@ Send the test group a message from Pidgin, right-click it, and pick "Delete Mess
 * "Delete" takes it off every member's device; in Pidgin it is struck out (or taken out), and a
   notice says we deleted it. Log: `Deleting message <id>`.
 * A message of someone else's has no "Delete Message..." in its menu.
+
+## History
+
+### H1. A conversation opened
+
+Close the test group's conversation, or restart Pidgin, and have a message come to it (or open it
+from the buddy list).
+
+* The conversation opens with its latest 50 lines from its logs, as logged, pictures and all, and
+  then the message that came; the debug log says `Filled the conversation with <chat> with <n>
+  lines of its log`. Nothing is logged twice: the log has the new message only.
+* A message from those lines that the plug-in wrote, with its ID in the log (a comment the
+  conversation does not show), has its menu: it can be reacted to, and, if ours and recent, edited
+  and deleted, as one shown since.
+* With Pidgin's own History plugin loaded, its lines come too: leave it off.

@@ -140,6 +140,12 @@ static gboolean displaying_message(PurpleAccount *account, const char *who, char
         // in the log by now
         return TRUE;
     }
+    // which message it is, for the log only
+    char *marker = strstr(*message, GOWHATSAPP_LOG_MARKER_START);
+    char *marker_end = marker != NULL ? strstr(marker, GOWHATSAPP_LOG_MARKER_END) : NULL;
+    if (marker_end != NULL) {
+        memmove(marker, marker_end + strlen(GOWHATSAPP_LOG_MARKER_END), strlen(marker_end + strlen(GOWHATSAPP_LOG_MARKER_END)) + 1);
+    }
     GtkIMHtml *imhtml = writing_id != NULL ? get_imhtml(conv) : NULL;
     if (imhtml != NULL) {
         GtkTextIter end;
@@ -933,6 +939,166 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
     return TRUE;
 }
 
+/*
+ * A conversation opened is filled with its latest lines from its logs, as tdlib-purple fills one
+ * from Telegram and its log: as logged, pictures and all, not logged again; a message the log
+ * marks with its ID gets its marks, to be edited, reacted to and deleted as one shown since.
+ * Only logs in HTML are read.
+ */
+#define HISTORY_LINES 50
+#define LOG_TIME_START "<span style=\"font-size: smaller\">("
+#define LOG_TIME_END ")</span>"
+#define LOG_HEADER_END "</b></span> "
+
+static gint newest_first(gconstpointer a, gconstpointer b) {
+    const PurpleLog *x = a, *y = b;
+    return x->time < y->time ? 1 : x->time > y->time ? -1 : 0;
+}
+
+// A log's lines of messages and notices, oldest first; its document's own lines left out
+static GPtrArray *logged_lines(const char *content) {
+    GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
+    char **all = g_strsplit(content, "\n", -1);
+    for (char **line = all; *line != NULL; line++) {
+        const char *time_start = strstr(*line, LOG_TIME_START);
+        if (time_start == NULL || time_start - *line > 40 || strstr(time_start, LOG_TIME_END) == NULL) {
+            continue;
+        }
+        char *html = g_strdup(*line);
+        gsize length = strlen(html);
+        if (length >= 4 && g_ascii_strcasecmp(html + length - 4, "<br>") == 0) {
+            html[length - 4] = '\0';
+        }
+        g_ptr_array_add(lines, html);
+    }
+    g_strfreev(all);
+    return lines;
+}
+
+// "<img src='name'>": the file beside the log, put into the image store, by its id; the ids to unreference once written
+static char *load_logged_images(const char *html, const char *directory, GArray *image_ids) {
+    GString *out = g_string_new(NULL);
+    const char *p = html;
+    const char *img;
+    while ((img = strstr(p, "<img src=")) != NULL) {
+        const char *name_start = img + strlen("<img src=");
+        char quote = *name_start;
+        const char *name_end = (quote == '\'' || quote == '"') ? strchr(name_start + 1, quote) : NULL;
+        if (name_end == NULL) {
+            break;
+        }
+        char *name = g_strndup(name_start + 1, name_end - name_start - 1);
+        char *base = g_path_get_basename(name);
+        char *path = g_build_filename(directory, base, NULL);
+        gchar *data = NULL;
+        gsize size = 0;
+        g_string_append_len(out, p, img - p);
+        if (purple_strequal(base, name) && g_file_get_contents(path, &data, &size, NULL)) {
+            // the store takes the data
+            int id = purple_imgstore_add_with_id(data, size, base);
+            g_array_append_val(image_ids, id);
+            g_string_append_printf(out, "<img id=\"%d\"", id);
+        } else {
+            g_string_append(out, "<img alt=\"\"");
+        }
+        g_free(path);
+        g_free(base);
+        g_free(name);
+        p = name_end + 1;
+    }
+    g_string_append(out, p);
+    return g_string_free(out, FALSE);
+}
+
+// Written at the end of the conversation, its marks set where the log says which message it is
+static void write_logged_line(GtkIMHtml *imhtml, const char *logged, gboolean first) {
+    GtkTextBuffer *buffer = imhtml->text_buffer;
+    char *html = g_strdup(logged);
+    char *id = NULL;
+    char *marker = strstr(html, GOWHATSAPP_LOG_MARKER_START);
+    char *marker_end = marker != NULL ? strstr(marker, GOWHATSAPP_LOG_MARKER_END) : NULL;
+    if (marker_end != NULL) {
+        id = g_strndup(marker + strlen(GOWHATSAPP_LOG_MARKER_START), marker_end - marker - strlen(GOWHATSAPP_LOG_MARKER_START));
+        memmove(marker, marker_end + strlen(GOWHATSAPP_LOG_MARKER_END), strlen(marker_end + strlen(GOWHATSAPP_LOG_MARKER_END)) + 1);
+    }
+    GtkTextIter end;
+    p_gtk_text_buffer_get_end_iter(buffer, &end);
+    if (!first) {
+        p_gtk_imhtml_insert_html_at_iter(imhtml, "<br>", GTK_IMHTML_NO_SCROLL, &end);
+        p_gtk_text_buffer_get_end_iter(buffer, &end);
+    }
+    char *header_end = strstr(html, LOG_HEADER_END);
+    if (id != NULL && header_end != NULL) {
+        set_mark(buffer, MARK_START, id, &end);
+        char *header = g_strndup(html, header_end + strlen(LOG_HEADER_END) - html);
+        p_gtk_imhtml_insert_html_at_iter(imhtml, header, GTK_IMHTML_NO_SCROLL, &end);
+        g_free(header);
+        p_gtk_text_buffer_get_end_iter(buffer, &end);
+        set_mark(buffer, MARK_BODY, id, &end);
+        p_gtk_imhtml_insert_html_at_iter(imhtml, header_end + strlen(LOG_HEADER_END), GTK_IMHTML_NO_SCROLL, &end);
+        p_gtk_text_buffer_get_end_iter(buffer, &end);
+        set_mark(buffer, MARK_END, id, &end);
+    } else {
+        p_gtk_imhtml_insert_html_at_iter(imhtml, html, GTK_IMHTML_NO_SCROLL, &end);
+    }
+    g_free(id);
+    g_free(html);
+}
+
+static void fill_history(PurpleConversation *conv) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    if (imhtml == NULL) {
+        return;
+    }
+    PurpleLogType type = purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT ? PURPLE_LOG_CHAT : PURPLE_LOG_IM;
+    GList *logs = g_list_sort(purple_log_get_logs(type, purple_conversation_get_name(conv), purple_conversation_get_account(conv)), newest_first);
+    // the newest lines, across the logs from the newest back
+    GPtrArray *taken = g_ptr_array_new_with_free_func(g_free);
+    GPtrArray *directories = g_ptr_array_new_with_free_func(g_free);
+    for (GList *l = logs; l != NULL && taken->len < HISTORY_LINES; l = l->next) {
+        PurpleLog *log = l->data;
+        PurpleLogCommonLoggerData *data = log->logger_data;
+        gchar *content = NULL;
+        if (data == NULL || data->path == NULL || !g_str_has_suffix(data->path, ".html") || !g_file_get_contents(data->path, &content, NULL, NULL)) {
+            continue;
+        }
+        GPtrArray *lines = logged_lines(content);
+        g_free(content);
+        for (guint i = lines->len; i-- > 0 && taken->len < HISTORY_LINES;) {
+            g_ptr_array_add(taken, g_strdup(g_ptr_array_index(lines, i)));
+            g_ptr_array_add(directories, g_path_get_dirname(data->path));
+        }
+        g_ptr_array_free(lines, TRUE);
+    }
+    g_list_free_full(logs, (GDestroyNotify)purple_log_free);
+    GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
+    GtkTextIter end;
+    p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
+    gboolean first = p_gtk_text_iter_get_offset(&end) == 0;
+    for (guint i = taken->len; i-- > 0;) {
+        char *html = load_logged_images(g_ptr_array_index(taken, i), g_ptr_array_index(directories, i), image_ids);
+        write_logged_line(imhtml, html, first);
+        first = FALSE;
+        g_free(html);
+    }
+    if (taken->len > 0) {
+        purple_debug_info(GOWHATSAPP_NAME, "Filled the conversation with %s with %u lines of its log.\n", purple_conversation_get_name(conv), taken->len);
+    }
+    // GtkIMHtml holds its own references by now
+    for (guint i = 0; i < image_ids->len; i++) {
+        purple_imgstore_unref_by_id(g_array_index(image_ids, int, i));
+    }
+    g_array_free(image_ids, TRUE);
+    g_ptr_array_free(directories, TRUE);
+    g_ptr_array_free(taken, TRUE);
+}
+
+static void conversation_created(PurpleConversation *conv, gpointer data) {
+    if (is_ours(conv)) {
+        fill_history(conv);
+    }
+}
+
 // Pidgin registers its conversation window's signals after protocol plug-ins are loaded
 static gboolean connect_signals(gpointer plugin) {
     connect_source = 0;
@@ -941,6 +1107,7 @@ static gboolean connect_signals(gpointer plugin) {
     purple_signal_connect(handle, "displaying-chat-msg", plugin, PURPLE_CALLBACK(displaying_message), NULL);
     purple_signal_connect(handle, "displayed-im-msg", plugin, PURPLE_CALLBACK(displayed_message), NULL);
     purple_signal_connect(handle, "displayed-chat-msg", plugin, PURPLE_CALLBACK(displayed_message), NULL);
+    purple_signal_connect(purple_conversations_get_handle(), "conversation-created", plugin, PURPLE_CALLBACK(conversation_created), NULL);
     popup_signal = g_signal_lookup("populate-popup", p_gtk_text_view_get_type());
     popup_hook = popup_signal ? g_signal_add_emission_hook(popup_signal, 0, populating_popup, NULL, NULL) : 0;
     return FALSE;
