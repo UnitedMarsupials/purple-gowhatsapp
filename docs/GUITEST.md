@@ -257,7 +257,11 @@ one, say), and to a chat of another account that is open.
   file sent, where the protocol takes files from a buddy, under its own name.
 * To a chat, the text goes, and the conversation the message is in says the file was not
   forwarded there: files cannot be sent to chats.
-* A chat of another account that is not open is not offered, whatever its protocol.
+* A chat of another account in the buddy list, but closed (a Telegram group, say), is offered
+  too: forwarded to, it opens, and the text is sent there once it is entered. Log: `Entering
+  <chat> of <account>, to forward message <id> there`, then `Forwarding message <id> to ...`.
+  One that cannot be entered within a minute is told as such in the conversation the message is
+  in.
 * A location or a contact goes as the text it is shown with.
 * The file is downloaded into `whatsapp-forwarded` in purple's directory, and taken off once its
   transfer ends; a transfer cancelled, or failed, is told in the conversation the message is in.

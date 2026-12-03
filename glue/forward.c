@@ -18,6 +18,7 @@ typedef struct {
     char *name;
     char *label;
     char *details; // a group's members, NULL if not known
+    GHashTable *components; // a chat's of the buddy list, to enter it by if closed
 } destination;
 
 typedef struct {
@@ -34,6 +35,9 @@ static void destination_free(gpointer data) {
     g_free(to->name);
     g_free(to->label);
     g_free(to->details);
+    if (to->components != NULL) {
+        g_hash_table_destroy(to->components);
+    }
     g_free(to);
 }
 
@@ -48,21 +52,21 @@ static gboolean is_ours(PurpleAccount *account) {
     return purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID);
 }
 
-static void add_destination(GPtrArray *list, PurpleAccount *account, gboolean is_chat, const char *name, const char *alias) {
+static destination *add_destination(GPtrArray *list, PurpleAccount *account, gboolean is_chat, const char *name, const char *alias) {
     if (account == NULL || !purple_account_is_connected(account) || name == NULL || *name == '\0') {
-        return;
+        return NULL;
     }
     for (guint i = 0; i < list->len; i++) {
         destination *to = g_ptr_array_index(list, i);
         if (to->is_chat == is_chat && purple_strequal(to->name, name) && purple_strequal(to->account_name, purple_account_get_username(account)) &&
             purple_strequal(to->protocol_id, purple_account_get_protocol_id(account))) {
-            return;
+            return NULL;
         }
     }
     int kind = is_chat && is_ours(account) ? gowhatsapp_go_group_kind(account, (char *)name) : 0;
     if (kind == 1) {
         // a community's own group takes no messages: its announcements group, or its groups, do
-        return;
+        return NULL;
     }
     destination *to = g_new0(destination, 1);
     to->account_name = g_strdup(purple_account_get_username(account));
@@ -79,6 +83,7 @@ static void add_destination(GPtrArray *list, PurpleAccount *account, gboolean is
         free(members);
     }
     g_ptr_array_add(list, to);
+    return to;
 }
 
 // Labels alike, as two buddies of one alias, told apart by the names, then by the protocols: purple's list tells its items by their labels
@@ -107,7 +112,7 @@ static gint by_label(gconstpointer a, gconstpointer b) {
     return g_utf8_collate(x->label, y->label);
 }
 
-// Those of the buddy list, and the chats open; a closed chat of the buddy list only of the source account, which can enter it
+// Those of the buddy list, its chats entered first if closed, and the chats open
 static GPtrArray *destinations(PurpleAccount *source) {
     GPtrArray *list = g_ptr_array_new_with_free_func(destination_free);
     for (PurpleBlistNode *group = purple_blist_get_root(); group != NULL; group = purple_blist_node_get_sibling_next(group)) {
@@ -118,11 +123,21 @@ static GPtrArray *destinations(PurpleAccount *source) {
                 PurpleConnection *gc = purple_account_get_connection(account);
                 PurplePlugin *prpl = gc != NULL ? purple_connection_get_prpl(gc) : NULL;
                 PurplePluginProtocolInfo *info = prpl != NULL ? PURPLE_PLUGIN_PROTOCOL_INFO(prpl) : NULL;
-                // another account's chat only while it is open: it is reachable then
-                if (account == source && is_ours(account) && info != NULL && info->get_chat_name != NULL) {
-                    char *name = info->get_chat_name(purple_chat_get_components(chat));
-                    add_destination(list, account, TRUE, name, purple_chat_get_name(chat));
+                // another account's closed chat is entered, then sent to: its components are kept for it
+                if (info != NULL && info->get_chat_name != NULL) {
+                    GHashTable *components = purple_chat_get_components(chat);
+                    char *name = info->get_chat_name(components);
+                    destination *to = add_destination(list, account, TRUE, name, purple_chat_get_name(chat));
                     g_free(name);
+                    if (to != NULL && components != NULL) {
+                        to->components = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+                        GHashTableIter iter;
+                        gpointer key, value;
+                        g_hash_table_iter_init(&iter, components);
+                        while (g_hash_table_iter_next(&iter, &key, &value)) {
+                            g_hash_table_insert(to->components, g_strdup(key), g_strdup(value));
+                        }
+                    }
                 }
             } else if (PURPLE_BLIST_NODE_IS_CONTACT(node)) {
                 for (PurpleBlistNode *child = purple_blist_node_get_first_child(node); child != NULL; child = purple_blist_node_get_sibling_next(child)) {
@@ -177,34 +192,49 @@ static gboolean can_send_file(PurpleAccount *account, const char *who) {
     return info != NULL && info->send_file != NULL && (info->can_receive_file == NULL || info->can_receive_file(gc, who));
 }
 
-static void forward_elsewhere(forward_request *request, const destination *to) {
-    char *reason = NULL;
-    int has_file = 0;
-    PurpleAccount *account = purple_accounts_find(to->account_name, to->protocol_id);
-    char *html = gowhatsapp_go_forward_text(request->account, request->chat, request->id, &has_file);
-    PurpleConversation *conv = NULL;
-    if (account == NULL || !purple_account_is_connected(account)) {
-        reason = "the account is not connected";
-    } else if (html == NULL) {
-        reason = "it has neither text nor a file";
-    } else {
-        conv = purple_find_conversation_with_account(to->is_chat ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, to->name, account);
-        if (conv == NULL && !to->is_chat) {
-            conv = purple_conversation_new(PURPLE_CONV_TYPE_IM, account, to->name);
-        }
-        if (conv == NULL) {
-            reason = "the chat is no longer open";
-        }
+/*
+ * A forward to another account's chat that was closed, waiting for it to be entered: sent when
+ * it is, told as failed if it is not within a minute.
+ */
+#define ENTERING_SECONDS 60
+
+typedef struct {
+    PurpleAccount *source; // the message's
+    char *chat;
+    char *id;
+    PurpleAccount *account; // the chat's
+    char *name;
+    char *label;
+    guint timeout;
+} entering_chat;
+
+static GList *entering = NULL;
+
+static void entering_chat_free(entering_chat *forward) {
+    if (forward->timeout) {
+        purple_timeout_remove(forward->timeout);
     }
-    if (reason != NULL) {
-        char *text = g_strdup_printf("The message was not forwarded to %s: %s", to->label, reason);
-        forward_failed(request->account, request->chat, text);
+    g_free(forward->chat);
+    g_free(forward->id);
+    g_free(forward->name);
+    g_free(forward->label);
+    g_free(forward);
+}
+
+// Sends the message's text, then its file, to an open conversation of another account
+static void send_elsewhere(PurpleAccount *source, const char *chat, const char *id, PurpleAccount *account, PurpleConversation *conv, const char *label) {
+    int has_file = 0;
+    char *html = gowhatsapp_go_forward_text(source, (char *)chat, (char *)id, &has_file);
+    if (html == NULL) {
+        char *text = g_strdup_printf("The message was not forwarded to %s: it has neither text nor a file", label);
+        forward_failed(source, chat, text);
         g_free(text);
-        g_free(html);
         return;
     }
-    purple_debug_info(GOWHATSAPP_NAME, "Forwarding message %s to %s of %s.\n", request->id, to->name, to->account_name);
-    if (to->is_chat) {
+    gboolean is_chat = purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT;
+    const char *name = purple_conversation_get_name(conv);
+    purple_debug_info(GOWHATSAPP_NAME, "Forwarding message %s to %s of %s.\n", id, name, purple_account_get_username(account));
+    if (is_chat) {
         purple_conv_chat_send(PURPLE_CONV_CHAT(conv), html);
     } else {
         purple_conv_im_send(PURPLE_CONV_IM(conv), html);
@@ -213,13 +243,108 @@ static void forward_elsewhere(forward_request *request, const destination *to) {
     if (!has_file) {
         return;
     }
-    if (to->is_chat || !can_send_file(account, to->name)) {
-        char *text = g_strdup_printf("The file of the message was not forwarded to %s: files cannot be sent there.", to->label);
+    if (is_chat || !can_send_file(account, name)) {
+        char *text = g_strdup_printf("The file of the message was not forwarded to %s: files cannot be sent there.", label);
+        forward_failed(source, chat, text);
+        g_free(text);
+        return;
+    }
+    gowhatsapp_go_forward_file(source, (char *)chat, (char *)id, (char *)purple_user_dir(), account, (char *)name, (char *)label);
+}
+
+static gboolean entering_timed_out(gpointer data) {
+    entering_chat *forward = data;
+    forward->timeout = 0;
+    entering = g_list_remove(entering, forward);
+    if (g_list_find(purple_accounts_get_all(), forward->source) != NULL) {
+        char *text = g_strdup_printf("The message was not forwarded to %s: the chat could not be entered.", forward->label);
+        forward_failed(forward->source, forward->chat, text);
+        g_free(text);
+    }
+    entering_chat_free(forward);
+    return FALSE;
+}
+
+/*
+ * A chat entered: the forwards waiting for it are sent. A protocol may name the conversation
+ * otherwise than its chat's name from the buddy list: the only one waiting on the account is
+ * then taken to be for it.
+ */
+static void chat_joined(PurpleConversation *conv, gpointer data) {
+    PurpleAccount *account = purple_conversation_get_account(conv);
+    entering_chat *found = NULL;
+    guint waiting = 0;
+    for (GList *e = entering; e != NULL; e = e->next) {
+        entering_chat *forward = e->data;
+        if (forward->account == account) {
+            waiting++;
+            if (found == NULL || purple_strequal(forward->name, purple_conversation_get_name(conv))) {
+                found = forward;
+            }
+        }
+    }
+    if (found == NULL || (waiting > 1 && !purple_strequal(found->name, purple_conversation_get_name(conv)))) {
+        return;
+    }
+    entering = g_list_remove(entering, found);
+    if (g_list_find(purple_accounts_get_all(), found->source) != NULL) {
+        send_elsewhere(found->source, found->chat, found->id, account, conv, found->label);
+    }
+    entering_chat_free(found);
+    // others waiting for this chat by its name, as when forwarded twice at once
+    for (GList *e = entering; e != NULL;) {
+        entering_chat *forward = e->data;
+        e = e->next;
+        if (forward->account == account && purple_strequal(forward->name, purple_conversation_get_name(conv))) {
+            entering = g_list_remove(entering, forward);
+            if (g_list_find(purple_accounts_get_all(), forward->source) != NULL) {
+                send_elsewhere(forward->source, forward->chat, forward->id, account, conv, forward->label);
+            }
+            entering_chat_free(forward);
+        }
+    }
+}
+
+static void forward_elsewhere(forward_request *request, const destination *to) {
+    const char *reason = NULL;
+    PurpleAccount *account = purple_accounts_find(to->account_name, to->protocol_id);
+    PurpleConversation *conv = NULL;
+    if (account == NULL || !purple_account_is_connected(account)) {
+        reason = "the account is not connected";
+    } else {
+        conv = purple_find_conversation_with_account(to->is_chat ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, to->name, account);
+        if (conv != NULL && to->is_chat && purple_conv_chat_has_left(PURPLE_CONV_CHAT(conv))) {
+            conv = NULL;
+        }
+        if (conv == NULL && !to->is_chat) {
+            conv = purple_conversation_new(PURPLE_CONV_TYPE_IM, account, to->name);
+        }
+        if (conv == NULL && to->components == NULL) {
+            reason = "the chat is no longer open";
+        }
+    }
+    if (reason != NULL) {
+        char *text = g_strdup_printf("The message was not forwarded to %s: %s", to->label, reason);
         forward_failed(request->account, request->chat, text);
         g_free(text);
         return;
     }
-    gowhatsapp_go_forward_file(request->account, request->chat, request->id, (char *)purple_user_dir(), account, to->name, to->label);
+    if (conv != NULL) {
+        send_elsewhere(request->account, request->chat, request->id, account, conv, to->label);
+        return;
+    }
+    // closed: entered first, then sent to
+    entering_chat *forward = g_new0(entering_chat, 1);
+    forward->source = request->account;
+    forward->chat = g_strdup(request->chat);
+    forward->id = g_strdup(request->id);
+    forward->account = account;
+    forward->name = g_strdup(to->name);
+    forward->label = g_strdup(to->label);
+    forward->timeout = purple_timeout_add_seconds(ENTERING_SECONDS, entering_timed_out, forward);
+    entering = g_list_append(entering, forward);
+    purple_debug_info(GOWHATSAPP_NAME, "Entering %s of %s, to forward message %s there.\n", to->name, to->account_name, request->id);
+    serv_join_chat(purple_account_get_connection(account), to->components);
 }
 
 static void forward_to(forward_request *request, const destination *to);
@@ -358,6 +483,13 @@ void gowhatsapp_forward_init(PurplePlugin *plugin) {
     void *handle = purple_xfers_get_handle();
     purple_signal_connect(handle, "file-send-complete", plugin, PURPLE_CALLBACK(staged_transfer_ended), GINT_TO_POINTER(TRUE));
     purple_signal_connect(handle, "file-send-cancel", plugin, PURPLE_CALLBACK(staged_transfer_ended), GINT_TO_POINTER(FALSE));
+    purple_signal_connect(purple_conversations_get_handle(), "chat-joined", plugin, PURPLE_CALLBACK(chat_joined), NULL);
+}
+
+// the forwards still waiting for chats to be entered are given up, their timeouts with them
+void gowhatsapp_forward_uninit(void) {
+    g_list_free_full(entering, (GDestroyNotify)entering_chat_free);
+    entering = NULL;
 }
 
 // the message's strings are freed by the caller
