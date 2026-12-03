@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow/types"
 )
@@ -30,7 +31,12 @@ type given_reaction struct {
 type reaction_store struct {
 	mutex     sync.Mutex
 	reactions map[types.MessageID][]given_reaction
+	path      string      // the file they are saved to
+	saving    *time.Timer // a saving due, a while after a change, lest a crash lose them
 }
+
+// how long after a change the reactions are saved, so that a burst of them is saved once
+const reactions_saved_after = time.Minute
 
 var reactions_by_account = struct {
 	sync.Mutex
@@ -79,6 +85,10 @@ func (handler *Handler) note_reaction(chat types.JID, isGroup bool, sender types
 		store.reactions[id] = kept
 	} else {
 		delete(store.reactions, id)
+	}
+	if store.path != "" && store.saving == nil {
+		path := store.path
+		store.saving = time.AfterFunc(reactions_saved_after, func() { handler.save_reactions(path) })
 	}
 	store.mutex.Unlock()
 	handler.show_reactions(chat, isGroup, id)
@@ -157,6 +167,10 @@ type saved_reaction struct {
 func (handler *Handler) save_reactions(path string) {
 	store := handler.reaction_store()
 	store.mutex.Lock()
+	if store.saving != nil {
+		store.saving.Stop()
+		store.saving = nil
+	}
 	saved := make(map[types.MessageID][]saved_reaction, len(store.reactions))
 	for id, reactions := range store.reactions {
 		for _, r := range reactions {
@@ -178,6 +192,10 @@ func (handler *Handler) save_reactions(path string) {
 
 // Reads the reactions kept from the file, those come since kept over them
 func (handler *Handler) load_reactions(path string) {
+	store := handler.reaction_store()
+	store.mutex.Lock()
+	store.path = path
+	store.mutex.Unlock()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -190,7 +208,6 @@ func (handler *Handler) load_reactions(path string) {
 		handler.log.Errorf("Failed to read the reactions: %v", err)
 		return
 	}
-	store := handler.reaction_store()
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	for id, reactions := range saved {

@@ -160,8 +160,10 @@ React to a message, then have it edited (as in E1).
 
 React to a message (as in R2), have the other account react to it too, and restart Pidgin.
 
-* The reactions are written to `<account>-reactions.json` in purple's directory as the account
-  goes offline, and read back as it comes on: log `Loaded the reactions to <n> messages.`
+* The reactions, all those ever heard, are written to `<account>-reactions.json` in purple's
+  directory a minute after one comes, and as the account goes offline, and read back as it comes
+  on: log `Loaded the reactions to <n> messages.` Killed with `kill -9` a minute after a
+  reaction, Pidgin still has it after a restart.
 * A reaction coming after the restart joins those before: the line shows them all, counts
   included, and ours stays bold, not taken for a new one.
 * With the history of the logs (H1), the message written from them has its line of reactions
