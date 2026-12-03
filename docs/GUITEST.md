@@ -224,7 +224,8 @@ too, and press OK.
 
 * Each arrives at both, marked "Forwarded" on the phone and in the second account; the photo as a
   photo, with its caption.
-* The test group shows ours at once, "Forwarded" over it (with the echo setting "on success").
+* The test group shows ours once sent, "Forwarded" over it, with any echo setting but "never":
+  "internal" too, as nothing typed is echoed by libpurple.
 * A message of ours forwards as well; one cached no more has no "Forward..." item.
 
 ### F2. Forwarding to another account

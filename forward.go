@@ -145,9 +145,9 @@ func (handler *Handler) forward(chat string, id string, to string, label string)
 	}
 	isGroup := recipient.Server == types.GroupServer
 	handler.add_to_cache(content, response.ID, recipient, response.Sender, types.MessageSource{Chat: recipient, Sender: response.Sender, IsFromMe: true, IsGroup: isGroup}, response.Timestamp)
-	// this device gets no echo of what it sends
+	// this device gets no echo of what it sends, nor libpurple of what was not typed: shown here, unless never
 	setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
-	if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) {
+	if setting != C.GoString(C.GOWHATSAPP_ECHO_CHOICE_NEVER) {
 		shown := "<i>Forwarded</i>"
 		if _, name := message_file(&cached_message.Message); name != "" {
 			shown += "<br><i>" + html.EscapeString(name) + "</i>"
