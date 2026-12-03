@@ -1,0 +1,283 @@
+package main
+
+/*
+#include "bridge.h"
+*/
+import "C"
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types"
+)
+
+/*
+ * What is known of a contact or a group, for Pidgin's "Get Info": gathered from WhatsApp in the
+ * background and passed to purple as lines of label and value, separated by a tab, the value as
+ * HTML; a line with no label breaks the section, one labelled "#" heads one. The picture, full
+ * size, goes along as the blob.
+ */
+type info_lines struct {
+	lines []string
+}
+
+func (info *info_lines) add(label string, value string) {
+	if value != "" {
+		info.lines = append(info.lines, strings.ReplaceAll(label, "\t", " ")+"\t"+strings.ReplaceAll(value, "\t", " "))
+	}
+}
+
+func (info *info_lines) text(label string, value string) {
+	info.add(label, html.EscapeString(value))
+}
+
+func (info *info_lines) header(title string) {
+	info.lines = append(info.lines, "#\t"+html.EscapeString(title))
+}
+
+func (info *info_lines) when(label string, at time.Time) {
+	if !at.IsZero() {
+		info.text(label, at.Local().Format("2006-01-02 15:04"))
+	}
+}
+
+// a member or a person named as the buddy list has them, with their number
+func (handler *Handler) info_name(jid types.JID) string {
+	jid = handler.lidToPn(jid.ToNonAD(), "info")
+	name := purple_get_alias(handler.account, jid.String())
+	number := ""
+	if jid.Server == types.DefaultUserServer {
+		number = "+" + jid.User
+	}
+	switch {
+	case handler.is_own_jid(jid):
+		return "you"
+	case name == "" || name == jid.String():
+		if number != "" {
+			return number
+		}
+		return jid.String()
+	case number != "":
+		return name + " (" + number + ")"
+	}
+	return name
+}
+
+func (handler *Handler) is_own_jid(jid types.JID) bool {
+	own := handler.client.Store.ID
+	return own != nil && jid.ToNonAD().User == own.User && jid.Server == own.Server
+}
+
+// the picture, full size, or nothing
+func (handler *Handler) info_picture(jid types.JID, community bool) []byte {
+	ppi, err := handler.client.GetProfilePictureInfo(context.TODO(), jid, &whatsmeow.GetProfilePictureParams{Preview: false, IsCommunity: community})
+	if err != nil || ppi == nil || ppi.URL == "" {
+		return nil
+	}
+	client := &http.Client{Timeout: 30 * time.Second}
+	resp, err := client.Get(ppi.URL)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	var b bytes.Buffer
+	if _, err := io.Copy(&b, io.LimitReader(resp.Body, 16<<20)); err != nil {
+		return nil
+	}
+	return b.Bytes()
+}
+
+func (handler *Handler) person_info(jid types.JID) (info_lines, []byte) {
+	var info info_lines
+	jid = handler.lidToPn(jid.ToNonAD(), "info")
+	if jid.Server == types.DefaultUserServer {
+		info.text("Phone", "+"+jid.User)
+	}
+	if contact, err := handler.client.Store.Contacts.GetContact(context.TODO(), jid); err == nil && contact.Found {
+		info.text("Name in your contacts", contact.FullName)
+		if contact.FirstName != contact.FullName {
+			info.text("First name", contact.FirstName)
+		}
+		info.text("Name they give", contact.PushName)
+		info.text("Business name", contact.BusinessName)
+	}
+	users, err := handler.client.GetUserInfo(context.TODO(), []types.JID{jid})
+	if err != nil {
+		info.text("Not known to WhatsApp", err.Error())
+	} else if user, ok := users[jid]; ok {
+		info.text("About", user.Status)
+		if user.VerifiedName != nil && user.VerifiedName.Details != nil {
+			info.text("Verified business name", user.VerifiedName.Details.GetVerifiedName())
+		}
+		if len(user.Devices) > 0 {
+			info.text("Devices", fmt.Sprintf("%d", len(user.Devices)))
+		}
+		if !user.LID.IsEmpty() {
+			info.text("Hidden ID", user.LID.String())
+		}
+		if user.VerifiedName != nil {
+			if business, err := handler.client.GetBusinessProfile(context.TODO(), jid); err == nil && business != nil {
+				categories := []string{}
+				for _, category := range business.Categories {
+					categories = append(categories, category.Name)
+				}
+				info.text("Business categories", strings.Join(categories, ", "))
+				info.text("Address", business.Address)
+				if business.Email != "" {
+					info.add("E-mail", fmt.Sprintf("<a href=\"mailto:%s\">%s</a>", html.EscapeString(business.Email), html.EscapeString(business.Email)))
+				}
+				if website, ok := business.ProfileOptions["website"]; ok && website != "" {
+					info.add("Website", fmt.Sprintf("<a href=\"%s\">%s</a>", html.EscapeString(website), html.EscapeString(website)))
+				}
+			}
+		}
+	} else {
+		info.text("WhatsApp", "not on WhatsApp")
+	}
+	info.add("Chat", fmt.Sprintf("<a href=\"https://wa.me/%s\">wa.me/%s</a>", jid.User, jid.User))
+	return info, handler.info_picture(jid, false)
+}
+
+func (handler *Handler) group_info(jid types.JID) (info_lines, []byte) {
+	var info info_lines
+	group, err := handler.client.GetGroupInfo(context.TODO(), jid)
+	if err != nil || group == nil {
+		info.text("Not to be had", fmt.Sprintf("%v", err))
+		return info, nil
+	}
+	info.text("Name", group.Name)
+	if !group.NameSetBy.IsEmpty() {
+		info.text("Named by", handler.info_name(group.NameSetBy))
+	}
+	if group.Topic != "" && !group.TopicDeleted {
+		info.add("Description", strings.ReplaceAll(html.EscapeString(group.Topic), "\n", "<br>"))
+		if !group.TopicSetBy.IsEmpty() {
+			info.text("Described by", handler.info_name(group.TopicSetBy))
+		}
+		info.when("Described", group.TopicSetAt)
+	}
+	info.when("Created", group.GroupCreated)
+	if !group.OwnerJID.IsEmpty() {
+		info.text("Created by", handler.info_name(group.OwnerJID))
+	}
+	if group.IsParent {
+		info.text("Kind", "community")
+	} else if !group.LinkedParentJID.IsEmpty() {
+		parent := group.LinkedParentJID.String()
+		if community, err := handler.client.GetGroupInfo(context.TODO(), group.LinkedParentJID); err == nil && community != nil && community.Name != "" {
+			parent = community.Name
+		}
+		info.text("In the community", parent)
+	}
+	settings := []string{}
+	if group.IsAnnounce {
+		settings = append(settings, "only admins send messages")
+	}
+	if group.IsLocked {
+		settings = append(settings, "only admins change its info")
+	}
+	if group.IsJoinApprovalRequired {
+		settings = append(settings, "admins approve who joins")
+	}
+	if group.IsEphemeral && group.DisappearingTimer > 0 {
+		settings = append(settings, fmt.Sprintf("messages disappear after %s", time.Duration(group.DisappearingTimer)*time.Second))
+	}
+	if len(settings) > 0 {
+		info.text("Settings", strings.Join(settings, "; "))
+	}
+	// only admins get it; others are told nothing
+	if link, err := handler.client.GetGroupInviteLink(context.TODO(), jid, false); err == nil && link != "" {
+		info.add("Invite link", fmt.Sprintf("<a href=\"%s\">%s</a>", html.EscapeString(link), html.EscapeString(link)))
+	}
+	participants := handler.groupChatParticipantsLidToPn(group.Participants, "info")
+	type member struct {
+		name string
+		rank int
+	}
+	members := []member{}
+	for _, participant := range participants {
+		m := member{name: handler.info_name(participant.JID)}
+		if participant.IsSuperAdmin {
+			m.rank, m.name = 0, m.name+", creator"
+		} else if participant.IsAdmin {
+			m.rank, m.name = 1, m.name+", admin"
+		} else {
+			m.rank = 2
+		}
+		members = append(members, m)
+	}
+	sort.SliceStable(members, func(i, j int) bool {
+		if members[i].rank != members[j].rank {
+			return members[i].rank < members[j].rank
+		}
+		return strings.ToLower(members[i].name) < strings.ToLower(members[j].name)
+	})
+	names := make([]string, len(members))
+	for i, m := range members {
+		names[i] = html.EscapeString(m.name)
+	}
+	count := group.ParticipantCount
+	if count < len(members) {
+		count = len(members)
+	}
+	info.header(fmt.Sprintf("Members (%d)", count))
+	info.add("", strings.Join(names, "<br>"))
+	return info, handler.info_picture(jid, group.IsParent)
+}
+
+/*
+ * Gathers what is known of a contact or a group and passes it to purple, see info_lines.
+ */
+//export gowhatsapp_go_get_info
+func gowhatsapp_go_get_info(account *PurpleAccount, who *C.char) {
+	handler, ok := handlers[account]
+	name := C.GoString(who)
+	if !ok || !handler.client.IsConnected() {
+		purple_show_info(account, name, false, "Not to be had\tthe account is not connected", nil)
+		return
+	}
+	jid, err := parseJID(name)
+	if err != nil {
+		purple_show_info(account, name, false, "Not to be had\t"+html.EscapeString(err.Error()), nil)
+		return
+	}
+	go func() {
+		var info info_lines
+		var picture []byte
+		isGroup := jid.Server == types.GroupServer
+		if isGroup {
+			info, picture = handler.group_info(jid)
+		} else {
+			info, picture = handler.person_info(jid)
+		}
+		purple_show_info(account, name, isGroup, strings.Join(info.lines, "\n"), picture)
+	}()
+}
+
+// passes what is known to purple, see info_lines
+func purple_show_info(account *PurpleAccount, who string, isGroup bool, text string, picture []byte) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_info),
+		remoteJid: C.CString(who),
+		text:      C.CString(text),
+		isGroup:   bool_to_Cchar(isGroup),
+	}
+	if len(picture) > 0 {
+		cmessage.blob = C.CBytes(picture)
+		cmessage.blobsize = C.size_t(len(picture))
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
