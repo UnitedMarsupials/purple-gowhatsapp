@@ -689,7 +689,9 @@ func main() {
 func gowhatsapp_go_in_contacts(account *PurpleAccount, who *C.char) C.int {
 	handler, ok := handlers[account]
 	if !ok {
-		return 1
+		// signing off: none can be told to be a contact, and a later fetch of the contacts moves
+		// one who is
+		return 0
 	}
 	jid, err := parseJID(C.GoString(who))
 	if err != nil {
