@@ -2,6 +2,7 @@
 #include "constants.h"
 #include "libwhatsmeow.h"
 #include "pidgin_edit.h"
+#include <glib/gstdio.h>
 
 /*
  * Forwarding a message, as tdlib-purple does: where to, asked in a list of the buddy list's
@@ -84,7 +85,8 @@ static gint by_label(gconstpointer a, gconstpointer b) {
     return g_utf8_collate(x->label, y->label);
 }
 
-static GPtrArray *destinations(void) {
+// Those of the buddy list, and the chats open; a closed chat of the buddy list only of the source account, which can enter it
+static GPtrArray *destinations(PurpleAccount *source) {
     GPtrArray *list = g_ptr_array_new_with_free_func(destination_free);
     for (PurpleBlistNode *group = purple_blist_get_root(); group != NULL; group = purple_blist_node_get_sibling_next(group)) {
         for (PurpleBlistNode *node = purple_blist_node_get_first_child(group); node != NULL; node = purple_blist_node_get_sibling_next(node)) {
@@ -94,8 +96,8 @@ static GPtrArray *destinations(void) {
                 PurpleConnection *gc = purple_account_get_connection(account);
                 PurplePlugin *prpl = gc != NULL ? purple_connection_get_prpl(gc) : NULL;
                 PurplePluginProtocolInfo *info = prpl != NULL ? PURPLE_PLUGIN_PROTOCOL_INFO(prpl) : NULL;
-                // another protocol's chat only while it is open: it is reachable then
-                if (is_ours(account) && info != NULL && info->get_chat_name != NULL) {
+                // another account's chat only while it is open: it is reachable then
+                if (account == source && is_ours(account) && info != NULL && info->get_chat_name != NULL) {
                     char *name = info->get_chat_name(purple_chat_get_components(chat));
                     add_destination(list, account, TRUE, name, purple_chat_get_name(chat));
                     g_free(name);
@@ -236,7 +238,7 @@ static void forward_request_destroy(gpointer data) {
 }
 
 void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char *id) {
-    GPtrArray *list = destinations();
+    GPtrArray *list = destinations(account);
     if (list->len == 0) {
         g_ptr_array_free(list, TRUE);
         forward_failed(account, chat, "Nowhere to forward the message to: the buddy list is empty.");
@@ -274,18 +276,71 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
         account, NULL, find_chat(account, chat), request);
 }
 
+/*
+ * A file downloaded to be forwarded, by its path, until its transfer ends: then it goes, with its
+ * directory, and a transfer cancelled or failed is told where the forward was asked for.
+ */
+typedef struct {
+    PurpleAccount *account;
+    char *chat;
+    char *label;
+} staged_file;
+
+static GHashTable *staged = NULL;
+
+static void staged_file_free(gpointer data) {
+    staged_file *file = data;
+    g_free(file->chat);
+    g_free(file->label);
+    g_free(file);
+}
+
+static void remove_staged(const char *path) {
+    g_unlink(path);
+    char *directory = g_path_get_dirname(path);
+    g_rmdir(directory);
+    g_free(directory);
+}
+
+static void staged_transfer_ended(PurpleXfer *xfer, gpointer data) {
+    const char *path = purple_xfer_get_local_filename(xfer);
+    staged_file *file = path != NULL && staged != NULL ? g_hash_table_lookup(staged, path) : NULL;
+    if (file == NULL) {
+        return;
+    }
+    if (!GPOINTER_TO_INT(data) && g_list_find(purple_accounts_get_all(), file->account) != NULL) {
+        char *text = g_strdup_printf("The file of the message was not forwarded to %s: its transfer was cancelled or failed.", file->label);
+        forward_failed(file->account, file->chat, text);
+        g_free(text);
+    }
+    remove_staged(path);
+    g_hash_table_remove(staged, path);
+}
+
+void gowhatsapp_forward_init(PurplePlugin *plugin) {
+    void *handle = purple_xfers_get_handle();
+    purple_signal_connect(handle, "file-send-complete", plugin, PURPLE_CALLBACK(staged_transfer_ended), GINT_TO_POINTER(TRUE));
+    purple_signal_connect(handle, "file-send-cancel", plugin, PURPLE_CALLBACK(staged_transfer_ended), GINT_TO_POINTER(FALSE));
+}
+
+// the message's strings are freed by the caller
 void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg) {
     PurpleAccount *to_account = gwamsg->blob;
     if (g_list_find(purple_accounts_get_all(), to_account) != NULL && purple_account_is_connected(to_account)) {
         purple_debug_info(GOWHATSAPP_NAME, "Sending %s to %s.\n", gwamsg->text, gwamsg->senderJid);
+        if (staged == NULL) {
+            staged = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, staged_file_free);
+        }
+        staged_file *file = g_new0(staged_file, 1);
+        file->account = gwamsg->account;
+        file->chat = g_strdup(gwamsg->remoteJid);
+        file->label = g_strdup(gwamsg->name);
+        g_hash_table_replace(staged, g_strdup(gwamsg->text), file);
         serv_send_file(purple_account_get_connection(to_account), gwamsg->senderJid, gwamsg->text);
     } else {
         char *text = g_strdup_printf("The file of the message was not forwarded to %s: the account is not connected", gwamsg->name);
         forward_failed(gwamsg->account, gwamsg->remoteJid, text);
         g_free(text);
+        remove_staged(gwamsg->text);
     }
-    g_free(gwamsg->remoteJid);
-    g_free(gwamsg->senderJid);
-    g_free(gwamsg->name);
-    g_free(gwamsg->text);
 }

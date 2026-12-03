@@ -216,8 +216,9 @@ Put the scrollback back afterwards.
 
 Right-click a message of the test group, one with text, then a photo; pick "Forward...". In the
 dialog, type part of the test group's name, and check the full label of what is left: another
-chat may have the same name. Tick it; type part of the second account's buddy's name, tick that
-too, and press OK.
+chat may have the same name. Tick it; type part of the name of the buddy that is the second
+account, in this WhatsApp account's buddy list (not a buddy of another account in Pidgin), tick
+that too, and press OK.
 
 * Typing narrows the list to the labels with what is typed; the one ticked first stays ticked
   while the list shows only the second. With none ticked, Enter forwards to the one picked.
@@ -237,4 +238,7 @@ one, say), and to a chat of another account that is open.
   file sent, where the protocol takes files from a buddy, under its own name.
 * To a chat, the text goes, and the conversation the message is in says the file was not
   forwarded there: files cannot be sent to chats.
-* A chat of another account that is not open is not offered.
+* A chat of another account that is not open is not offered, whatever its protocol.
+* A location or a contact goes as the text it is shown with.
+* The file is downloaded into `whatsapp-forwarded` in purple's directory, and taken off once its
+  transfer ends; a transfer cancelled, or failed, is told in the conversation the message is in.

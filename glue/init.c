@@ -97,6 +97,7 @@ static gboolean
 libpurple2_plugin_load(PurplePlugin *plugin)
 {
     gowhatsapp_pidgin_edit_init(plugin);
+    gowhatsapp_forward_init(plugin);
     return TRUE;
 }
 

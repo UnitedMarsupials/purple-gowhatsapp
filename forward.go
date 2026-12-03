@@ -209,6 +209,12 @@ func gowhatsapp_go_forward_text(account *PurpleAccount, chat *C.char, id *C.char
 		return nil
 	}
 	text := message_text(&cached_message.Message)
+	// a location or a contact as shown when it came
+	if lm := cached_message.Message.GetLocationMessage(); lm != nil {
+		text = format_location(lm)
+	} else if cm := cached_message.Message.GetContactMessage(); cm != nil {
+		text = format_contact(cm.GetDisplayName(), cm.GetVcard())
+	}
 	file, _ := message_file(&cached_message.Message)
 	*has_file = 0
 	if file != nil {
@@ -273,6 +279,7 @@ func gowhatsapp_go_forward_file(account *PurpleAccount, chat *C.char, id *C.char
 		}
 		path := filepath.Join(directory, name)
 		if err := handler.download_attachment(path, file); err != nil {
+			os.RemoveAll(directory)
 			handler.forward_failed(chat_string, label_string, err.Error())
 			return
 		}
