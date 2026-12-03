@@ -75,3 +75,22 @@ func gowhatsapp_go_block(account *PurpleAccount, who *C.char, block C.int) {
 		}
 	}()
 }
+
+/*
+ * Who sent a message, for its menu in Pidgin's window to block or unblock them, as tdlib-purple's
+ * menu of a message does: their JID, or NULL if the message is ours or not in the cache. The caller
+ * frees it.
+ */
+//export gowhatsapp_go_message_sender
+func gowhatsapp_go_message_sender(account *PurpleAccount, chat *C.char, id *C.char) *C.char {
+	handler, ok := handlers[account]
+	if !ok {
+		return nil
+	}
+	jid, err := parseJID(C.GoString(chat))
+	cached_message := handler.lookup_cached_message_by_id(C.GoString(id))
+	if err != nil || cached_message == nil || cached_message.Source.IsFromMe || cached_message.Chat.ToNonAD() != jid.ToNonAD() {
+		return nil
+	}
+	return C.CString(cached_message.Sender.ToNonAD().String())
+}

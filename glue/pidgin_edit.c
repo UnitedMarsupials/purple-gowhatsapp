@@ -36,6 +36,7 @@ static void (*p_gtk_widget_grab_focus)(GtkWidget *widget);
 static void (*p_gtk_widget_show_all)(GtkWidget *widget);
 static GtkWidget *(*p_gtk_separator_menu_item_new)(void);
 static GtkWidget *(*p_gtk_menu_item_new_with_mnemonic)(const gchar *label);
+static GtkWidget *(*p_gtk_menu_item_new_with_label)(const gchar *label);
 static void (*p_gtk_menu_shell_append)(GtkMenuShell *menu_shell, GtkWidget *child);
 static GtkWidget *(*p_gtk_menu_new)(void);
 static void (*p_gtk_menu_item_set_submenu)(GtkMenuItem *menu_item, GtkWidget *submenu);
@@ -884,6 +885,55 @@ void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, 
 }
 
 /*
+ * A message's sender, blocked or unblocked from its menu, as tdlib-purple has it: through purple's
+ * list of those blocked, which tells WhatsApp (prpl add_deny and rem_deny), so that WhatsApp sends
+ * nothing more of theirs. Only the one is added or removed: purple_privacy_deny(), in the privacy
+ * mode "allow all", would empty the list first. Asking first is left out, as it can be undone.
+ */
+typedef struct {
+    PurpleAccount *account;
+    char *who;
+    gboolean block;
+} block_request;
+
+static void block_request_free(gpointer data, GClosure *closure) {
+    block_request *request = data;
+    g_free(request->who);
+    g_free(request);
+}
+
+static void block_chosen(GtkWidget *item, gpointer data) {
+    block_request *request = data;
+    if (g_list_find(purple_accounts_get_all(), request->account) == NULL) {
+        return;
+    }
+    purple_debug_info(GOWHATSAPP_NAME, "%s %s from a message's menu.\n", request->block ? "Blocking" : "Unblocking", request->who);
+    if (request->block) {
+        purple_privacy_deny_add(request->account, request->who, FALSE);
+    } else {
+        purple_privacy_deny_remove(request->account, request->who, FALSE);
+    }
+}
+
+static void add_block_item(PurpleConversation *conv, GtkWidget *menu, const char *sender) {
+    PurpleAccount *account = purple_conversation_get_account(conv);
+    gboolean blocked = g_slist_find_custom(account->deny, sender, (GCompareFunc)g_strcmp0) != NULL;
+    PurpleBuddy *buddy = purple_find_buddy(account, sender);
+    const char *name = buddy != NULL ? purple_buddy_get_contact_alias(buddy) : sender;
+    char *label = g_strdup_printf(blocked ? "Unblock %s" : "Block %s", name);
+    block_request *request = g_new0(block_request, 1);
+    request->account = account;
+    request->who = g_strdup(sender);
+    request->block = !blocked;
+    // with its label as it is: a name may have underscores, which a mnemonic would take
+    GtkWidget *item = p_gtk_menu_item_new_with_label(label);
+    g_signal_connect_data(item, "activate", G_CALLBACK(block_chosen), request, block_request_free, 0);
+    p_gtk_menu_shell_append((GtkMenuShell *)menu, item);
+    p_gtk_widget_show_all(menu);
+    g_free(label);
+}
+
+/*
  * The menu of a conversation's text, as Pidgin opens it with the right button, gets "Edit
  * Message" on a message of ours that can still be edited.
  */
@@ -911,6 +961,11 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
     if (own != NULL) {
         add_reaction_items(conv, menu, id, own);
         g_free(own);
+    }
+    char *sender = id != NULL ? gowhatsapp_go_message_sender(purple_conversation_get_account(conv), (char *)chat_of(conv), id) : NULL;
+    if (sender != NULL) {
+        add_block_item(conv, menu, sender);
+        g_free(sender);
     }
     if (id != NULL && gowhatsapp_go_deletable(purple_conversation_get_account(conv), (char *)chat_of(conv), id)) {
         edit_request *request = g_new0(edit_request, 1);
@@ -1150,6 +1205,7 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_widget_show_all) &&
         LOOK_UP(self, gtk_separator_menu_item_new) &&
         LOOK_UP(self, gtk_menu_item_new_with_mnemonic) &&
+        LOOK_UP(self, gtk_menu_item_new_with_label) &&
         LOOK_UP(self, gtk_menu_shell_append) &&
         LOOK_UP(self, gtk_imhtml_delete) &&
         LOOK_UP(self, gtk_imhtml_insert_html_at_iter) &&

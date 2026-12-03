@@ -204,3 +204,14 @@ Block a contact from the phone, then unblock them.
 
 * Pidgin's list of those blocked (Tools > Privacy) follows each, without a restart.
 * After a restart, the list is WhatsApp's as it is then.
+
+### B3. Blocking a message's sender
+
+Right-click a message of the second account's in the test group; pick "Block <its name>". Right-click
+it again, and pick "Unblock <its name>".
+
+* No dialog asks first. WhatsApp has them blocked: the phone lists them under blocked contacts,
+  Pidgin's list of those blocked (Tools > Privacy) has them, and their messages stop coming; one
+  request goes out (debug log: `Blocking <jid> from a message's menu`), and no one blocked before
+  is unblocked. Unblocked, they are taken off both lists, and their messages come again.
+* A message of ours has neither item.
