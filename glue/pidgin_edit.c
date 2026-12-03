@@ -648,6 +648,13 @@ static void delete_chosen(GtkWidget *item, gpointer data) {
 }
 
 
+static void forward_chosen_from_menu(GtkWidget *item, gpointer data) {
+    edit_request *request = data;
+    if (g_list_find(purple_get_conversations(), request->conv) != NULL) {
+        gowhatsapp_ask_forward(purple_conversation_get_account(request->conv), chat_of(request->conv), request->id);
+    }
+}
+
 static void edit_chosen(GtkWidget *item, gpointer data) {
     edit_request *request = data;
     if (g_list_find(purple_get_conversations(), request->conv) != NULL) {
@@ -916,6 +923,15 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
     if (own != NULL) {
         add_reaction_items(conv, menu, id, own);
         g_free(own);
+    }
+    if (id != NULL && gowhatsapp_go_forwardable(purple_conversation_get_account(conv), (char *)chat_of(conv), id)) {
+        edit_request *request = g_new0(edit_request, 1);
+        request->conv = conv;
+        request->id = g_strdup(id);
+        GtkWidget *item = p_gtk_menu_item_new_with_mnemonic("_Forward...");
+        g_signal_connect_data(item, "activate", G_CALLBACK(forward_chosen_from_menu), request, edit_request_free, 0);
+        p_gtk_menu_shell_append((GtkMenuShell *)(menu), item);
+        p_gtk_widget_show_all(menu);
     }
     if (id != NULL && gowhatsapp_go_deletable(purple_conversation_get_account(conv), (char *)chat_of(conv), id)) {
         edit_request *request = g_new0(edit_request, 1);

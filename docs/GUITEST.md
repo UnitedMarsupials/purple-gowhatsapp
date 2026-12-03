@@ -209,3 +209,27 @@ test, say 120 lines, so that the window is 100, go back as in H2 past 100 lines.
 * A message read back is reacted to, edited and deleted from its menu as any other.
 
 Put the scrollback back afterwards.
+
+## Forwarding
+
+### F1. Forwarding within WhatsApp
+
+Right-click a message of the test group, one with text, then a photo; pick "Forward...", and in
+the dialog tick the second account's buddy and the test group itself (Ctrl-click for the second),
+then "Forward".
+
+* Each arrives at both, marked "Forwarded" on the phone and in the second account; the photo as a
+  photo, with its caption.
+* The test group shows ours at once, "Forwarded" over it (with the echo setting "on success").
+* A message of ours forwards as well; one cached no more has no "Forward..." item.
+
+### F2. Forwarding to another account
+
+Forward a message with text, then a photo, to a buddy of another account (an XMPP or Telegram
+one, say), and to a chat of another account that is open.
+
+* The buddy gets "Forwarded from <sender>:" and the text, in bold over it; the photo follows as a
+  file sent, where the protocol takes files from a buddy, under its own name.
+* To a chat, the text goes, and the conversation the message is in says the file was not
+  forwarded there: files cannot be sent to chats.
+* A chat of another account that is not open is not offered.

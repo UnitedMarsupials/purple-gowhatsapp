@@ -1,0 +1,292 @@
+package main
+
+/*
+#include <stdlib.h>
+#include "constants.h"
+#include "bridge.h"
+*/
+import "C"
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"os"
+	"path/filepath"
+	"strings"
+	"unsafe"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
+)
+
+/*
+ * Forwarding a message from its menu, as tdlib-purple does: to a chat of this account, as
+ * WhatsApp forwards, marked as forwarded; elsewhere, to another account's buddy or chat, its text
+ * said to be forwarded from its sender, its file sent after it where the account takes files.
+ */
+
+// The message's content as a forward: marked as such, and counted, as the phone app counts forwards of forwards
+func forwarded_copy(message *waE2E.Message) *waE2E.Message {
+	copied := proto.Clone(message).(*waE2E.Message)
+	info := func(old *waE2E.ContextInfo) *waE2E.ContextInfo {
+		score := uint32(1)
+		if old != nil {
+			score = old.GetForwardingScore() + 1
+		}
+		return &waE2E.ContextInfo{IsForwarded: proto.Bool(true), ForwardingScore: proto.Uint32(score)}
+	}
+	content := &waE2E.Message{}
+	switch {
+	case copied.ImageMessage != nil:
+		content.ImageMessage = copied.ImageMessage
+		content.ImageMessage.ContextInfo = info(content.ImageMessage.ContextInfo)
+	case copied.VideoMessage != nil:
+		content.VideoMessage = copied.VideoMessage
+		content.VideoMessage.ContextInfo = info(content.VideoMessage.ContextInfo)
+	case copied.AudioMessage != nil:
+		content.AudioMessage = copied.AudioMessage
+		content.AudioMessage.ContextInfo = info(content.AudioMessage.ContextInfo)
+	case copied.DocumentMessage != nil:
+		content.DocumentMessage = copied.DocumentMessage
+		content.DocumentMessage.ContextInfo = info(content.DocumentMessage.ContextInfo)
+	case copied.StickerMessage != nil:
+		content.StickerMessage = copied.StickerMessage
+		content.StickerMessage.ContextInfo = info(content.StickerMessage.ContextInfo)
+	case copied.LocationMessage != nil:
+		content.LocationMessage = copied.LocationMessage
+		content.LocationMessage.ContextInfo = info(content.LocationMessage.ContextInfo)
+	case copied.ContactMessage != nil:
+		content.ContactMessage = copied.ContactMessage
+		content.ContactMessage.ContextInfo = info(content.ContactMessage.ContextInfo)
+	case copied.ExtendedTextMessage != nil:
+		content.ExtendedTextMessage = copied.ExtendedTextMessage
+		content.ExtendedTextMessage.ContextInfo = info(content.ExtendedTextMessage.ContextInfo)
+	case copied.Conversation != nil:
+		content.ExtendedTextMessage = &waE2E.ExtendedTextMessage{Text: copied.Conversation, ContextInfo: info(nil)}
+	default:
+		return nil
+	}
+	return content
+}
+
+// The file a message has, to download, and its name
+func message_file(message *waE2E.Message) (whatsmeow.DownloadableMessage, string) {
+	switch {
+	case message.ImageMessage != nil:
+		return message.ImageMessage, "image" + extension_of(message.ImageMessage.GetMimetype(), ".jpg")
+	case message.VideoMessage != nil:
+		return message.VideoMessage, "video" + extension_of(message.VideoMessage.GetMimetype(), ".mp4")
+	case message.AudioMessage != nil:
+		return message.AudioMessage, "audio" + extension_of(message.AudioMessage.GetMimetype(), ".ogg")
+	case message.DocumentMessage != nil:
+		name := filepath.Base(message.DocumentMessage.GetFileName())
+		if name == "" || name == "." || name == "/" {
+			name = "document" + extension_of(message.DocumentMessage.GetMimetype(), "")
+		}
+		return message.DocumentMessage, name
+	case message.StickerMessage != nil:
+		return message.StickerMessage, "sticker.webp"
+	}
+	return nil, ""
+}
+
+func extension_of(mimetype string, fallback string) string {
+	switch strings.SplitN(mimetype, ";", 2)[0] {
+	case "image/jpeg":
+		return ".jpg"
+	case "image/png":
+		return ".png"
+	case "image/webp":
+		return ".webp"
+	case "video/mp4":
+		return ".mp4"
+	case "audio/ogg":
+		return ".ogg"
+	case "audio/mpeg":
+		return ".mp3"
+	case "application/pdf":
+		return ".pdf"
+	}
+	return fallback
+}
+
+// What can be forwarded: a message of the chat, with text or a file, or a location or contact
+func (handler *Handler) forwardable(chat string, id string) *CachedMessage {
+	jid, err := parseJID(chat)
+	cached_message := handler.lookup_cached_message_by_id(id)
+	if err != nil || cached_message == nil || cached_message.Chat.ToNonAD() != jid.ToNonAD() || forwarded_copy(&cached_message.Message) == nil {
+		return nil
+	}
+	return cached_message
+}
+
+func (handler *Handler) forward_failed(chat string, to string, reason string) {
+	jid, _ := parseJID(chat)
+	purple_display_system_message(handler.account, jid.ToNonAD().String(), jid.Server == types.GroupServer, html.EscapeString(fmt.Sprintf("The message was not forwarded to %s: %s", to, reason)))
+}
+
+// The message forwarded to a chat of this account, as the phone app forwards
+func (handler *Handler) forward(chat string, id string, to string, label string) {
+	cached_message := handler.forwardable(chat, id)
+	recipient, err := parseJID(to)
+	if cached_message == nil || err != nil {
+		handler.forward_failed(chat, label, "no such message or chat")
+		return
+	}
+	content := forwarded_copy(&cached_message.Message)
+	handler.log.Infof("Forwarding message %s to %s.", id, recipient.String())
+	response, err := handler.client.SendMessage(context.Background(), recipient, content)
+	if err != nil {
+		handler.forward_failed(chat, label, err.Error())
+		return
+	}
+	isGroup := recipient.Server == types.GroupServer
+	handler.add_to_cache(content, response.ID, recipient, response.Sender, types.MessageSource{Chat: recipient, Sender: response.Sender, IsFromMe: true, IsGroup: isGroup}, response.Timestamp)
+	// this device gets no echo of what it sends
+	setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
+	if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) {
+		shown := "<i>Forwarded</i>"
+		if _, name := message_file(&cached_message.Message); name != "" {
+			shown += "<br><i>" + html.EscapeString(name) + "</i>"
+		}
+		if text := message_text(&cached_message.Message); text != "" {
+			shown += "<br>" + escape_text(text)
+		}
+		purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, response.Timestamp, shown, &response.ID)
+	}
+}
+
+// Who sent the message, by name: ourselves by the name we go by
+func (handler *Handler) sender_display_name(cached_message *CachedMessage) string {
+	if cached_message.Source.IsFromMe {
+		if handler.client.Store.PushName != "" {
+			return handler.client.Store.PushName
+		}
+		return cached_message.Sender.User
+	}
+	who := C.CString(cached_message.Sender.ToNonAD().String())
+	defer C.free(unsafe.Pointer(who))
+	if name := gowhatsapp_go_get_display_name(handler.account, who); name != nil {
+		defer C.free(unsafe.Pointer(name))
+		return C.GoString(name)
+	}
+	return cached_message.Sender.User
+}
+
+//export gowhatsapp_go_forwardable
+func gowhatsapp_go_forwardable(account *PurpleAccount, chat *C.char, id *C.char) C.int {
+	handler, ok := handlers[account]
+	if !ok || handler.forwardable(C.GoString(chat), C.GoString(id)) == nil {
+		return 0
+	}
+	return 1
+}
+
+//export gowhatsapp_go_forward
+func gowhatsapp_go_forward(account *PurpleAccount, chat *C.char, id *C.char, to *C.char, label *C.char) {
+	handler, ok := handlers[account]
+	if !ok {
+		return
+	}
+	go handler.forward(C.GoString(chat), C.GoString(id), C.GoString(to), C.GoString(label))
+}
+
+/*
+ * The message as forwarded elsewhere, in HTML: from whom, and its text; NULL if it has neither text
+ * nor a file. Whether it has a file is said.
+ */
+//export gowhatsapp_go_forward_text
+func gowhatsapp_go_forward_text(account *PurpleAccount, chat *C.char, id *C.char, has_file *C.int) *C.char {
+	handler, ok := handlers[account]
+	if !ok {
+		return nil
+	}
+	cached_message := handler.forwardable(C.GoString(chat), C.GoString(id))
+	if cached_message == nil {
+		return nil
+	}
+	text := message_text(&cached_message.Message)
+	file, _ := message_file(&cached_message.Message)
+	*has_file = 0
+	if file != nil {
+		*has_file = 1
+		if cached_message.Source.IsFromMe && text == cached_message.Message.GetConversation() {
+			// sent from here, cached with the file's name for its text
+			text = ""
+			if caption := message_caption(&cached_message.Message); caption != "" {
+				text = caption
+			}
+		}
+	}
+	if text == "" && file == nil {
+		return nil
+	}
+	html := "<b>Forwarded from " + html.EscapeString(handler.sender_display_name(cached_message)) + ":</b>"
+	if text != "" {
+		html += "<br>" + escape_text(text)
+	}
+	return C.CString(html)
+}
+
+func message_caption(message *waE2E.Message) string {
+	switch {
+	case message.ImageMessage != nil:
+		return message.ImageMessage.GetCaption()
+	case message.VideoMessage != nil:
+		return message.VideoMessage.GetCaption()
+	case message.DocumentMessage != nil:
+		return message.DocumentMessage.GetCaption()
+	}
+	return ""
+}
+
+/*
+ * The message's file, downloaded into a directory of its own in purple's, under its own name, for
+ * libpurple to send to another account's buddy: handed to the main thread once it is there.
+ */
+//export gowhatsapp_go_forward_file
+func gowhatsapp_go_forward_file(account *PurpleAccount, chat *C.char, id *C.char, user_dir *C.char, to_account *PurpleAccount, to *C.char, label *C.char) {
+	handler, ok := handlers[account]
+	if !ok {
+		return
+	}
+	chat_string, id_string, dir, to_string, label_string := C.GoString(chat), C.GoString(id), C.GoString(user_dir), C.GoString(to), C.GoString(label)
+	go func() {
+		cached_message := handler.forwardable(chat_string, id_string)
+		var file whatsmeow.DownloadableMessage
+		name := ""
+		if cached_message != nil {
+			file, name = message_file(&cached_message.Message)
+		}
+		if file == nil {
+			handler.forward_failed(chat_string, label_string, "its file is gone")
+			return
+		}
+		os.MkdirAll(filepath.Join(dir, "whatsapp-forwarded"), 0700)
+		directory, err := os.MkdirTemp(filepath.Join(dir, "whatsapp-forwarded"), "")
+		if err != nil {
+			handler.forward_failed(chat_string, label_string, err.Error())
+			return
+		}
+		path := filepath.Join(directory, name)
+		if err := handler.download_attachment(path, file); err != nil {
+			handler.forward_failed(chat_string, label_string, err.Error())
+			return
+		}
+		jid, _ := parseJID(chat_string)
+		cmessage := C.struct_gowhatsapp_message{
+			account:   handler.account,
+			msgtype:   C.char(C.gowhatsapp_message_type_forward_file),
+			remoteJid: C.CString(jid.ToNonAD().String()),
+			senderJid: C.CString(to_string),
+			name:      C.CString(label_string),
+			text:      C.CString(path),
+			isGroup:   bool_to_Cchar(jid.Server == types.GroupServer),
+			blob:      unsafe.Pointer(to_account),
+		}
+		C.gowhatsapp_process_message_bridge(cmessage)
+	}()
+}

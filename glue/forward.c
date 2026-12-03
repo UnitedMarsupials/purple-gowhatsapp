@@ -1,0 +1,256 @@
+#include "gowhatsapp.h"
+#include "constants.h"
+#include "libwhatsmeow.h"
+
+/*
+ * Forwarding a message, as tdlib-purple does: where to, asked in a list of the buddy list's
+ * buddies and chats of every connected account, and the chats open, several to be ticked. To a
+ * chat of this account, WhatsApp forwards it (forward.go); elsewhere, its text is sent said to be
+ * forwarded from its sender, and its file after it, where the account takes files from a buddy.
+ */
+
+typedef struct {
+    char *account_name;
+    char *protocol_id;
+    gboolean is_chat;
+    char *name;
+    char *label;
+} destination;
+
+typedef struct {
+    PurpleAccount *account;
+    char *chat;
+    char *id;
+    GPtrArray *destinations;
+} forward_request;
+
+static void destination_free(gpointer data) {
+    destination *to = data;
+    g_free(to->account_name);
+    g_free(to->protocol_id);
+    g_free(to->name);
+    g_free(to->label);
+    g_free(to);
+}
+
+static void forward_request_free(forward_request *request) {
+    g_free(request->chat);
+    g_free(request->id);
+    g_ptr_array_free(request->destinations, TRUE);
+    g_free(request);
+}
+
+static void add_destination(GPtrArray *list, PurpleAccount *account, gboolean is_chat, const char *name, const char *alias) {
+    if (account == NULL || !purple_account_is_connected(account) || name == NULL || *name == '\0') {
+        return;
+    }
+    for (guint i = 0; i < list->len; i++) {
+        destination *to = g_ptr_array_index(list, i);
+        if (to->is_chat == is_chat && purple_strequal(to->name, name) && purple_strequal(to->account_name, purple_account_get_username(account)) &&
+            purple_strequal(to->protocol_id, purple_account_get_protocol_id(account))) {
+            return;
+        }
+    }
+    destination *to = g_new0(destination, 1);
+    to->account_name = g_strdup(purple_account_get_username(account));
+    to->protocol_id = g_strdup(purple_account_get_protocol_id(account));
+    to->is_chat = is_chat;
+    to->name = g_strdup(name);
+    to->label = g_strdup_printf("%s (%s)", alias != NULL && *alias != '\0' ? alias : name, to->account_name);
+    g_ptr_array_add(list, to);
+}
+
+static gboolean is_ours(PurpleAccount *account) {
+    return purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID);
+}
+
+// Labels alike, as two buddies of one alias, told apart by the names, then by the protocols: purple's list tells its items by their labels
+static void make_labels_unique(GPtrArray *list, gboolean by_name) {
+    for (guint i = 0; i < list->len; i++) {
+        destination *to = g_ptr_array_index(list, i);
+        gboolean alike = FALSE;
+        for (guint j = 0; j < list->len && !alike; j++) {
+            alike = j != i && purple_strequal(((destination *)g_ptr_array_index(list, j))->label, to->label);
+        }
+        if (alike) {
+            to->label = g_strdup_printf("%s [%s]", to->label, by_name ? to->name : to->protocol_id);
+        }
+    }
+}
+
+static gint by_label(gconstpointer a, gconstpointer b) {
+    const destination *x = *(destination **)a, *y = *(destination **)b;
+    return g_utf8_collate(x->label, y->label);
+}
+
+static GPtrArray *destinations(void) {
+    GPtrArray *list = g_ptr_array_new_with_free_func(destination_free);
+    for (PurpleBlistNode *group = purple_blist_get_root(); group != NULL; group = purple_blist_node_get_sibling_next(group)) {
+        for (PurpleBlistNode *node = purple_blist_node_get_first_child(group); node != NULL; node = purple_blist_node_get_sibling_next(node)) {
+            if (PURPLE_BLIST_NODE_IS_CHAT(node)) {
+                PurpleChat *chat = PURPLE_CHAT(node);
+                PurpleAccount *account = purple_chat_get_account(chat);
+                PurpleConnection *gc = purple_account_get_connection(account);
+                PurplePlugin *prpl = gc != NULL ? purple_connection_get_prpl(gc) : NULL;
+                PurplePluginProtocolInfo *info = prpl != NULL ? PURPLE_PLUGIN_PROTOCOL_INFO(prpl) : NULL;
+                // another protocol's chat only while it is open: it is reachable then
+                if (is_ours(account) && info != NULL && info->get_chat_name != NULL) {
+                    char *name = info->get_chat_name(purple_chat_get_components(chat));
+                    add_destination(list, account, TRUE, name, purple_chat_get_name(chat));
+                    g_free(name);
+                }
+            } else if (PURPLE_BLIST_NODE_IS_CONTACT(node)) {
+                for (PurpleBlistNode *child = purple_blist_node_get_first_child(node); child != NULL; child = purple_blist_node_get_sibling_next(child)) {
+                    if (PURPLE_BLIST_NODE_IS_BUDDY(child)) {
+                        PurpleBuddy *buddy = PURPLE_BUDDY(child);
+                        add_destination(list, purple_buddy_get_account(buddy), FALSE, purple_buddy_get_name(buddy), purple_buddy_get_alias(buddy));
+                    }
+                }
+            }
+        }
+    }
+    for (GList *c = purple_get_chats(); c != NULL; c = c->next) {
+        PurpleConversation *conv = c->data;
+        add_destination(list, purple_conversation_get_account(conv), TRUE, purple_conversation_get_name(conv), purple_conversation_get_title(conv));
+    }
+    make_labels_unique(list, TRUE);
+    make_labels_unique(list, FALSE);
+    g_ptr_array_sort(list, by_label);
+    return list;
+}
+
+static PurpleConversation *find_chat(PurpleAccount *account, const char *chat) {
+    PurpleConversation *conv = purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, chat, account);
+    return conv != NULL ? conv : purple_find_conversation_with_account(PURPLE_CONV_TYPE_IM, chat, account);
+}
+
+// Said in the conversation the message is in, if open; in the debug log either way
+static void forward_failed(PurpleAccount *account, const char *chat, const char *text) {
+    purple_debug_warning(GOWHATSAPP_NAME, "%s\n", text);
+    PurpleConversation *conv = find_chat(account, chat);
+    if (conv != NULL) {
+        char *html = g_markup_escape_text(text, -1);
+        purple_conversation_write(conv, NULL, html, PURPLE_MESSAGE_ERROR | PURPLE_MESSAGE_NO_LOG, time(NULL));
+        g_free(html);
+    }
+}
+
+// Whether the account's protocol can send the buddy a file
+static gboolean can_send_file(PurpleAccount *account, const char *who) {
+    PurpleConnection *gc = purple_account_get_connection(account);
+    PurplePlugin *prpl = gc != NULL ? purple_connection_get_prpl(gc) : NULL;
+    PurplePluginProtocolInfo *info = prpl != NULL ? PURPLE_PLUGIN_PROTOCOL_INFO(prpl) : NULL;
+    return info != NULL && info->send_file != NULL && (info->can_receive_file == NULL || info->can_receive_file(gc, who));
+}
+
+static void forward_elsewhere(forward_request *request, const destination *to) {
+    char *reason = NULL;
+    int has_file = 0;
+    PurpleAccount *account = purple_accounts_find(to->account_name, to->protocol_id);
+    char *html = gowhatsapp_go_forward_text(request->account, request->chat, request->id, &has_file);
+    PurpleConversation *conv = NULL;
+    if (account == NULL || !purple_account_is_connected(account)) {
+        reason = "the account is not connected";
+    } else if (html == NULL) {
+        reason = "it has neither text nor a file";
+    } else {
+        conv = purple_find_conversation_with_account(to->is_chat ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, to->name, account);
+        if (conv == NULL && !to->is_chat) {
+            conv = purple_conversation_new(PURPLE_CONV_TYPE_IM, account, to->name);
+        }
+        if (conv == NULL) {
+            reason = "the chat is no longer open";
+        }
+    }
+    if (reason != NULL) {
+        char *text = g_strdup_printf("The message was not forwarded to %s: %s", to->label, reason);
+        forward_failed(request->account, request->chat, text);
+        g_free(text);
+        g_free(html);
+        return;
+    }
+    purple_debug_info(GOWHATSAPP_NAME, "Forwarding message %s to %s of %s.\n", request->id, to->name, to->account_name);
+    if (to->is_chat) {
+        purple_conv_chat_send(PURPLE_CONV_CHAT(conv), html);
+    } else {
+        purple_conv_im_send(PURPLE_CONV_IM(conv), html);
+    }
+    g_free(html);
+    if (!has_file) {
+        return;
+    }
+    if (to->is_chat || !can_send_file(account, to->name)) {
+        char *text = g_strdup_printf("The file of the message was not forwarded to %s: files cannot be sent there.", to->label);
+        forward_failed(request->account, request->chat, text);
+        g_free(text);
+        return;
+    }
+    gowhatsapp_go_forward_file(request->account, request->chat, request->id, (char *)purple_user_dir(), account, to->name, to->label);
+}
+
+static void forward_chosen(void *data, PurpleRequestFields *fields) {
+    forward_request *request = data;
+    PurpleRequestField *field = purple_request_fields_get_field(fields, "to");
+    if (g_list_find(purple_accounts_get_all(), request->account) != NULL && purple_account_is_connected(request->account) && field != NULL) {
+        for (GList *selected = purple_request_field_list_get_selected(field); selected != NULL; selected = selected->next) {
+            const destination *to = purple_request_field_list_get_data(field, selected->data);
+            if (to == NULL) {
+                continue;
+            }
+            if (g_ascii_strcasecmp(to->account_name, purple_account_get_username(request->account)) == 0 && purple_strequal(to->protocol_id, GOWHATSAPP_PRPL_ID)) {
+                gowhatsapp_go_forward(request->account, request->chat, request->id, to->name, to->label);
+            } else {
+                forward_elsewhere(request, to);
+            }
+        }
+    }
+    forward_request_free(request);
+}
+
+static void forward_cancelled(void *data, PurpleRequestFields *fields) {
+    forward_request_free(data);
+}
+
+void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char *id) {
+    GPtrArray *list = destinations();
+    if (list->len == 0) {
+        g_ptr_array_free(list, TRUE);
+        forward_failed(account, chat, "Nowhere to forward the message to: the buddy list is empty.");
+        return;
+    }
+    forward_request *request = g_new0(forward_request, 1);
+    request->account = account;
+    request->chat = g_strdup(chat);
+    request->id = g_strdup(id);
+    request->destinations = list;
+    PurpleRequestFields *fields = purple_request_fields_new();
+    PurpleRequestFieldGroup *group = purple_request_field_group_new(NULL);
+    PurpleRequestField *field = purple_request_field_list_new("to", "To");
+    purple_request_field_list_set_multi_select(field, TRUE);
+    for (guint i = 0; i < list->len; i++) {
+        destination *to = g_ptr_array_index(list, i);
+        purple_request_field_list_add(field, to->label, to);
+    }
+    purple_request_field_group_add_field(group, field);
+    purple_request_fields_add_group(fields, group);
+    purple_request_fields(purple_connections_get_handle(), "Forward the message", "To whom, or to which chats?",
+        "Pick several with Ctrl to forward it to each.", fields,
+        "_Forward", G_CALLBACK(forward_chosen), "_Cancel", G_CALLBACK(forward_cancelled),
+        account, NULL, find_chat(account, chat), request);
+}
+
+void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg) {
+    PurpleAccount *to_account = gwamsg->blob;
+    if (g_list_find(purple_accounts_get_all(), to_account) != NULL && purple_account_is_connected(to_account)) {
+        purple_debug_info(GOWHATSAPP_NAME, "Sending %s to %s.\n", gwamsg->text, gwamsg->senderJid);
+        serv_send_file(purple_account_get_connection(to_account), gwamsg->senderJid, gwamsg->text);
+    } else {
+        char *text = g_strdup_printf("The file of the message was not forwarded to %s: the account is not connected", gwamsg->name);
+        forward_failed(gwamsg->account, gwamsg->remoteJid, text);
+        g_free(text);
+    }
+    g_free(gwamsg->remoteJid);
+    g_free(gwamsg->senderJid);
+    g_free(gwamsg->name);
+    g_free(gwamsg->text);
+}
