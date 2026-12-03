@@ -153,11 +153,13 @@ static GPtrArray *destinations(PurpleAccount *source) {
         PurpleConversation *conv = c->data;
         add_destination(list, purple_conversation_get_account(conv), TRUE, purple_conversation_get_name(conv), purple_conversation_get_title(conv));
     }
-    // the source account's are its own, others' are named after their accounts
+    // the source account's are its own, others' are named after their protocols and accounts
     for (guint i = 0; i < list->len; i++) {
         destination *to = g_ptr_array_index(list, i);
         if (!purple_strequal(to->account_name, purple_account_get_username(source)) || !purple_strequal(to->protocol_id, purple_account_get_protocol_id(source))) {
-            char *label = g_strdup_printf("%s (%s)", to->label, to->account_name);
+            PurplePlugin *prpl = purple_find_prpl(to->protocol_id);
+            const char *protocol = prpl != NULL ? purple_plugin_get_name(prpl) : NULL;
+            char *label = protocol != NULL ? g_strdup_printf("%s (%s: %s)", to->label, protocol, to->account_name) : g_strdup_printf("%s (%s)", to->label, to->account_name);
             g_free(to->label);
             to->label = label;
         }
@@ -408,14 +410,19 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
     // Pidgin's dialog searches the list; elsewhere, the list is as libpurple shows it
     const char **labels = g_new0(const char *, list->len + 1);
     const char **details = g_new0(const char *, list->len + 1);
+    PurpleAccount **accounts = g_new0(PurpleAccount *, list->len + 1);
     for (guint i = 0; i < list->len; i++) {
-        labels[i] = ((destination *)g_ptr_array_index(list, i))->label;
-        details[i] = ((destination *)g_ptr_array_index(list, i))->details;
+        destination *to = g_ptr_array_index(list, i);
+        labels[i] = to->label;
+        details[i] = to->details;
+        // for its protocol's icon
+        accounts[i] = purple_accounts_find(to->account_name, to->protocol_id);
     }
     gboolean asked = gowhatsapp_pidgin_choose_from_list("Forward the message", "To whom, or to which chats? Tick several to forward it to each.",
-        labels, details, list->len, forward_picked, request, forward_request_destroy);
+        labels, details, accounts, list->len, forward_picked, request, forward_request_destroy);
     g_free(labels);
     g_free(details);
+    g_free(accounts);
     if (asked) {
         return;
     }

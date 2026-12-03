@@ -8,6 +8,7 @@
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 #include <gtkconv.h>
 #include <gtkimhtml.h>
+#include <gtkutils.h>
 #include <gdk/gdkkeysyms.h>
 G_GNUC_END_IGNORE_DEPRECATIONS
 
@@ -98,6 +99,11 @@ static void (*p_gtk_container_add)(GtkContainer *container, GtkWidget *widget);
 static void (*p_gtk_box_pack_start)(GtkBox *box, GtkWidget *child, gboolean expand, gboolean fill, guint padding);
 static GtkWidget *(*p_gtk_label_new)(const gchar *str);
 static void (*p_gtk_widget_destroy)(GtkWidget *widget);
+// the protocols' icons in the list, if these are found too
+static gboolean chooser_icons = FALSE;
+static GdkPixbuf *(*p_pidgin_create_prpl_icon)(PurpleAccount *account, PidginPrplIconSize size);
+static GType (*p_gdk_pixbuf_get_type)(void);
+static GtkCellRenderer *(*p_gtk_cell_renderer_pixbuf_new)(void);
 
 #define LOOK_UP(module, name) g_module_symbol(module, #name, (gpointer *)&p_##name)
 
@@ -1982,6 +1988,10 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_box_pack_start) &&
         LOOK_UP(self, gtk_label_new) &&
         LOOK_UP(self, gtk_widget_destroy);
+    chooser_icons = chooser_available &&
+        LOOK_UP(self, pidgin_create_prpl_icon) &&
+        LOOK_UP(self, gdk_pixbuf_get_type) &&
+        LOOK_UP(self, gtk_cell_renderer_pixbuf_new);
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
@@ -2005,7 +2015,7 @@ void gowhatsapp_pidgin_edit_uninit(void) {
 }
 
 // the label as shown is its markup, with any details on a line of their own, in grey
-enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP };
+enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON };
 
 typedef struct {
     GtkListStore *store;
@@ -2112,7 +2122,7 @@ static void list_chooser_free(gpointer data) {
     g_free(chooser);
 }
 
-gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
     if (!chooser_available) {
         return FALSE;
     }
@@ -2126,14 +2136,18 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     // let go with the dialog
     g_object_set_data_full(G_OBJECT(dialog), "gowhatsapp-chooser", chooser, list_chooser_free);
     // kept with the chooser, for the ticks of the items not shown
-    chooser->store = p_gtk_list_store_new(4, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING);
+    chooser->store = p_gtk_list_store_new(5, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING, chooser_icons ? p_gdk_pixbuf_get_type() : G_TYPE_OBJECT);
     for (guint i = 0; i < count; i++) {
         GtkTreeIter iter;
         char *label = g_markup_escape_text(labels[i], -1);
         char *more = details != NULL && details[i] != NULL ? g_markup_escape_text(details[i], -1) : NULL;
         char *markup = more != NULL ? g_strdup_printf("%s\n<small><span foreground=\"#888888\">%s</span></small>", label, more) : g_strdup(label);
         p_gtk_list_store_append(chooser->store, &iter);
-        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, -1);
+        GdkPixbuf *icon = chooser_icons && accounts != NULL && accounts[i] != NULL ? p_pidgin_create_prpl_icon(accounts[i], PIDGIN_PRPL_ICON_SMALL) : NULL;
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, COLUMN_ICON, icon, -1);
+        if (icon != NULL) {
+            g_object_unref(icon);
+        }
         g_free(markup);
         g_free(more);
         g_free(label);
@@ -2146,6 +2160,9 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     GtkCellRenderer *toggle = p_gtk_cell_renderer_toggle_new();
     g_signal_connect(toggle, "toggled", G_CALLBACK(list_item_toggled), chooser);
     p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", toggle, "active", COLUMN_TICKED, NULL));
+    if (chooser_icons) {
+        p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_pixbuf_new(), "pixbuf", COLUMN_ICON, NULL));
+    }
     p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_text_new(), "markup", COLUMN_MARKUP, NULL));
     g_signal_connect(chooser->view, "row-activated", G_CALLBACK(list_item_activated), dialog);
     chooser->entry = p_gtk_entry_new();
@@ -2196,7 +2213,7 @@ void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, 
 void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep) {
 }
 
-gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
     return FALSE;
 }
 
