@@ -266,5 +266,7 @@ one, say), and to a chat of another account that is open.
   in. A closed chat of IRC or XMPP says under it "Not joined: forwarding joins the room";
   forwarded to, the room is joined, and stays so.
 * A location or a contact goes as the text it is shown with.
-* The file is downloaded into `whatsapp-forwarded` in purple's directory, and taken off once its
-  transfer ends; a transfer cancelled, or failed, is told in the conversation the message is in.
+* The file is downloaded into `whatsapp-forwarded` in purple's directory. Once sent, it stays ten
+  minutes more (tdlib reads it again for the message after the upload ends: the photo must arrive
+  in the Telegram group), then goes, or at once when the plug-in is unloaded. A transfer cancelled,
+  or failed, takes it off at once and is told in the conversation the message is in.
