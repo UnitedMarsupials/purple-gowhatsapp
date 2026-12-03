@@ -244,7 +244,8 @@ typedef struct {
     PurpleAccount *account; // the chat's
     char *name;
     char *label;
-    guint timeout;
+    guint timeout; // the minute for entering, then the moment after for sending
+    gboolean entered;
 } entering_chat;
 
 static GList *entering = NULL;
@@ -316,22 +317,40 @@ static gboolean is_chat_named(PurpleAccount *account, const char *name, const ch
     return same;
 }
 
+// Sends a forward to the chat entered, once the protocol is done setting it up
+static gboolean send_entered(gpointer data) {
+    entering_chat *forward = data;
+    forward->timeout = 0;
+    entering = g_list_remove(entering, forward);
+    PurpleConversation *conv = purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, forward->name, forward->account);
+    if (conv == NULL || purple_conv_chat_has_left(PURPLE_CONV_CHAT(conv))) {
+        entering_timed_out(forward); // told as failed, and freed
+        return FALSE;
+    }
+    if (g_list_find(purple_accounts_get_all(), forward->source) != NULL) {
+        send_elsewhere(forward->source, forward->chat, forward->id, forward->account, conv, forward->label);
+    }
+    entering_chat_free(forward);
+    return FALSE;
+}
+
 /*
  * Each forward waiting for this chat, by its name, is sent there; a chat joined by other means
  * is taken for none, and the forwards waiting for another chat are left to their timeouts.
+ * "chat-joined" comes from serv_got_joined_chat, before the protocol has finished with the
+ * conversation, which may not take a message yet: the sending waits for the moment after.
  */
 static void chat_joined(PurpleConversation *conv, gpointer data) {
     PurpleAccount *account = purple_conversation_get_account(conv);
     const char *name = purple_conversation_get_name(conv);
-    for (GList *e = entering; e != NULL;) {
+    for (GList *e = entering; e != NULL; e = e->next) {
         entering_chat *forward = e->data;
-        e = e->next;
-        if (forward->account == account && is_chat_named(account, name, forward->name)) {
-            entering = g_list_remove(entering, forward);
-            if (g_list_find(purple_accounts_get_all(), forward->source) != NULL) {
-                send_elsewhere(forward->source, forward->chat, forward->id, account, conv, forward->label);
-            }
-            entering_chat_free(forward);
+        if (!forward->entered && forward->account == account && is_chat_named(account, name, forward->name)) {
+            forward->entered = TRUE;
+            purple_timeout_remove(forward->timeout);
+            g_free(forward->name);
+            forward->name = g_strdup(name);
+            forward->timeout = purple_timeout_add(0, send_entered, forward);
         }
     }
 }
