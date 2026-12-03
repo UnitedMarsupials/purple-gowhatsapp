@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"unicode/utf8"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 )
@@ -59,8 +60,10 @@ func (handler *Handler) contact_link(display_name string, vcard string, id strin
 	if name == "" {
 		name = "contact"
 	}
-	// one file per contact in the message, the same message saving to the same file again
-	file_name := sanitize_file_name(fmt.Sprintf("%s %s-%d.vcf", name, id, index))
+	// one file per contact in the message, the same message saving to the same file again; the name
+	// cut short, at a whole character, for the file's name to stay within 255 bytes
+	suffix := sanitize_file_name(fmt.Sprintf(" %s-%d.vcf", id, index))
+	file_name := truncate_utf8(sanitize_file_name(name), 255-len(suffix)) + suffix
 	path := filepath.Join(directory, file_name)
 	if err := os.WriteFile(path, []byte(vcard), 0600); err != nil {
 		handler.log.Warnf("Cannot save the vCard of %s: %v", name, err)
@@ -78,4 +81,18 @@ func location_link(lm *waE2E.LocationMessage) string {
 	}
 	coordinates := fmt.Sprintf("%.6f, %.6f", lm.GetDegreesLatitude(), lm.GetDegreesLongitude())
 	return fmt.Sprintf(`<br><a href="%s">%s</a>`, html.EscapeString(link_target(uri)), coordinates)
+}
+
+// The text cut to at most so many bytes, at a whole UTF-8 character
+func truncate_utf8(text string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(text) <= limit {
+		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
 }
