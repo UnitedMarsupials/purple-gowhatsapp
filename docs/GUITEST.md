@@ -155,3 +155,17 @@ Point at a reaction under a group's message.
 React to a message, then have it edited (as in E1).
 
 * The edit is written over the text; the line of reactions stays under it.
+
+### R6. Reactions across a restart
+
+React to a message (as in R2), have the other account react to it too, and restart Pidgin.
+
+* The reactions are written to `<account>-reactions.json` in purple's directory as the account
+  goes offline, and read back as it comes on: log `Loaded the reactions to <n> messages.`
+* A reaction coming after the restart joins those before: the line shows them all, counts
+  included, and ours stays bold, not taken for a new one.
+* With the history of the logs (H1), the message written from them has its line of reactions
+  under it as it opens.
+
+Since: reactions were kept only while connected; after a restart a message's line had only those
+come since.
