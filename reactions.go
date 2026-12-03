@@ -7,17 +7,21 @@ import "C"
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow/types"
 )
 
 /*
  * The reactions to a message, one per member at most, as WhatsApp has them, in the order given.
- * Kept as they come while connected: WhatsApp tells of each reaction, not of all a message has.
+ * Kept as they come while connected, and across restarts in a file next to the message cache:
+ * WhatsApp tells of each reaction, not of all a message has.
  */
 type given_reaction struct {
 	sender types.JID
@@ -27,7 +31,11 @@ type given_reaction struct {
 type reaction_store struct {
 	mutex     sync.Mutex
 	reactions map[types.MessageID][]given_reaction
+	changed   map[types.MessageID]time.Time // when each message's reactions last changed
 }
+
+// the messages whose reactions are kept, those changed last
+const reactions_kept = 5000
 
 var reactions_by_account = struct {
 	sync.Mutex
@@ -39,7 +47,7 @@ func (handler *Handler) reaction_store() *reaction_store {
 	defer reactions_by_account.Unlock()
 	store, ok := reactions_by_account.stores[handler.account]
 	if !ok {
-		store = &reaction_store{reactions: map[types.MessageID][]given_reaction{}}
+		store = &reaction_store{reactions: map[types.MessageID][]given_reaction{}, changed: map[types.MessageID]time.Time{}}
 		reactions_by_account.stores[handler.account] = store
 	}
 	return store
@@ -72,7 +80,13 @@ func (handler *Handler) note_reaction(chat types.JID, isGroup bool, sender types
 	if emoji != "" {
 		kept = append(kept, given_reaction{sender: sender, emoji: emoji})
 	}
-	store.reactions[id] = kept
+	if len(kept) > 0 {
+		store.reactions[id] = kept
+		store.changed[id] = time.Now()
+	} else {
+		delete(store.reactions, id)
+		delete(store.changed, id)
+	}
 	store.mutex.Unlock()
 	handler.show_reactions(chat, isGroup, id)
 }
@@ -93,13 +107,9 @@ func (handler *Handler) own_reaction(id types.MessageID) string {
 /*
  * The line of a message's reactions, for Pidgin's window: each reaction on a line of its own, as
  * emoji, count, whether ours ("1" or "0") and who gave it, separated by tabs. The emoji given first
- * goes first.
+ * goes first. The store is locked by the caller.
  */
-func (handler *Handler) show_reactions(chat types.JID, isGroup bool, id types.MessageID) {
-	store := handler.reaction_store()
-	// held until the line is passed on, so that lines are passed on in the order their reactions came
-	store.mutex.Lock()
-	defer store.mutex.Unlock()
+func (handler *Handler) reactions_text(store *reaction_store, id types.MessageID) string {
 	type shown struct {
 		emoji string
 		names []string
@@ -132,7 +142,89 @@ func (handler *Handler) show_reactions(chat types.JID, isGroup bool, id types.Me
 		names := strings.ReplaceAll(strings.Join(s.names, ", "), "\t", " ")
 		lines = append(lines, fmt.Sprintf("%s\t%d\t%s\t%s", emoji, len(s.names), ours, names))
 	}
-	purple_show_reactions(handler.account, chat.ToNonAD().String(), isGroup, id, strings.Join(lines, "\n"))
+	return strings.Join(lines, "\n")
+}
+
+// Writes the line of a message's reactions under it anew
+func (handler *Handler) show_reactions(chat types.JID, isGroup bool, id types.MessageID) {
+	store := handler.reaction_store()
+	// held until the line is passed on, so that lines are passed on in the order their reactions came
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	purple_show_reactions(handler.account, chat.ToNonAD().String(), isGroup, id, handler.reactions_text(store, id))
+}
+
+// as written to the file
+type saved_reaction struct {
+	Sender types.JID
+	Emoji  string
+}
+
+type saved_reactions struct {
+	Changed   time.Time
+	Reactions []saved_reaction
+}
+
+// Writes the reactions kept to the file, those of the messages changed last only
+func (handler *Handler) save_reactions(path string) {
+	store := handler.reaction_store()
+	store.mutex.Lock()
+	ids := make([]types.MessageID, 0, len(store.reactions))
+	for id := range store.reactions {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return store.changed[ids[i]].After(store.changed[ids[j]]) })
+	if len(ids) > reactions_kept {
+		ids = ids[:reactions_kept]
+	}
+	saved := make(map[types.MessageID]saved_reactions, len(ids))
+	for _, id := range ids {
+		entry := saved_reactions{Changed: store.changed[id]}
+		for _, r := range store.reactions[id] {
+			entry.Reactions = append(entry.Reactions, saved_reaction{Sender: r.sender, Emoji: r.emoji})
+		}
+		saved[id] = entry
+	}
+	store.mutex.Unlock()
+	data, err := json.Marshal(saved)
+	if err == nil {
+		err = os.WriteFile(path+".new", data, 0o600)
+	}
+	if err == nil {
+		err = os.Rename(path+".new", path)
+	}
+	if err != nil {
+		handler.log.Errorf("Failed to save the reactions: %v", err)
+	}
+}
+
+// Reads the reactions kept from the file, those come since kept over them
+func (handler *Handler) load_reactions(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			handler.log.Errorf("Failed to read the reactions: %v", err)
+		}
+		return
+	}
+	saved := map[types.MessageID]saved_reactions{}
+	if err := json.Unmarshal(data, &saved); err != nil {
+		handler.log.Errorf("Failed to read the reactions: %v", err)
+		return
+	}
+	store := handler.reaction_store()
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	for id, entry := range saved {
+		if _, known := store.reactions[id]; known {
+			continue
+		}
+		for _, r := range entry.Reactions {
+			store.reactions[id] = append(store.reactions[id], given_reaction{sender: r.Sender, emoji: r.Emoji})
+		}
+		store.changed[id] = entry.Changed
+	}
+	handler.log.Infof("Loaded the reactions to %d messages.", len(saved))
 }
 
 /*
@@ -201,4 +293,24 @@ func gowhatsapp_go_own_reaction(account *PurpleAccount, chat *C.char, id *C.char
 		return nil
 	}
 	return C.CString(handler.own_reaction(cached_message.ID))
+}
+
+/*
+ * The line of a message's reactions, as for show_reactions, for a message written from the logs:
+ * NULL if it has none. The caller frees it.
+ */
+//export gowhatsapp_go_reactions_text
+func gowhatsapp_go_reactions_text(account *PurpleAccount, id *C.char) *C.char {
+	handler, ok := handlers[account]
+	if !ok {
+		return nil
+	}
+	store := handler.reaction_store()
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	text := handler.reactions_text(store, types.MessageID(C.GoString(id)))
+	if text == "" {
+		return nil
+	}
+	return C.CString(text)
 }

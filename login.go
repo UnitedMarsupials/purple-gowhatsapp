@@ -162,6 +162,7 @@ func login(account *PurpleAccount, purple_user_dir string, username string, cred
 	}
 	handlers[account] = &handler
 	handler.LoadCachedMessages(filepath.Join(purple_user_dir, username+".json"))
+	handler.load_reactions(filepath.Join(purple_user_dir, username+"-reactions.json"))
 	handler.client.AddEventHandler(handler.eventHandler)
 
 	if proxy_address != "" {
@@ -266,5 +267,6 @@ func (handler *Handler) close(account *PurpleAccount, purple_user_dir string, us
 	}
 	handler.client.Disconnect()
 	handler.SaveCachedMessages(filepath.Join(purple_user_dir, username+".json"))
+	handler.save_reactions(filepath.Join(purple_user_dir, username+"-reactions.json"))
 	delete(handlers, account)
 }
