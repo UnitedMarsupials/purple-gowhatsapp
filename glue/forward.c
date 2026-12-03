@@ -112,11 +112,14 @@ static gint by_label(gconstpointer a, gconstpointer b) {
 }
 
 /*
- * Whether entering the account's chat only opens its window, as on WhatsApp and Telegram, where
- * one is a member already: on IRC or XMPP it joins the room before everyone, and stays in it.
+ * Whether entering the account's chat only opens its window, as on WhatsApp, Telegram, Google
+ * Chat, Hangouts, Discord or Facebook, where one is a member already: on IRC or XMPP it joins the
+ * room before everyone, and stays in it; on Slack it makes one a member of the channel.
  */
 static gboolean enters_locally(PurpleAccount *account) {
-    static const char *const local[] = {GOWHATSAPP_PRPL_ID, "telegram-tdlib"};
+    static const char *const local[] = {
+        GOWHATSAPP_PRPL_ID, "telegram-tdlib", "prpl-googlechat", "prpl-hangouts", "prpl-eionrobb-discord", "prpl-facebook",
+    };
     for (gsize i = 0; i < G_N_ELEMENTS(local); i++) {
         if (purple_strequal(purple_account_get_protocol_id(account), local[i])) {
             return TRUE;

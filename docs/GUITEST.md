@@ -268,7 +268,8 @@ one, say), and to a chat of another account that is open.
   in. Another chat of that account joined by hand meanwhile gets nothing: the forward waits for
   its own chat, by name. Two forwards to one closed chat both arrive. A closed chat of IRC or
   XMPP says under it "Not joined: forwarding joins the room"; forwarded to, the room is joined,
-  and stays so.
+  and stays so. A closed group of Telegram, WhatsApp or Google Chat says nothing so: entering it
+  only opens its window.
 * A location or a contact goes as the text it is shown with.
 * The file is downloaded into `whatsapp-forwarded/<its SHA-256>/` in purple's directory, or, built
   with the media of PR #318, into its cache (`whatsapp-media/<its SHA-256>/`), and stays there:
