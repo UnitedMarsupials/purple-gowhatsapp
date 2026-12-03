@@ -1637,8 +1637,7 @@ static time_t logged_time(const char *path, const char *line) {
     char sign;
     time_t when = 0;
     if (sscanf(base, "%4d-%2d-%2d.%2d%2d%2d%c%2d%2d", &year, &month, &day, &hour, &minute, &second, &sign, &zone_hours, &zone_minutes) == 9) {
-        char *zone_name = g_strdup_printf("%c%02d:%02d", sign, zone_hours, zone_minutes);
-        GTimeZone *zone = g_time_zone_new(zone_name);
+        GTimeZone *zone = g_time_zone_new_offset((sign == '-' ? -1 : 1) * (zone_hours * 3600 + zone_minutes * 60));
         const char *time_start = strstr(line, LOG_TIME_START);
         const char *time_end = time_start != NULL ? strstr(time_start, LOG_TIME_END) : NULL;
         int h = hour, m = minute, s = second;
@@ -1655,7 +1654,6 @@ static time_t logged_time(const char *path, const char *line) {
             g_date_time_unref(at);
         }
         g_time_zone_unref(zone);
-        g_free(zone_name);
     }
     g_free(base);
     return when;

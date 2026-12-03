@@ -18,7 +18,7 @@
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin);
 void gowhatsapp_pidgin_edit_uninit(void);
 // A message of the phone's history, written to a log of its own; with no ID, the answer's end
-void gowhatsapp_pidgin_history_logged(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_pidgin_history_logged(struct gowhatsapp_message *gwamsg);
 // Whether conversations are filled from their logs, and scrolled back into the phone's history
 gboolean gowhatsapp_pidgin_history_available(void);
 
