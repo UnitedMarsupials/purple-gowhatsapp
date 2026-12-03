@@ -22,6 +22,7 @@ import (
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"google.golang.org/protobuf/proto"
 )
 
 /*
@@ -71,7 +72,17 @@ func (file *pasted_file) placeholder(number int) string {
 	if file.kind != "" {
 		return fmt.Sprintf("[%s#%d]", file.kind, number)
 	}
-	return fmt.Sprintf("[%s#%d]", file.name, number)
+	return fmt.Sprintf("[%s#%d]", placeholder_name(file.name), number)
+}
+
+// A file's name as its placeholder has it: what would end the placeholder, or break its line, as "_"
+func placeholder_name(name string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '#' || r == '[' || r == ']' || r == '\n' {
+			return '_'
+		}
+		return r
+	}, name)
 }
 
 /*
@@ -157,7 +168,11 @@ func (handler *Handler) split_at_placeholders(chat string, text string) []messag
 			// a file under the name written, its own extension kept, if it has none
 			part.as_file = true
 			part.name = label
-			if filepath.Ext(label) == "" {
+			if label == placeholder_name(file.name) {
+				// the name as pasted, characters a placeholder cannot have included
+				part.name = file.name
+			}
+			if filepath.Ext(part.name) == "" {
 				part.name += filepath.Ext(file.path)
 			}
 		}
@@ -186,7 +201,8 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
 	}
 	for _, part := range parts {
 		if part.file == nil {
-			if part.text != "" && !handler.send_text_message(recipient, isGroup, html_escape(part.text)) {
+			// as text, a command or not: the command was the message's, if any
+			if part.text != "" && !handler.send_literal_text(recipient, isGroup, part.text) {
 				return false
 			}
 			continue
@@ -215,6 +231,29 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
 			purple_display_text_message(handler.account, chat, isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, response.Timestamp, shown, &id)
 		}
 	}
+	return true
+}
+
+/*
+ * Text sent as it is, without a look for commands or placeholders in it: the part of a message
+ * before its first file. Shown as sent, as other text, with the echo setting "on success".
+ */
+func (handler *Handler) send_literal_text(recipient types.JID, isGroup bool, text string) bool {
+	msg := &waE2E.Message{Conversation: &text}
+	if expiration_days := purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0); expiration_days > 0 {
+		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: &waE2E.ContextInfo{Expiration: proto.Uint32(uint32(expiration_days) * 24 * 60 * 60)}}}
+	}
+	response, err := handler.client.SendMessage(context.Background(), recipient, msg)
+	if err != nil {
+		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, html_escape(fmt.Sprintf("Error sending message: %v", err)))
+		return false
+	}
+	setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
+	if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) {
+		id := response.ID
+		purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, response.Timestamp, escape_text(text), &id)
+	}
+	handler.add_to_cache(msg, response.ID, recipient, response.Sender, types.MessageSource{Chat: recipient, Sender: response.Sender, IsFromMe: true, IsGroup: isGroup}, response.Timestamp)
 	return true
 }
 
@@ -271,11 +310,19 @@ func (handler *Handler) paste_from_clipboard(recipient types.JID, isGroup bool) 
 	} else if bytes.Contains(targets, []byte("image/png")) {
 		picture, err := exec.Command(xclip, "-selection", "clipboard", "-o", "-t", "image/png").Output()
 		if err == nil && len(picture) > 0 {
-			if file, err := os.CreateTemp("", "gowhatsapp-pasted-*.png"); err == nil {
-				file.Write(picture)
-				file.Close()
-				placeholders = append(placeholders, paste_file(handler.account, chat, file.Name(), true))
+			file, err := os.CreateTemp("", "gowhatsapp-pasted-*.png")
+			if err != nil {
+				return say("The clipboard's picture cannot be saved: " + err.Error())
 			}
+			_, err = file.Write(picture)
+			if close_err := file.Close(); err == nil {
+				err = close_err
+			}
+			if err != nil {
+				os.Remove(file.Name())
+				return say("The clipboard's picture cannot be saved: " + err.Error())
+			}
+			placeholders = append(placeholders, paste_file(handler.account, chat, file.Name(), true))
 		}
 	}
 	if len(placeholders) == 0 {

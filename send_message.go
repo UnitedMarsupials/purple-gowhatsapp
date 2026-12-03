@@ -169,7 +169,12 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	if strings.TrimSpace(body_text) == "?paste" {
 		return handler.paste_from_clipboard(recipient, isGroup)
 	}
-	if parts := handler.split_at_placeholders(recipient.ToNonAD().String(), body_text); parts != nil && len(image_ids) == 0 {
+	if parts := handler.split_at_placeholders(recipient.ToNonAD().String(), body_text); parts != nil {
+		if len(image_ids) > 0 {
+			// the picture put into the message would go, and the files not
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to send: a picture put into the message cannot go with files pasted. Paste the picture too, or send it apart.")
+			return false
+		}
 		return handler.send_with_attachments(recipient, isGroup, parts)
 	}
 	if len(image_ids) > 1 {

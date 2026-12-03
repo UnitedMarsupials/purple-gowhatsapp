@@ -66,7 +66,8 @@ static PurpleConversation *entry_conversation(GtkWidget *widget) {
     for (GList *c = purple_get_conversations(); widget != NULL && c != NULL; c = c->next) {
         PidginConversation *gtkconv = is_ours(c->data) ? PIDGIN_CONVERSATION((PurpleConversation *)c->data) : NULL;
         if (gtkconv != NULL && gtkconv->entry == widget) {
-            return c->data;
+            // the one shown: conversations put together in one tab share its field
+            return gtkconv->active_conv != NULL ? gtkconv->active_conv : c->data;
         }
     }
     return NULL;
