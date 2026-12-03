@@ -3,12 +3,6 @@
 #include "constants.h"
 #include "pixbuf.h"
 #include "pidgin_ui.h"
-#include "glib/gstdio.h"
-#ifdef WIN32
-#include <io.h> // for close
-#else
-#include <unistd.h> // for close
-#endif
 
 /*
  * gdk-pixbuf does not always ship loaders for all image formats (e.g. WebP).
@@ -311,32 +305,26 @@ void download_to_templated_destination(gowhatsapp_message_t *gwamsg, const char 
     g_free(local_path);
 }
 
-static void download_to_temporary_directory(gowhatsapp_message_t *gwamsg) {
-    // create a new file with a unique name: a fixed name in the shared temporary directory could have been prepared by someone else
-    char *name_template = g_strdup_printf("whatsapp_image_XXXXXX%s", gwamsg->extension);
-    char *local_path_tmp = NULL;
-    GError *tmp_error = NULL;
-    int fd = g_file_open_tmp(name_template, &local_path_tmp, &tmp_error);
-    g_free(name_template);
-    if (fd < 0) {
-        gowhatsapp_go_delete_handle(gwamsg->download_handle);
-        char *error = g_strdup_printf("Failed to create a temporary file: %s", tmp_error->message);
-        gowhatsapp_display_text_message(gwamsg->account, gwamsg->senderJid, gwamsg->remoteJid, error, gwamsg->timestamp, gwamsg->isGroup, gwamsg->isOutgoing, gwamsg->name, PURPLE_MESSAGE_ERROR, gwamsg->messageId);
-        g_free(error);
-        g_error_free(tmp_error);
-        return;
-    }
-    close(fd);
-    char *error = gowhatsapp_go_download_attachment(gwamsg->account, local_path_tmp, gwamsg->download_handle);
+/*
+ * A picture only shown goes into the plug-in's cache of downloads, as with Pidgin's window: kept
+ * there, found by its hash, rather than downloaded into a temporary file each time.
+ */
+static void download_to_cache(gowhatsapp_message_t *gwamsg) {
+    const char *chat_alias = NULL;
+    const char *buddy_alias = NULL;
+    PurpleMessageFlags flags = 0;
+    gowhatsapp_attachment_aliases(gwamsg, &chat_alias, &buddy_alias, &flags);
+    char *local_path = gowhatsapp_attachment_fill_template(GOWHATSAPP_MEDIA_PATH_TEMPLATE_DEFAULT, gwamsg->timestamp, gwamsg->hash_hex, gwamsg->filename, gwamsg->extension, gwamsg->remoteJid, gwamsg->senderJid, chat_alias, buddy_alias, gwamsg->messageId, flags);
+    char *error = gowhatsapp_go_download_attachment(gwamsg->account, local_path, gwamsg->download_handle);
     gowhatsapp_go_delete_handle(gwamsg->download_handle);
     if (error && error[0]) {
         gowhatsapp_display_text_message(gwamsg->account, gwamsg->senderJid, gwamsg->remoteJid, error, gwamsg->timestamp, gwamsg->isGroup, gwamsg->isOutgoing, gwamsg->name, PURPLE_MESSAGE_ERROR, gwamsg->messageId);
     } else {
-        gowhatsapp_display_image_inline(gwamsg, local_path_tmp);
+        gowhatsapp_display_image_inline(gwamsg, local_path);
         gowhatsapp_display_caption(gwamsg);
     }
-    g_remove(local_path_tmp);
-    g_free(local_path_tmp);
+    g_free(error);
+    g_free(local_path);
 }
 
 void gowhatsapp_handle_attachment(gowhatsapp_message_t *gwamsg) {
@@ -349,7 +337,7 @@ void gowhatsapp_handle_attachment(gowhatsapp_message_t *gwamsg) {
     gboolean inline_only = purple_strequal(purple_account_get_string(gwamsg->account, GOWHATSAPP_HANDLE_IMAGES_OPTION, GOWHATSAPP_HANDLE_IMAGES_CHOICE_BOTH), GOWHATSAPP_HANDLE_IMAGES_CHOICE_INLINE);
     inline_only &= gowhatsapp_attachment_is_inline_image(gwamsg); // only inline images which can be loaded
     if (inline_only) {
-        download_to_temporary_directory(gwamsg);
+        download_to_cache(gwamsg);
     } else {
         const char *local_path_template = purple_account_get_string(gwamsg->account, GOWHATSAPP_ATTACHMENT_PATH_TEMPLATE_OPTION, GOWHATSAPP_ATTACHMENT_PATH_TEMPLATE_DEFAULT);
         if (local_path_template && local_path_template[0]) {

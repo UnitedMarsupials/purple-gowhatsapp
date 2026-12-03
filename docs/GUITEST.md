@@ -270,8 +270,22 @@ document's file in `~/.purple/whatsapp-media/<chat>/`, and of a file the templat
 * A file taken off by hand from the folder is downloaded again when clicked; its line leaves the
   index at the next pruning.
 * Its link, clicked, downloads it again into the cache.
-* With "How to handle images" set to "download to temporary location and show", a photo goes into
-  the cache too; after a restart it is shown at once, not downloaded again.
+* With "How to handle images" set to "download to the folder of downloads and show only", a photo
+  goes into the cache too; after a restart it is shown at once, not downloaded again.
 
 Since: pictures only shown went into a temporary directory, taken off when Pidgin quit, and were
 downloaded again after each restart; nothing in the cache was ever taken off.
+
+### P16. The cache with other front-ends
+
+With a front-end other than Pidgin (Spectrum, Bitlbee, or Pidgin with its UI symbols hidden), and
+a file-naming template set, have the same photo sent twice, to two chats.
+
+* The first is downloaded to where the template says, and indexed; the second is linked there
+  (the same inode, `ls -i`), or copied across file systems, not downloaded again: the debug log
+  has one download.
+* With "download to the folder of downloads and show only", a photo goes into
+  `~/.purple/whatsapp-media/<chat>/`, is shown, and stays there, to be pruned as in P15.
+
+Since: other front-ends downloaded every file anew, and pictures only shown went to a temporary
+file, removed at once.

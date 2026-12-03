@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"io"
 	"mime"
 	"os"
 	"path/filepath"
@@ -251,10 +252,27 @@ func fallocate_supported(file *os.File) bool {
 	return !errors.Is(err, errors.ErrUnsupported)
 }
 
+/*
+ * Downloads an attachment to the path asked for, for front-ends other than Pidgin. One downloaded
+ * before, found by its hash in the index, is linked there (or copied, across file systems)
+ * instead; one downloaded is indexed.
+ */
 func (handler *Handler) download_attachment(local_file_path string, message whatsmeow.DownloadableMessage) error {
 	err := os.MkdirAll(filepath.Dir(local_file_path), 0o755)
 	if err != nil {
 		return err
+	}
+	hash := hex.EncodeToString(message.GetFileSHA256())
+	length := uint64(0)
+	if sized, ok := message.(interface{ GetFileLength() uint64 }); ok {
+		length = sized.GetFileLength()
+	}
+	if found := downloaded_media.find(hash, length); found != "" {
+		if err := place_downloaded(found, local_file_path); err == nil {
+			return nil
+		} else {
+			handler.log.Warnf("File %s downloaded before not used for %s: %v", found, local_file_path, err)
+		}
 	}
 	file, err := os.Create(local_file_path)
 	if err != nil {
@@ -265,7 +283,41 @@ func (handler *Handler) download_attachment(local_file_path string, message what
 	if err != nil {
 		return err
 	}
+	if close_err == nil {
+		downloaded_media.add(hash, length, local_file_path)
+	}
 	return close_err
+}
+
+// place_downloaded puts a file downloaded before at the path asked for: the file itself, linked, or a copy
+func place_downloaded(found string, path string) error {
+	if found_info, err := os.Stat(found); err != nil {
+		return err
+	} else if info, err := os.Stat(path); err == nil && os.SameFile(found_info, info) {
+		return nil
+	}
+	part := path + ".part"
+	os.Remove(part)
+	if err := os.Link(found, part); err != nil {
+		source, err := os.Open(found)
+		if err != nil {
+			return err
+		}
+		defer source.Close()
+		target, err := os.Create(part)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(target, source)
+		if close_err := target.Close(); err == nil {
+			err = close_err
+		}
+		if err != nil {
+			os.Remove(part)
+			return err
+		}
+	}
+	return os.Rename(part, path)
 }
 
 // download_attachment_to writes the attachment into a file opened for it, which the caller closes

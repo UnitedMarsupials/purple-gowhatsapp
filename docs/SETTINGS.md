@@ -43,7 +43,7 @@
 
   Note: Attachment download behaviour is influenced by the `attachment-path-template` setting.
 
-  In Pidgin, media are shown as described under `download-media-automatically`, where `inline` and `both` both mean that photos and stickers are shown, and `xfer` that they are linked to, as any other file is. With `inline`, photos and stickers are saved in a temporary directory, removed with what is in it when the plug-in is unloaded, as Pidgin quits.
+  In Pidgin, media are shown as described under `download-media-automatically`, where `inline` and `both` both mean that photos and stickers are shown, and `xfer` that they are linked to, as any other file is. With `inline`, photos and stickers are kept in the folder of downloads, as described under `media-cache-days`, and not linked to; so they are with other front-ends too.
 
 * `download-media-automatically` bool\
   Pidgin only. If set to true (default), photos and stickers are downloaded as their messages come. Each contact or group chat can override this from its menu in the buddy list (also found in the conversation window): "Download media automatically" or "Stop downloading media automatically".

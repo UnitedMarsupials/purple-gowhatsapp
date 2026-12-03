@@ -728,9 +728,9 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     const char *chat_alias = NULL;
     const char *buddy_alias = NULL;
     gowhatsapp_attachment_aliases(gwamsg, &chat_alias, &buddy_alias, &item->flags);
-    // pictures to be shown only, as "download to temporary location and show" says, go where the
-    // file-naming template would not put them: into the plug-in's own directory, its cache, kept
-    // there as every file of it is, while wanted (see media.go)
+    // pictures to be shown only, as "download to the folder of downloads and show only" says, go
+    // where the file-naming template would not put them: into the plug-in's own directory, its
+    // cache, kept there as every file of it is, while wanted (see media.go)
     gboolean shown_only = (item->type == gowhatsapp_attachment_type_image || item->type == gowhatsapp_attachment_type_sticker) &&
         purple_strequal(purple_account_get_string(account, GOWHATSAPP_HANDLE_IMAGES_OPTION, GOWHATSAPP_HANDLE_IMAGES_CHOICE_BOTH), GOWHATSAPP_HANDLE_IMAGES_CHOICE_INLINE);
     const char *template = NULL;
