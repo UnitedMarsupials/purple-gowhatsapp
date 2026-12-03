@@ -160,10 +160,13 @@ React to a message, then have it edited (as in E1).
 
 React to a message (as in R2), have the other account react to it too, and restart Pidgin.
 
-* The reactions, all those ever heard, are written to `<account>-reactions.json` in purple's
-  directory a minute after one comes, and as the account goes offline, and read back as it comes
-  on: log `Loaded the reactions to <n> messages.` Killed with `kill -9` a minute after a
-  reaction, Pidgin still has it after a restart.
+* The reactions, all those ever heard, are kept in the plug-in's database (`whatsmeow.db` in
+  purple's directory, or the PostgreSQL one `database-address` names), table
+  `gowhatsapp_reactions`, each as it comes: `sqlite3 ~/.purple/whatsmeow.db "SELECT * FROM
+  gowhatsapp_reactions"` shows it at once. Read back as the account comes on: log `Loaded the
+  reactions to <n> messages.` Killed with `kill -9` right after a reaction, Pidgin still has it.
+* A file `<account>-reactions.json` an earlier version wrote is read in once, then renamed
+  `.imported`: log `Read the reactions to <n> messages from ...`.
 * A reaction coming after the restart joins those before: the line shows them all, counts
   included, and ours stays bold, not taken for a new one.
 * With the history of the logs (H1), the message written from them has its line of reactions

@@ -7,6 +7,7 @@ import "C"
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -20,8 +21,14 @@ import (
 
 /*
  * The reactions to a message, one per member at most, as WhatsApp has them, in the order given.
- * Kept as they come, all of them, across restarts in a file next to the message cache: WhatsApp
- * tells of each reaction once, as a message, and keeps none to be asked for later.
+ * Kept as they come, all of them, in the plug-in's database (the one whatsmeow keeps its store in,
+ * SQLite or PostgreSQL), each written as it comes: WhatsApp tells of each reaction once, as a
+ * message, and keeps none to be asked for later. One row per member's reaction to a message:
+ *
+ *   gowhatsapp_reactions(account, message_id, sender, emoji, given)
+ *
+ * account the account's username (accounts may share the database), given when it was heard, in
+ * nanoseconds, for the order the line shows them in.
  */
 type given_reaction struct {
 	sender types.JID
@@ -31,12 +38,18 @@ type given_reaction struct {
 type reaction_store struct {
 	mutex     sync.Mutex
 	reactions map[types.MessageID][]given_reaction
-	path      string      // the file they are saved to
-	saving    *time.Timer // a saving due, a while after a change, lest a crash lose them
+	db        *sql.DB // where they are kept, nil until the account logs in
+	owner     string  // the account's username, in the rows
 }
 
-// how long after a change the reactions are saved, so that a burst of them is saved once
-const reactions_saved_after = time.Minute
+const reactions_schema = `CREATE TABLE IF NOT EXISTS gowhatsapp_reactions (
+	account    TEXT NOT NULL,
+	message_id TEXT NOT NULL,
+	sender     TEXT NOT NULL,
+	emoji      TEXT NOT NULL,
+	given      BIGINT NOT NULL,
+	PRIMARY KEY (account, message_id, sender)
+)`
 
 var reactions_by_account = struct {
 	sync.Mutex
@@ -95,9 +108,18 @@ func (handler *Handler) record_reaction(sender types.JID, id types.MessageID, em
 	} else {
 		delete(store.reactions, id)
 	}
-	if store.path != "" && store.saving == nil {
-		path := store.path
-		store.saving = time.AfterFunc(reactions_saved_after, func() { handler.save_reactions(path) })
+	if store.db != nil {
+		var err error
+		if emoji == "" {
+			_, err = store.db.Exec(`DELETE FROM gowhatsapp_reactions WHERE account = $1 AND message_id = $2 AND sender = $3`, store.owner, id, sender.String())
+		} else {
+			_, err = store.db.Exec(`INSERT INTO gowhatsapp_reactions (account, message_id, sender, emoji, given) VALUES ($1, $2, $3, $4, $5)
+				ON CONFLICT (account, message_id, sender) DO UPDATE SET emoji = excluded.emoji, given = excluded.given`,
+				store.owner, id, sender.String(), emoji, time.Now().UnixNano())
+		}
+		if err != nil {
+			handler.log.Errorf("Failed to keep the reaction to %s: %v", id, err)
+		}
 	}
 	store.mutex.Unlock()
 }
@@ -165,68 +187,67 @@ func (handler *Handler) show_reactions(chat types.JID, isGroup bool, id types.Me
 	purple_show_reactions(handler.account, chat.ToNonAD().String(), isGroup, id, handler.reactions_text(store, id))
 }
 
-// as written to the file
+// as an earlier version wrote them to a file, read once into the database
 type saved_reaction struct {
 	Sender types.JID
 	Emoji  string
 }
 
-// Writes all the reactions heard on this device to the file: WhatsApp keeps none to be asked for
-func (handler *Handler) save_reactions(path string) {
-	store := handler.reaction_store()
-	store.mutex.Lock()
-	if store.saving != nil {
-		store.saving.Stop()
-		store.saving = nil
-	}
-	saved := make(map[types.MessageID][]saved_reaction, len(store.reactions))
-	for id, reactions := range store.reactions {
-		for _, r := range reactions {
-			saved[id] = append(saved[id], saved_reaction{Sender: r.sender, Emoji: r.emoji})
-		}
-	}
-	store.mutex.Unlock()
-	data, err := json.Marshal(saved)
-	if err == nil {
-		err = os.WriteFile(path+".new", data, 0o600)
-	}
-	if err == nil {
-		err = os.Rename(path+".new", path)
-	}
-	if err != nil {
-		handler.log.Errorf("Failed to save the reactions: %v", err)
-	}
-}
-
-// Reads the reactions kept from the file, those come since kept over them
-func (handler *Handler) load_reactions(path string) {
-	store := handler.reaction_store()
-	store.mutex.Lock()
-	store.path = path
-	store.mutex.Unlock()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			handler.log.Errorf("Failed to read the reactions: %v", err)
-		}
+/*
+ * Reads the reactions kept in the database, making its table where there is none yet, those come
+ * since kept over them. A file of them an earlier version wrote is read in first, and renamed.
+ */
+func (handler *Handler) load_reactions(db *sql.DB, old_file string) {
+	if _, err := db.Exec(reactions_schema); err != nil {
+		handler.log.Errorf("Failed to make the table of reactions: %v", err)
 		return
 	}
-	saved := map[types.MessageID][]saved_reaction{}
-	if err := json.Unmarshal(data, &saved); err != nil {
+	store := handler.reaction_store()
+	store.mutex.Lock()
+	store.db = db
+	store.owner = handler.username
+	store.mutex.Unlock()
+	if data, err := os.ReadFile(old_file); err == nil {
+		saved := map[types.MessageID][]saved_reaction{}
+		if err := json.Unmarshal(data, &saved); err == nil {
+			given := time.Now().UnixNano()
+			for id, reactions := range saved {
+				for _, r := range reactions {
+					given++
+					db.Exec(`INSERT INTO gowhatsapp_reactions (account, message_id, sender, emoji, given) VALUES ($1, $2, $3, $4, $5)
+						ON CONFLICT (account, message_id, sender) DO NOTHING`, handler.username, id, r.Sender.String(), r.Emoji, given)
+				}
+			}
+			os.Rename(old_file, old_file+".imported")
+			handler.log.Infof("Read the reactions to %d messages from %s into the database.", len(saved), old_file)
+		}
+	}
+	rows, err := db.Query(`SELECT message_id, sender, emoji FROM gowhatsapp_reactions WHERE account = $1 ORDER BY given`, handler.username)
+	if err != nil {
 		handler.log.Errorf("Failed to read the reactions: %v", err)
 		return
 	}
+	defer rows.Close()
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
-	for id, reactions := range saved {
-		if _, known := store.reactions[id]; known {
+	loaded := map[types.MessageID][]given_reaction{}
+	for rows.Next() {
+		var id, sender, emoji string
+		if rows.Scan(&id, &sender, &emoji) != nil {
 			continue
 		}
-		for _, r := range reactions {
-			store.reactions[id] = append(store.reactions[id], given_reaction{sender: r.Sender, emoji: r.Emoji})
+		jid, err := types.ParseJID(sender)
+		if err != nil {
+			continue
+		}
+		loaded[id] = append(loaded[id], given_reaction{sender: jid, emoji: emoji})
+	}
+	for id, reactions := range loaded {
+		if _, known := store.reactions[id]; !known {
+			store.reactions[id] = reactions
 		}
 	}
-	handler.log.Infof("Loaded the reactions to %d messages.", len(saved))
+	handler.log.Infof("Loaded the reactions to %d messages.", len(loaded))
 }
 
 /*
