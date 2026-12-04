@@ -2014,7 +2014,7 @@ static GdkPixbuf *info_icon(PurpleAccount *account, const char *name, gboolean i
     char *path = NULL;
     if (is_chat) {
         PurpleChat *chat = purple_blist_find_chat(account, name);
-        PurpleStoredImage *image = chat != NULL ? purple_buddy_icons_node_find((PurpleBlistNode *)chat) : NULL;
+        PurpleStoredImage *image = chat != NULL ? purple_buddy_icons_node_find_custom_icon((PurpleBlistNode *)chat) : NULL;
         if (image != NULL) {
             if (purple_imgstore_get_filename(image) != NULL) {
                 path = g_build_filename(purple_buddy_icons_get_cache_dir(), purple_imgstore_get_filename(image), NULL);
