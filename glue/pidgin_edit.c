@@ -1773,8 +1773,19 @@ void gowhatsapp_pidgin_history_logged(gowhatsapp_message_t *gwamsg) {
         char *html = g_strdup_printf("%s" GOWHATSAPP_LOG_MARKER_START "%s" GOWHATSAPP_LOG_MARKER_END, gwamsg->text != NULL ? gwamsg->text : "", gwamsg->messageId);
         const char *from = gwamsg->name != NULL && gwamsg->name[0] != '\0' ? gwamsg->name : gwamsg->senderJid;
         if (gwamsg->isOutgoing) {
-            const char *own = purple_account_get_alias(gwamsg->account);
-            from = own != NULL && own[0] != '\0' ? own : purple_account_get_username(gwamsg->account);
+            // ours named as libpurple names them (purple_conversation_write): the account's alias, our buddy's, the connection's name
+            const char *username = purple_account_get_username(gwamsg->account);
+            PurpleBuddy *own_buddy = purple_find_buddy(gwamsg->account, username);
+            PurpleConnection *pc = purple_account_get_connection(gwamsg->account);
+            if (purple_account_get_alias(gwamsg->account) != NULL && purple_account_get_alias(gwamsg->account)[0] != '\0') {
+                from = purple_account_get_alias(gwamsg->account);
+            } else if (own_buddy != NULL && !purple_strequal(purple_buddy_get_name(own_buddy), purple_buddy_get_contact_alias(own_buddy))) {
+                from = purple_buddy_get_contact_alias(own_buddy);
+            } else if (pc != NULL && purple_connection_get_display_name(pc) != NULL) {
+                from = purple_connection_get_display_name(pc);
+            } else {
+                from = username;
+            }
         }
         purple_log_write(log, gwamsg->isOutgoing ? PURPLE_MESSAGE_SEND : PURPLE_MESSAGE_RECV, from, gwamsg->timestamp, html);
         gowhatsapp_store_logged(log, gwamsg->account, gwamsg->messageId, FALSE);
