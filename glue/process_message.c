@@ -96,12 +96,15 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
             break;
         case gowhatsapp_message_type_pairing_succeeded:
             gowhatsapp_close_qrcode(gwamsg->account);
+            // linked by this version, which asks for history as it links
+            gowhatsapp_history_linked(gwamsg->account);
             break;
         case gowhatsapp_message_type_credentials:
             gowhatsapp_store_credentials(gwamsg->account, gwamsg->text);
             break;
         case gowhatsapp_message_type_connected:
             gowhatsapp_close_qrcode(gwamsg->account);
+            gowhatsapp_history_offer_link(pc);
             if (purple_account_get_bool(gwamsg->account, GOWHATSAPP_REQUEST_CONTACTS_AFTER_LOGIN_OPTION, TRUE)) {
                 // after connecting, fetch contacts.
                 // results will come in asyncronously, see next case

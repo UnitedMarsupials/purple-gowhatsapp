@@ -94,3 +94,58 @@ gowhatsapp_history_init(PurpleConnection *pc) {
         );
     }
 }
+
+/*
+ * The phone answers requests for history only from a device that said, as it was linked, that it
+ * asks for history (see login.go): a device linked before is linked anew, scanning a new QR code,
+ * once. Offered as the account connects with history to fetch, until the device is linked anew
+ * (pairing sets GOWHATSAPP_HISTORY_LINKED_SETTING) or the user says not to ask again.
+ */
+static gboolean
+connect_anew(gpointer data) {
+    PurpleAccount *account = data;
+    if (g_list_find(purple_accounts_get_all(), account) != NULL && purple_account_is_disconnected(account)) {
+        purple_account_connect(account);
+    }
+    return FALSE;
+}
+
+static void
+link_anew(PurpleAccount *account, int action) {
+    if (g_list_find(purple_accounts_get_all(), account) == NULL || !purple_account_is_connected(account)) {
+        return;
+    }
+    // logged out, the device is unlinked; connecting again shows a new QR code
+    gowhatsapp_go_logout(account);
+    purple_timeout_add_seconds(2, connect_anew, account);
+}
+
+static void
+never_ask(PurpleAccount *account, int action) {
+    if (g_list_find(purple_accounts_get_all(), account) != NULL) {
+        purple_account_set_bool(account, GOWHATSAPP_HISTORY_LINKED_SETTING, TRUE);
+    }
+}
+
+void
+gowhatsapp_history_linked(PurpleAccount *account) {
+    purple_account_set_bool(account, GOWHATSAPP_HISTORY_LINKED_SETTING, TRUE);
+}
+
+void
+gowhatsapp_history_offer_link(PurpleConnection *pc) {
+    PurpleAccount *account = purple_connection_get_account(pc);
+    if (purple_account_get_int(account, GOWHATSAPP_FETCH_HISTORY_OPTION, 0) <= 0 || purple_account_get_bool(account, GOWHATSAPP_HISTORY_LINKED_SETTING, FALSE)) {
+        return;
+    }
+    char *primary = g_strdup_printf("Link %s anew to fetch history from the phone?", purple_account_get_username(account));
+    purple_request_action(pc, "History from the Phone", primary,
+        "The phone sends history only to a device that asked for it as it was linked; this one was linked before. "
+        "Linking anew logs this device out of WhatsApp and shows a new QR code to scan with the phone "
+        "(WhatsApp: Settings, Linked Devices, Link a Device). Nothing kept here is lost.",
+        1, account, NULL, NULL, account, 3,
+        "_Link Anew", PURPLE_CALLBACK(link_anew),
+        "_Not Now", NULL,
+        "_Never Ask", PURPLE_CALLBACK(never_ask));
+    g_free(primary);
+}

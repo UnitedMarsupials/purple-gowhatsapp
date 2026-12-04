@@ -107,6 +107,8 @@ void gowhatsapp_receipts_init(PurpleConnection *pc);
 void gowhatsapp_history_init(PurpleConnection *pc);
 void gowhatsapp_display_history_message(gowhatsapp_message_t *gwamsg);
 void gowhatsapp_history_suppress_requests(gboolean suppress);
+void gowhatsapp_history_linked(PurpleAccount *account);
+void gowhatsapp_history_offer_link(PurpleConnection *pc);
 
 // commands
 enum gowhatsapp_command {

@@ -48,6 +48,8 @@ CHARCONSTANT(GOWHATSAPP_ATTACHMENT_URL_TEMPLATE_OPTION, "attachment-url-template
 CHARCONSTANT(GOWHATSAPP_ATTACHMENT_URL_TEMPLATE_DEFAULT, "");
 CHARCONSTANT(GOWHATSAPP_ATTACHMENT_SYMLINK_OPTION, "attachment-symlink");
 CHARCONSTANT(GOWHATSAPP_FETCH_HISTORY_OPTION, "fetch-history-on-open");
+// set as the device is linked by a version asking for history, or when the user is not to be asked to link it anew
+CHARCONSTANT(GOWHATSAPP_HISTORY_LINKED_SETTING, "history-linked");
 
 /*
  * Choices for GOWHATSAPP_SEND_RECEIPT_OPTION.
