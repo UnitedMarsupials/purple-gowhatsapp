@@ -2109,7 +2109,8 @@ gboolean gowhatsapp_pidgin_info_answer(PurpleAccount *account, const char *name,
     info_window *window = info_windows != NULL ? g_hash_table_lookup(info_windows, key) : NULL;
     g_free(key);
     if (window == NULL || !window->filled[INFO_ABOUT]) {
-        return FALSE;
+        // asked for by a window closed since: not shown in another
+        return info_windows_available;
     }
     GtkIMHtml *imhtml = (GtkIMHtml *)window->texts[INFO_ABOUT];
     p_gtk_imhtml_delete(imhtml, NULL, NULL);

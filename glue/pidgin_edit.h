@@ -44,5 +44,5 @@ char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);
  * which asks WhatsApp; FALSE where there is no such window (not Pidgin), Pidgin's own then shown.
  */
 gboolean gowhatsapp_pidgin_open_info(PurpleAccount *account, const char *name);
-// What WhatsApp told, in HTML, into that tab, if open and asking: FALSE if not
+// What WhatsApp told, in HTML, into that tab, if open and asking; dropped if closed since: FALSE without the window (not Pidgin)
 gboolean gowhatsapp_pidgin_info_answer(PurpleAccount *account, const char *name, const char *html);
