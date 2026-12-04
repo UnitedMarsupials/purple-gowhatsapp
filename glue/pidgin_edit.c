@@ -2163,8 +2163,20 @@ static void close_info_windows(void) {
     info_windows = NULL;
 }
 
+/*
+ * Pidgin quitting: the windows of information are closed while libpurple still has the pictures
+ * they show, which it gives up (purple_imgstore_uninit) before it unloads plug-ins; closed only
+ * then, each picture's release crashed Pidgin.
+ */
+static void core_quitting(gpointer data) {
+    close_info_windows();
+}
+
 static gboolean connect_signals(gpointer plugin) {
     connect_source = 0;
+    if (info_windows_available) {
+        purple_signal_connect(purple_get_core(), "quitting", plugin, PURPLE_CALLBACK(core_quitting), NULL);
+    }
     void *handle = p_pidgin_conversations_get_handle();
     purple_signal_connect(handle, "displaying-im-msg", plugin, PURPLE_CALLBACK(displaying_message), NULL);
     purple_signal_connect(handle, "displaying-chat-msg", plugin, PURPLE_CALLBACK(displaying_message), NULL);
