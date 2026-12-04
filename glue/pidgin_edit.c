@@ -1356,7 +1356,7 @@ static GPtrArray *take_newer(PurpleConversation *conv, const log_place *from, gu
  * place in the logs marked where it starts
  */
 // Returns the ID of the message written, if it got its marks here, for its reactions; the caller frees it
-static char *write_logged_line(GtkIMHtml *imhtml, history_state *state, const taken_line *line, GtkTextMark *at, const char *before, const char *after, GArray *image_ids) {
+static char *write_logged_line(PurpleConversation *conv, GtkIMHtml *imhtml, history_state *state, const taken_line *line, GtkTextMark *at, const char *before, const char *after, GArray *image_ids) {
     GtkTextBuffer *buffer = imhtml->text_buffer;
     char *html = load_logged_images(line->html, line->directory, image_ids);
     char *id = NULL;
@@ -1365,6 +1365,29 @@ static char *write_logged_line(GtkIMHtml *imhtml, history_state *state, const ta
     if (marker_end != NULL) {
         id = g_strndup(marker + strlen(GOWHATSAPP_LOG_MARKER_START), marker_end - marker - strlen(GOWHATSAPP_LOG_MARKER_START));
         memmove(marker, marker_end + strlen(GOWHATSAPP_LOG_MARKER_END), strlen(marker_end + strlen(GOWHATSAPP_LOG_MARKER_END)) + 1);
+    }
+    /*
+     * An edit's notice, with the new text (see edit.c): the edit made again where the message is,
+     * if shown, the notice then saying only that it was edited, as it did when the edit came;
+     * else the notice has the new text. Its marks are for the log only.
+     */
+    char *text = strstr(html, GOWHATSAPP_TEXT_MARKER);
+    char *edit = text != NULL ? strstr(text, GOWHATSAPP_EDIT_MARKER_START) : NULL;
+    char *edit_end = edit != NULL ? strstr(edit, GOWHATSAPP_LOG_MARKER_END) : NULL;
+    if (edit_end != NULL) {
+        char *edited_id = g_strndup(edit + strlen(GOWHATSAPP_EDIT_MARKER_START), edit_end - edit - strlen(GOWHATSAPP_EDIT_MARKER_START));
+        char *new_text = g_strndup(text + strlen(GOWHATSAPP_TEXT_MARKER), edit - text - strlen(GOWHATSAPP_TEXT_MARKER));
+        char *rest = edit_end + strlen(GOWHATSAPP_LOG_MARKER_END);
+        if (gowhatsapp_pidgin_write_edit(conv, edited_id, new_text)) {
+            // from the ": " before the new text
+            char *from = text - html >= 2 && g_str_has_prefix(text - 2, ": ") ? text - 2 : text;
+            memmove(from, rest, strlen(rest) + 1);
+        } else {
+            memmove(edit, rest, strlen(rest) + 1);
+            memmove(text, text + strlen(GOWHATSAPP_TEXT_MARKER), strlen(text + strlen(GOWHATSAPP_TEXT_MARKER)) + 1);
+        }
+        g_free(new_text);
+        g_free(edited_id);
     }
     if (before != NULL) {
         insert_at(imhtml, at, before);
@@ -1413,14 +1436,30 @@ static void write_lines(PurpleConversation *conv, GtkIMHtml *imhtml, history_sta
         guint i = newest_first_order ? lines->len - 1 - n : n;
         gboolean first = n == 0;
         gboolean last = n == lines->len - 1;
-        char *id = write_logged_line(imhtml, state, g_ptr_array_index(lines, i), at, !first || break_before_first ? "<br>" : NULL, last && break_after_last ? "<br>" : NULL, image_ids);
+        char *id = write_logged_line(conv, imhtml, state, g_ptr_array_index(lines, i), at, !first || break_before_first ? "<br>" : NULL, last && break_after_last ? "<br>" : NULL, image_ids);
         if (id != NULL) {
             g_ptr_array_add(ids, id);
         }
     }
+    /*
+     * The messages deleted since they were logged, as the store of messages has them: struck out
+     * or taken out, as when the deletion came (the log has only a notice of it)
+     */
+    PurpleAccount *account = purple_conversation_get_account(conv);
+    for (guint i = 0; i < ids->len; i++) {
+        int deleted = gowhatsapp_go_message_deleted(account, g_ptr_array_index(ids, i));
+        if (deleted != 0) {
+            gboolean keep = deleted == 1 && purple_account_get_bool(account, GOWHATSAPP_KEEP_DELETED_MESSAGES_OPTION, TRUE);
+            gowhatsapp_pidgin_delete_message(conv, g_ptr_array_index(ids, i), keep);
+            if (!keep) {
+                // gone, with nothing to put reactions under
+                g_ptr_array_remove_index(ids, i--);
+            }
+        }
+    }
     // the reactions the plug-in keeps, under the messages they are to: the logs have none
     for (guint i = 0; i < ids->len; i++) {
-        char *reactions = gowhatsapp_go_reactions_text(purple_conversation_get_account(conv), g_ptr_array_index(ids, i));
+        char *reactions = gowhatsapp_go_reactions_text(account, g_ptr_array_index(ids, i));
         if (reactions != NULL) {
             place_reactions(conv, imhtml, g_ptr_array_index(ids, i), reactions);
             g_free(reactions);

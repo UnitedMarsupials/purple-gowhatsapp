@@ -33,7 +33,7 @@ import (
  * source the whatsmeow MessageSource (JSON), parts the message without its text (protobuf, in
  * base64, as SQLite and PostgreSQL name binary columns differently), log_end where the line ends
  * in the log, log_edit whether it is an edit's notice, which has the new text, deleted whether
- * deleted, for everyone or for us: no more to be acted on.
+ * deleted, for everyone (1) or for us (2): no more to be acted on.
  *
  * The messages since the account came on are kept in memory too (the message cache), with their
  * text, as before; one not there is read from here.
@@ -148,11 +148,41 @@ func (handler *Handler) store_message(message *waE2E.Message, id types.MessageID
 	}
 }
 
-// a message deleted, for everyone or for us: kept as deleted, its parts gone
+// how a message was deleted, as the store keeps it
+const (
+	not_deleted         = 0
+	deleted_for_all     = 1
+	deleted_for_me_only = 2
+)
+
+// a message deleted for everyone: kept as deleted, its parts gone
 func (handler *Handler) store_deleted(id types.MessageID) {
+	handler.store_deletion(id, deleted_for_all)
+}
+
+func (handler *Handler) store_deletion(id types.MessageID, how int) {
 	if store := handler.message_db(); store != nil {
-		store.db.Exec(`UPDATE gowhatsapp_messages SET deleted = 1, parts = '' WHERE account = $1 AND message_id = $2`, store.owner, id)
+		store.db.Exec(`UPDATE gowhatsapp_messages SET deleted = $3, parts = '' WHERE account = $1 AND message_id = $2`, store.owner, id, how)
 	}
+}
+
+/*
+ * Whether a message was deleted, as the conversation filled from the logs shows it again: 1 for
+ * everyone (struck out, or taken out), 2 for us only (taken out), 0 if not, or not known.
+ */
+//export gowhatsapp_go_message_deleted
+func gowhatsapp_go_message_deleted(account *PurpleAccount, id *C.char) C.int {
+	handler, ok := handlers[account]
+	if !ok {
+		return not_deleted
+	}
+	store := handler.message_db()
+	if store == nil {
+		return not_deleted
+	}
+	deleted := not_deleted
+	store.db.QueryRow(`SELECT deleted FROM gowhatsapp_messages WHERE account = $1 AND message_id = $2`, store.owner, C.GoString(id)).Scan(&deleted)
+	return C.int(deleted)
 }
 
 // a chat cleared or deleted: its messages are gone
@@ -276,8 +306,8 @@ func (handler *Handler) stored_message(id string) *CachedMessage {
  * store forgets them. Actions replayed by a full sync, as when linking, are of the past: let be.
  */
 func (handler *Handler) handle_delete_for_me(chat types.JID, id types.MessageID) {
-	handler.store_deleted(id)
 	handler.forget_cached_message(id)
+	handler.store_deletion(id, deleted_for_me_only)
 	purple_chat_action(handler.account, handler.lidToPn(chat, "deleted for me").ToNonAD(), id, C.gowhatsapp_chat_action_delete_for_me)
 }
 
