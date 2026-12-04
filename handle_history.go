@@ -278,7 +278,8 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 		seen := map[string]bool{}
 		var newestFromPhone time.Time
 		var unshowable int
-		// the oldest message of the answer, to ask before it again
+		// the oldest message of the answer with something to show, to ask before it again: the
+		// phone keys its history by such, not by reactions, edits or other protocol messages
 		var oldest *types.MessageInfo
 		// the reactions the answer names, kept in the order given, so that a member's later one wins
 		type history_reaction struct {
@@ -300,10 +301,6 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 			 * the phone number, and no mapping brings that one home: it is our
 			 * own, and the store maps other people's. A room would then seat us
 			 * twice, under two names, one of them a number nobody recognises. */
-			if oldest == nil || evt.Info.Timestamp.Before(oldest.Timestamp) {
-				info := evt.Info
-				oldest = &info
-			}
 			sender := ownJid
 			if !evt.Info.IsFromMe {
 				sender = handler.lidToPn(evt.Info.Sender, "handling history sender")
@@ -348,6 +345,10 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 						break
 					}
 				}
+			}
+			if oldest == nil || evt.Info.Timestamp.Before(oldest.Timestamp) {
+				info := evt.Info
+				oldest = &info
 			}
 			entries = append(entries, historyEntry{
 				id:        evt.Info.ID,
