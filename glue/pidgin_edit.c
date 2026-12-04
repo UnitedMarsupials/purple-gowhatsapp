@@ -1190,6 +1190,7 @@ typedef struct {
     log_place end;          // the first line not shown, where it stops short
     guint idle;
     gboolean asked_phone;   // past the oldest log, the phone was asked for what came before
+    time_t awaiting_phone;  // since when its answer is awaited; 0 if answered
 } history_state;
 
 typedef struct {
@@ -1731,10 +1732,14 @@ static gboolean logs_cleared(PurpleConversation *conv) {
     return cleared;
 }
 
+#define PHONE_ANSWER_WAIT 120 // seconds
+
 static void ask_phone(PurpleConversation *conv, history_state *state) {
     PurpleAccount *account = purple_conversation_get_account(conv);
     int count = purple_account_get_int(account, GOWHATSAPP_FETCH_HISTORY_OPTION, 0);
-    if (count <= 0 || state->asked_phone || !purple_account_is_connected(account)) {
+    // unanswered so long, the phone is asked again (it answers asynchronously or not at all)
+    gboolean unanswered = state->awaiting_phone != 0 && time(NULL) - state->awaiting_phone >= PHONE_ANSWER_WAIT;
+    if (count <= 0 || (state->asked_phone && !unanswered) || !purple_account_is_connected(account)) {
         return;
     }
     if (logs_cleared(conv)) {
@@ -1743,6 +1748,7 @@ static void ask_phone(PurpleConversation *conv, history_state *state) {
         return;
     }
     state->asked_phone = TRUE;
+    state->awaiting_phone = time(NULL);
     char *id = NULL;
     gboolean ours = FALSE;
     time_t when = 0, start = 0;
@@ -1799,6 +1805,9 @@ void gowhatsapp_pidgin_history_logged(gowhatsapp_message_t *gwamsg) {
     GtkIMHtml *imhtml = NULL;
     history_state *state = conv != NULL ? history_of(conv, &imhtml) : NULL;
     purple_debug_info(GOWHATSAPP_NAME, "The phone's answer for %s %s.\n", gwamsg->remoteJid, any ? "is logged" : "has nothing more");
+    if (state != NULL) {
+        state->awaiting_phone = 0;
+    }
     if (state != NULL && any) {
         // asked again when scrolled past this answer too
         state->asked_phone = FALSE;

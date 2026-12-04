@@ -37,6 +37,7 @@ type history_past_logs struct {
  * before the oldest message of such an answer, the phone gets past them, so many times at most.
  */
 const history_rounds_max = 20
+const history_round_count = 50
 
 /*
  * Asks the phone for the messages before the oldest of Pidgin's logs: the anchor is that message,
@@ -396,7 +397,8 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 				// nothing past the logs yet: asked again, before the oldest of this answer
 				past.rounds++
 				history_to_log.Store(account_chat(handler.account, chat), past)
-				handler.request_history_before(oldest, past.count)
+				// as many as the phone gives at once, to get past the logs in fewer rounds
+				handler.request_history_before(oldest, max(past.count, history_round_count))
 				continue
 			}
 		}
