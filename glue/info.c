@@ -1,13 +1,26 @@
 #include "gowhatsapp.h"
 #include "libwhatsmeow.h"
+#include "pidgin_edit.h"
 
 /*
  * What is known of a contact or a group: Pidgin's "Get Info" (Ctrl+O in a conversation), and,
- * for a group, the same item in its menu in the buddy list. The Go part asks WhatsApp in the
- * background; Pidgin shows "Retrieving..." meanwhile, which the answer replaces.
+ * for a group, the same item in its menu in the buddy list. In Pidgin, our window of information
+ * (pidgin_edit.c), whose first tab asks; Pidgin has already opened its own, saying "Retrieving...",
+ * which would stay so: given nothing, it is closed. Elsewhere, the Go part asks WhatsApp in the
+ * background, and the answer replaces "Retrieving...".
  */
 void gowhatsapp_get_info(PurpleConnection *pc, const char *who) {
-    gowhatsapp_go_get_info(purple_connection_get_account(pc), (char *)who); // cgo does not support const
+    PurpleAccount *account = purple_connection_get_account(pc);
+    if (gowhatsapp_pidgin_open_info(account, who)) {
+        PurpleNotifyUserInfo *info = purple_notify_user_info_new();
+        void *retrieving = purple_notify_userinfo(pc, who, info, NULL, NULL);
+        purple_notify_user_info_destroy(info);
+        if (retrieving != NULL) {
+            purple_notify_close(PURPLE_NOTIFY_USERINFO, retrieving);
+        }
+        return;
+    }
+    gowhatsapp_go_get_info(account, (char *)who); // cgo does not support const
 }
 
 /*
@@ -58,7 +71,12 @@ void gowhatsapp_show_info(gowhatsapp_message_t *gwamsg) {
             purple_notify_user_info_add_pair_plaintext(info, "Last seen", purple_date_format_long(localtime(&t)));
         }
     }
-    purple_notify_userinfo(pc, gwamsg->remoteJid, info, NULL, NULL);
+    // into the window of information, if it is asking, else Pidgin's own
+    char *html = purple_notify_user_info_get_text_with_newline(info, "<br>");
+    if (html == NULL || !gowhatsapp_pidgin_info_answer(gwamsg->account, gwamsg->remoteJid, html)) {
+        purple_notify_userinfo(pc, gwamsg->remoteJid, info, NULL, NULL);
+    }
+    g_free(html);
     purple_notify_user_info_destroy(info);
     if (image_id != 0) {
         // the window holds its own by now
@@ -71,8 +89,8 @@ static void chat_get_info(PurpleBlistNode *node, gpointer data) {
     PurpleAccount *account = purple_chat_get_account(chat);
     const char *jid = g_hash_table_lookup(purple_chat_get_components(chat), "name");
     PurpleConnection *pc = purple_account_get_connection(account);
-    if (jid != NULL && pc != NULL) {
-        gowhatsapp_get_info(pc, jid);
+    if (jid != NULL && pc != NULL && !gowhatsapp_pidgin_open_info(account, jid)) {
+        gowhatsapp_go_get_info(account, (char *)jid);
     }
 }
 

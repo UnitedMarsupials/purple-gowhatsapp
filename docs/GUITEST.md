@@ -244,15 +244,22 @@ Put the scrollback back afterwards.
 
 ## Media, files and links
 
-### M1. The window of a conversation's media, files and links
+### M1. The window of information about a person or group
 
-From the test group's menu in the buddy list, or from its conversation's menu (Conversation >
-More), choose "Media, Files and Links...".
+In a conversation with the test partner, press Ctrl+O (Get Info), or choose Get Info from the
+partner's menu in the buddy list; for the test group, Get Info from its menu in the buddy list.
 
-* A window titled "Media, files and links: <the group>" opens, with the tabs "Photos and Videos",
-  "Files", "Voice and Music" and "Links"; the first is filled at once, each other when first
-  chosen.
-* Each tab lists the lines of the conversation's logs with such a thing, newest first, each after
+* A window titled with their name opens, with their picture as its icon, and the tabs
+  "Information", "Photos and Videos", "Files", "Voice and Music" and "Links". Pidgin's own
+  "Retrieving..." window does not stay open.
+* "Information" says "Asking WhatsApp..." at first, then what WhatsApp tells: the picture (no
+  bigger than 320 pixels), the phone number, names, the hidden ID, the wa.me link, when last seen;
+  for the group its name, settings, invite link and members. Pidgin stays responsive however the
+  window is sized.
+* Get Info again brings the open window up at "Information"; "Media, Files and Links..." (the
+  buddy list's menu, or Conversation > More) brings it up, or opens it, at "Photos and Videos".
+* Each other tab is filled when first chosen.
+* Each of these lists the lines of the conversation's logs with such a thing, newest first, each after
   the date of its log: pictures and videos with their previews and links, documents with theirs,
   voice messages, and lines with web links. At most 200; then a line says the logs have more.
 * A tab of a kind the logs have none of says so.
