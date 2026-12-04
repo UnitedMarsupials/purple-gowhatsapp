@@ -10,8 +10,30 @@
  */
 void gowhatsapp_store_logged(PurpleLog *log, PurpleAccount *account, const char *id, gboolean edit) {
     PurpleLogCommonLoggerData *data = log != NULL ? log->logger_data : NULL;
-    if (data == NULL || data->path == NULL || data->file == NULL || id == NULL || id[0] == '\0') {
+    if (data == NULL || data->file == NULL || log->logger == NULL || id == NULL || id[0] == '\0') {
         return;
+    }
+    if (data->path == NULL) {
+        /*
+         * The writer (purple_log_common_writer) keeps the file open, but not its name: made again
+         * as it makes it, kept where the logger's finalize frees it with the log.
+         */
+        if (!purple_strequal(log->logger->id, "html") && !purple_strequal(log->logger->id, "txt")) {
+            return;
+        }
+        char *dir = purple_log_get_log_dir(log->type, log->name, log->account);
+        if (dir == NULL) {
+            return;
+        }
+        struct tm *tm = localtime(&log->time);
+        char *tz = g_strdup(purple_escape_filename(purple_utf8_strftime("%Z", tm)));
+        char *date = g_strdup(purple_utf8_strftime("%Y-%m-%d.%H%M%S%z", tm));
+        char *filename = g_strdup_printf("%s%s.%s", date, tz, log->logger->id);
+        data->path = g_build_filename(dir, filename, NULL);
+        g_free(filename);
+        g_free(date);
+        g_free(tz);
+        g_free(dir);
     }
     fflush(data->file);
     long end = ftell(data->file);

@@ -247,7 +247,8 @@ func (handler *Handler) stored_message(id string) *CachedMessage {
 	var log_edit, deleted int
 	err := store.db.QueryRow(`SELECT chat, sender, source, sent, parts, log_path, log_end, log_edit, deleted FROM gowhatsapp_messages WHERE account = $1 AND message_id = $2`,
 		store.owner, id).Scan(&chat, &sender, &source, &sent, &parts, &log_path, &log_end, &log_edit, &deleted)
-	if err != nil || deleted != 0 || parts == "" {
+	// a row with no chat has only where the log has it: never stored whole
+	if err != nil || deleted != 0 || chat == "" {
 		return nil
 	}
 	data, err := base64.StdEncoding.DecodeString(parts)
