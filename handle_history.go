@@ -27,6 +27,7 @@ var history_to_log sync.Map
 
 type history_past_logs struct {
 	logs_start time.Time // zero if not known
+	anchor     time.Time // the oldest the phone was asked before, zero if the newest it knows
 	rounds     int
 	count      int
 }
@@ -54,7 +55,10 @@ func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, 
 	if err != nil {
 		return
 	}
-	past := history_past_logs{count: int(count)}
+	past := history_past_logs{count: int(count), anchor: time.Unix(int64(timestamp), 0)}
+	if C.GoString(id) == "" {
+		past.anchor = time.Time{}
+	}
 	if logs_start > 0 {
 		past.logs_start = time.Unix(int64(logs_start), 0)
 	}
@@ -394,9 +398,18 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 				}
 				entries = kept
 			}
+			if len(entries) == 0 && oldest != nil && !past.anchor.IsZero() && !oldest.Timestamp.Before(past.anchor) {
+				/* The phone answers in chunks, and repeats what it told before: a chunk that
+				 * reaches no further back than asked before is dropped, the walk awaiting the
+				 * rest (unanswered, Pidgin asks again, see ask_phone). */
+				handler.log.Infof("History for %s: an answer reaching no further back than %s, dropped.", chat, past.anchor)
+				history_to_log.Store(account_chat(handler.account, chat), past)
+				continue
+			}
 			if len(entries) == 0 && oldest != nil && past.rounds < history_rounds_max {
 				// nothing past the logs yet: asked again, before the oldest of this answer
 				past.rounds++
+				past.anchor = oldest.Timestamp
 				history_to_log.Store(account_chat(handler.account, chat), past)
 				// as many as the phone gives at once, to get past the logs in fewer rounds
 				handler.request_history_before(oldest, max(past.count, history_round_count))
