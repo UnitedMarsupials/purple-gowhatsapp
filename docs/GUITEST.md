@@ -236,7 +236,11 @@ group's conversation back past the oldest line of its logs, and turn the wheel u
 * A new log of the conversation, dated by the first message of the answer, holds those messages,
   each with its ID; the conversation, at its top again, goes on into it, as into any other log:
   the messages have their menus and reactions.
-* Nothing is logged twice: the answer stops before the oldest message of the logs.
+* Nothing is logged twice: the answer stops before the oldest message of the logs, and before
+  their oldest line, where older lines have no ID (logged before the plug-in wrote IDs): what the
+  phone tells from then on is dropped (`<n> of the answer the logs have already`), and, with
+  nothing left, the phone is asked again before the oldest of its answer, until it gets past the
+  logs (at most 20 times).
 * Asked again past that log, the phone is asked for what came before it; with nothing more, the
   debug log says `has nothing more`, and it is not asked again in that conversation.
 * Elsewhere than in Pidgin (Finch, Bitlbee), the phone is asked when a conversation opens, as

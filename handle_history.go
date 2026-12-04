@@ -20,16 +20,30 @@ import (
 
 /*
  * The chats whose history was asked for past their logs: the answer goes into a log of its own,
- * not into the conversation (see gowhatsapp_pidgin_history_logged).
+ * not into the conversation (see gowhatsapp_pidgin_history_logged); with when the logs start, and
+ * how many times the phone was asked again.
  */
 var history_to_log sync.Map
+
+type history_past_logs struct {
+	logs_start time.Time // zero if not known
+	rounds     int
+	count      int
+}
+
+/*
+ * The logs reach further back than their messages with IDs (written before the plug-in wrote
+ * them): what the phone tells from the logs' start on, they have, without an ID; asked again
+ * before the oldest message of such an answer, the phone gets past them, so many times at most.
+ */
+const history_rounds_max = 20
 
 /*
  * Asks the phone for the messages before the oldest of Pidgin's logs: the anchor is that message,
  * its ID, whether ours and when, as the logs have it; with no ID, as request_history does.
  */
 //export gowhatsapp_go_request_history_before
-func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, id *C.char, from_me C.int, timestamp C.long, count C.int) {
+func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, id *C.char, from_me C.int, timestamp C.long, logs_start C.long, count C.int) {
 	handler, ok := handlers[account]
 	if !ok || handler.client.Store.ID == nil {
 		return
@@ -39,7 +53,11 @@ func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, 
 	if err != nil {
 		return
 	}
-	history_to_log.Store(account_chat(account, jid), true)
+	past := history_past_logs{count: int(count)}
+	if logs_start > 0 {
+		past.logs_start = time.Unix(int64(logs_start), 0)
+	}
+	history_to_log.Store(account_chat(account, jid), past)
 	anchor := C.GoString(id)
 	if anchor == "" {
 		// the logs have no message with an ID: before the newest the cache knows, or now
@@ -56,12 +74,19 @@ func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, 
 		ID:        anchor,
 		Timestamp: time.Unix(int64(timestamp), 0),
 	}
-	handler.log.Infof("Requesting history for %s before message %s of %s, past the logs.", chatJid, anchor, info.Timestamp)
-	request := handler.client.BuildHistorySyncRequest(&info, int(count))
+	handler.request_history_before(&info, int(count))
+}
+
+// the phone asked for the messages before the one given, its answer to be logged
+func (handler *Handler) request_history_before(info *types.MessageInfo, count int) {
+	handler.log.Infof("Requesting history for %s before message %s of %s, past the logs.", info.Chat, info.ID, info.Timestamp)
+	request := handler.client.BuildHistorySyncRequest(info, count)
 	go func() {
 		if _, err := handler.client.SendPeerMessage(context.Background(), request); err != nil {
-			handler.log.Warnf("Unable to request history for %s: %v", chatJid, err)
-			history_to_log.Delete(account_chat(account, jid))
+			handler.log.Warnf("Unable to request history for %s: %v", info.Chat, err)
+			history_to_log.Delete(account_chat(handler.account, handler.lidToPn(info.Chat, "history request")))
+			// the conversation waits for the answer's end
+			purple_log_history_message(handler.account, handler.lidToPn(info.Chat, "history request").ToNonAD().String(), info.IsGroup, "", "", false, time.Time{}, "", "")
 		}
 	}()
 }
@@ -252,6 +277,8 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 		seen := map[string]bool{}
 		var newestFromPhone time.Time
 		var unshowable int
+		// the oldest message of the answer, to ask before it again
+		var oldest *types.MessageInfo
 		// the reactions the answer names, kept in the order given, so that a member's later one wins
 		type history_reaction struct {
 			sender types.JID
@@ -272,6 +299,10 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 			 * the phone number, and no mapping brings that one home: it is our
 			 * own, and the store maps other people's. A room would then seat us
 			 * twice, under two names, one of them a number nobody recognises. */
+			if oldest == nil || evt.Info.Timestamp.Before(oldest.Timestamp) {
+				info := evt.Info
+				oldest = &info
+			}
 			sender := ownJid
 			if !evt.Info.IsFromMe {
 				sender = handler.lidToPn(evt.Info.Sender, "handling history sender")
@@ -345,7 +376,30 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 		 * the cache happens to hold is one the phone chose not to send, and it
 		 * is not this client's place to overrule that. An answer that brought no
 		 * messages marks no gap, so the cache stays out of it entirely. */
-		_, to_log := history_to_log.LoadAndDelete(account_chat(handler.account, chat))
+		past_value, to_log := history_to_log.LoadAndDelete(account_chat(handler.account, chat))
+		if to_log {
+			past, _ := past_value.(history_past_logs)
+			if !past.logs_start.IsZero() {
+				// the logs have these already, written before they had IDs
+				kept := entries[:0]
+				for _, entry := range entries {
+					if entry.timestamp.Before(past.logs_start) {
+						kept = append(kept, entry)
+					}
+				}
+				if len(kept) < len(entries) {
+					handler.log.Infof("History for %s: %d of the answer the logs have already, from %s on.", chat, len(entries)-len(kept), past.logs_start)
+				}
+				entries = kept
+			}
+			if len(entries) == 0 && oldest != nil && past.rounds < history_rounds_max {
+				// nothing past the logs yet: asked again, before the oldest of this answer
+				past.rounds++
+				history_to_log.Store(account_chat(handler.account, chat), past)
+				handler.request_history_before(oldest, past.count)
+				continue
+			}
+		}
 		if len(entries) > 0 && !to_log {
 			entries = append(entries, handler.history_entries_from_cache(chat, seen, newestFromPhone)...)
 		}

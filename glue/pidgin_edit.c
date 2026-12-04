@@ -1680,15 +1680,23 @@ static time_t logged_time(const char *path, const char *line) {
     return when;
 }
 
-// the oldest message of the logs with an ID: the ID, whether ours, when; FALSE if there is none
-static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *ours, time_t *when) {
+/*
+ * The oldest message of the logs with an ID: the ID, whether ours, when; FALSE if there is none.
+ * And when the logs start, with their oldest line, an ID or not (lines logged before IDs were):
+ * what the phone tells from then on, the logs have already.
+ */
+static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *ours, time_t *when, time_t *start) {
     GPtrArray *paths = list_logs(conv);
     gboolean found = FALSE;
+    *start = 0;
     for (guint p = 0; p < paths->len && !found; p++) {
         const char *path = g_ptr_array_index(paths, p);
         GPtrArray *lines = read_log(path);
         for (guint i = 0; lines != NULL && i < lines->len && !found; i++) {
             const char *line = g_ptr_array_index(lines, i);
+            if (*start == 0 && strstr(line, LOG_TIME_START) != NULL) {
+                *start = logged_time(path, line);
+            }
             const char *marker = strstr(line, GOWHATSAPP_LOG_MARKER_START);
             const char *end = marker != NULL ? strstr(marker, GOWHATSAPP_LOG_MARKER_END) : NULL;
             if (end == NULL) {
@@ -1737,10 +1745,10 @@ static void ask_phone(PurpleConversation *conv, history_state *state) {
     state->asked_phone = TRUE;
     char *id = NULL;
     gboolean ours = FALSE;
-    time_t when = 0;
-    oldest_logged(conv, &id, &ours, &when);
+    time_t when = 0, start = 0;
+    oldest_logged(conv, &id, &ours, &when, &start);
     purple_debug_info(GOWHATSAPP_NAME, "Asking the phone for %d messages of %s before %s.\n", count, purple_conversation_get_name(conv), id != NULL ? id : "the newest it knows");
-    gowhatsapp_go_request_history_before(account, (char *)purple_conversation_get_name(conv), id != NULL ? id : "", ours, (long)when, count);
+    gowhatsapp_go_request_history_before(account, (char *)purple_conversation_get_name(conv), id != NULL ? id : "", ours, (long)when, (long)start, count);
     g_free(id);
 }
 
