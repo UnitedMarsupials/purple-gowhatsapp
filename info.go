@@ -10,6 +10,10 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"image"
+	"image/color"
+	"image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"sort"
@@ -23,8 +27,8 @@ import (
 /*
  * What is known of a contact or a group, for Pidgin's "Get Info": gathered from WhatsApp in the
  * background and passed to purple as lines of label and value, separated by a tab, the value as
- * HTML; a line with no label breaks the section, one labelled "#" heads one. The picture, full
- * size, goes along as the blob.
+ * HTML; a line with no label breaks the section, one labelled "#" heads one. The picture, scaled
+ * down (see info_picture_size), goes along as the blob.
  */
 type info_lines struct {
 	lines []string
@@ -77,7 +81,7 @@ func (handler *Handler) is_own_jid(jid types.JID) bool {
 	return own != nil && jid.ToNonAD().User == own.User && jid.Server == own.Server
 }
 
-// the picture, full size, or nothing
+// the picture, scaled down to info_picture_size, or nothing
 func (handler *Handler) info_picture(jid types.JID, community bool) []byte {
 	ppi, err := handler.client.GetProfilePictureInfo(context.TODO(), jid, &whatsmeow.GetProfilePictureParams{Preview: false, IsCommunity: community})
 	if err != nil || ppi == nil || ppi.URL == "" {
@@ -96,7 +100,59 @@ func (handler *Handler) info_picture(jid types.JID, community bool) []byte {
 	if _, err := io.Copy(&b, io.LimitReader(resp.Body, 16<<20)); err != nil {
 		return nil
 	}
-	return b.Bytes()
+	return scaled_picture(b.Bytes(), info_picture_size)
+}
+
+/*
+ * The longest side of the picture in the window of information. Pidgin's window (GtkIMHtml) scales
+ * a picture wider than itself to fit on every change of its size; one as big as WhatsApp's full
+ * size makes the scroll bar come and go, each time sizing the window anew, and Pidgin hangs.
+ */
+const info_picture_size = 320
+
+// the picture made no bigger than size on its longest side (averaging the pixels it takes in), as JPEG
+func scaled_picture(data []byte, size int) []byte {
+	picture, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	bounds := picture.Bounds()
+	width, height := bounds.Dx(), bounds.Dy()
+	if width <= size && height <= size {
+		return data
+	}
+	scaled_width, scaled_height := size, height*size/width
+	if height > width {
+		scaled_width, scaled_height = width*size/height, size
+	}
+	if scaled_width < 1 {
+		scaled_width = 1
+	}
+	if scaled_height < 1 {
+		scaled_height = 1
+	}
+	scaled := image.NewRGBA(image.Rect(0, 0, scaled_width, scaled_height))
+	for y := 0; y < scaled_height; y++ {
+		y0, y1 := y*height/scaled_height, (y+1)*height/scaled_height
+		for x := 0; x < scaled_width; x++ {
+			x0, x1 := x*width/scaled_width, (x+1)*width/scaled_width
+			var r, g, b, a, n uint64
+			for sy := y0; sy < y1; sy++ {
+				for sx := x0; sx < x1; sx++ {
+					pr, pg, pb, pa := picture.At(bounds.Min.X+sx, bounds.Min.Y+sy).RGBA()
+					r, g, b, a, n = r+uint64(pr), g+uint64(pg), b+uint64(pb), a+uint64(pa), n+1
+				}
+			}
+			if n > 0 {
+				scaled.Set(x, y, color.RGBA64{uint16(r / n), uint16(g / n), uint16(b / n), uint16(a / n)})
+			}
+		}
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, scaled, &jpeg.Options{Quality: 90}); err != nil {
+		return nil
+	}
+	return out.Bytes()
 }
 
 func (handler *Handler) person_info(jid types.JID) (info_lines, []byte) {
