@@ -117,7 +117,7 @@ func (handler *Handler) person_info(jid types.JID) (info_lines, []byte) {
 	if err != nil {
 		info.text("Not known to WhatsApp", err.Error())
 	} else if user, ok := users[jid]; ok {
-		info.text("About", user.Status)
+		info.text("About", strings.TrimSpace(user.Status))
 		if user.VerifiedName != nil && user.VerifiedName.Details != nil {
 			info.text("Verified business name", user.VerifiedName.Details.GetVerifiedName())
 		}
