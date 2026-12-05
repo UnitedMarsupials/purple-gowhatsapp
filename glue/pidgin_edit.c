@@ -109,6 +109,8 @@ static gboolean (*p_gtk_tree_path_prev)(GtkTreePath *path);
 static void (*p_gtk_tree_path_free)(GtkTreePath *path);
 static void (*p_gtk_tree_view_scroll_to_cell)(GtkTreeView *tree_view, GtkTreePath *path, GtkTreeViewColumn *column, gboolean use_align, gfloat row_align, gfloat col_align);
 static gboolean picker_available = FALSE;
+static void (*p_gtk_label_set_line_wrap)(GtkLabel *label, gboolean wrap); // NULL if not found: not wrapped
+static void (*p_gtk_tree_view_columns_autosize)(GtkTreeView *tree_view);   // NULL if not found: lines not wrapped
 static GdkPixbuf *(*p_pidgin_create_prpl_icon)(PurpleAccount *account, PidginPrplIconSize size);
 static GType (*p_gdk_pixbuf_get_type)(void);
 static GtkCellRenderer *(*p_gtk_cell_renderer_pixbuf_new)(void);
@@ -2077,6 +2079,12 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_tree_path_prev) &&
         LOOK_UP(self, gtk_tree_path_free) &&
         LOOK_UP(self, gtk_tree_view_scroll_to_cell);
+    if (!LOOK_UP(self, gtk_label_set_line_wrap)) {
+        p_gtk_label_set_line_wrap = NULL;
+    }
+    if (!LOOK_UP(self, gtk_tree_view_columns_autosize)) {
+        p_gtk_tree_view_columns_autosize = NULL;
+    }
     chooser_icons = chooser_available &&
         LOOK_UP(self, pidgin_create_prpl_icon) &&
         LOOK_UP(self, gdk_pixbuf_get_type) &&
@@ -2104,7 +2112,8 @@ void gowhatsapp_pidgin_edit_uninit(void) {
 }
 
 // the label as shown is its markup, with any details on a line of their own, in grey
-enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON };
+// and what the search looks in: the label and its details, shown or not
+enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON, COLUMN_SEARCHED };
 
 // the row of what was typed, picking one: its index
 #define TYPED_INDEX -2
@@ -2117,6 +2126,9 @@ typedef struct {
     gchar *needle;
     gowhatsapp_chosen_func chosen;
     gowhatsapp_chosen_one_func chosen_one; // picking one: no ticks
+    GtkCellRenderer *text;                 // of the labels, wrapped to the list's width
+    int wrap_width;                        // as it is, or is to be
+    guint wrap_source;                     // wrapping anew, once its size is settled
     char *typed_format;                    // picking one, the label of the row of what was typed ("%s"), if any
     gpointer data;
     GDestroyNotify destroy;
@@ -2133,14 +2145,37 @@ static gboolean list_item_visible(GtkTreeModel *model, GtkTreeIter *iter, gpoint
     if (chooser->needle == NULL || *chooser->needle == '\0') {
         return TRUE;
     }
-    gchar *label = NULL;
-    // the details too: a group is found by a member's name
-    p_gtk_tree_model_get(model, iter, COLUMN_MARKUP, &label, -1);
-    gchar *folded = label != NULL ? g_utf8_casefold(label, -1) : NULL;
-    gboolean visible = folded != NULL && strstr(folded, chooser->needle) != NULL;
-    g_free(folded);
-    g_free(label);
+    gchar *searched = NULL;
+    // the details too: a group is found by a member's name, an emoji by its keywords
+    p_gtk_tree_model_get(model, iter, COLUMN_SEARCHED, &searched, -1);
+    gboolean visible = searched != NULL && strstr(searched, chooser->needle) != NULL;
+    g_free(searched);
     return visible;
+}
+
+/*
+ * The labels wrapped to the list's width, as the window is sized: not as it is being sized, which
+ * would size it again (GtkIMHtml's pictures did so endlessly), but once it is
+ */
+static gboolean list_wrap(gpointer data) {
+    list_chooser *chooser = data;
+    chooser->wrap_source = 0;
+    g_object_set(chooser->text, "wrap-width", chooser->wrap_width, NULL);
+    // the rows' heights measured anew
+    p_gtk_tree_view_columns_autosize((GtkTreeView *)chooser->view);
+    return FALSE;
+}
+
+static void list_resized(GtkWidget *scrolled, GtkAllocation *allocation, gpointer data) {
+    list_chooser *chooser = data;
+    // less the scroll bar and the other columns (ticks, icons), roughly
+    int width = MAX(allocation->width - 64, 100);
+    if (width != chooser->wrap_width) {
+        chooser->wrap_width = width;
+        if (chooser->wrap_source == 0) {
+            chooser->wrap_source = g_idle_add(list_wrap, chooser);
+        }
+    }
 }
 
 static void list_select(list_chooser *chooser, GtkTreeIter *shown) {
@@ -2301,6 +2336,9 @@ static void list_chooser_free(gpointer data) {
     if (chooser->store != NULL) {
         g_object_unref(chooser->store);
     }
+    if (chooser->wrap_source != 0) {
+        g_source_remove(chooser->wrap_source);
+    }
     g_free(chooser->needle);
     g_free(chooser->typed_format);
     g_free(chooser);
@@ -2340,7 +2378,7 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
     // let go with the dialog
     g_object_set_data_full(G_OBJECT(dialog), "gowhatsapp-chooser", chooser, list_chooser_free);
     // kept with the chooser, for the ticks of the items not shown
-    chooser->store = p_gtk_list_store_new(5, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING, chooser_icons ? p_gdk_pixbuf_get_type() : G_TYPE_OBJECT);
+    chooser->store = p_gtk_list_store_new(6, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING, chooser_icons ? p_gdk_pixbuf_get_type() : G_TYPE_OBJECT, G_TYPE_STRING);
     if (chooser->typed_format != NULL) {
         // first, what was typed, as it is: filled in as it is typed
         GtkTreeIter iter;
@@ -2350,11 +2388,16 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
     for (guint i = 0; i < count; i++) {
         GtkTreeIter iter;
         char *label = g_markup_escape_text(labels[i], -1);
-        char *more = details != NULL && details[i] != NULL ? g_markup_escape_text(details[i], -1) : NULL;
+        // picking one (an emoji), the details (its keywords) are searched only, not shown
+        char *more = details != NULL && details[i] != NULL && chooser->chosen_one == NULL ? g_markup_escape_text(details[i], -1) : NULL;
         char *markup = more != NULL ? g_strdup_printf("%s\n<small><span foreground=\"#888888\">%s</span></small>", label, more) : g_strdup(label);
+        char *both = g_strconcat(labels[i], "\n", details != NULL && details[i] != NULL ? details[i] : "", NULL);
+        char *searched = g_utf8_casefold(both, -1);
+        g_free(both);
         p_gtk_list_store_append(chooser->store, &iter);
         GdkPixbuf *icon = chooser_icons && accounts != NULL && accounts[i] != NULL ? p_pidgin_create_prpl_icon(accounts[i], PIDGIN_PRPL_ICON_SMALL) : NULL;
-        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, COLUMN_ICON, icon, -1);
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, COLUMN_ICON, icon, COLUMN_SEARCHED, searched, -1);
+        g_free(searched);
         if (icon != NULL) {
             g_object_unref(icon);
         }
@@ -2375,7 +2418,10 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
     if (chooser_icons) {
         p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_pixbuf_new(), "pixbuf", COLUMN_ICON, NULL));
     }
-    p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_text_new(), "markup", COLUMN_MARKUP, NULL));
+    // long lines (an emoji's keywords) wrapped to the window, as wide as it is (see list_wrap)
+    chooser->text = p_gtk_cell_renderer_text_new();
+    g_object_set(chooser->text, "wrap-mode", PANGO_WRAP_WORD_CHAR, NULL);
+    p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", chooser->text, "markup", COLUMN_MARKUP, NULL));
     g_signal_connect(chooser->view, "row-activated", G_CALLBACK(list_item_activated), dialog);
     chooser->entry = p_gtk_entry_new();
     p_gtk_entry_set_activates_default((GtkEntry *)chooser->entry, TRUE);
@@ -2384,10 +2430,19 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
         g_signal_connect(chooser->entry, "key-press-event", G_CALLBACK(list_search_key), chooser);
     }
     GtkWidget *scrolled = p_gtk_scrolled_window_new(NULL, NULL);
-    p_gtk_scrolled_window_set_policy((GtkScrolledWindow *)scrolled, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    // narrower than its lines, for a moment: they are wrapped to it then
+    p_gtk_scrolled_window_set_policy((GtkScrolledWindow *)scrolled, p_gtk_tree_view_columns_autosize != NULL ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    if (p_gtk_tree_view_columns_autosize != NULL) {
+        g_signal_connect(scrolled, "size-allocate", G_CALLBACK(list_resized), chooser);
+    }
     p_gtk_container_add((GtkContainer *)scrolled, chooser->view);
     GtkWidget *content = p_gtk_dialog_get_content_area((GtkDialog *)dialog);
-    p_gtk_box_pack_start((GtkBox *)content, p_gtk_label_new(prompt), FALSE, FALSE, 4);
+    GtkWidget *label = p_gtk_label_new(prompt);
+    if (p_gtk_label_set_line_wrap != NULL) {
+        // wrapped to the window, not widening it
+        p_gtk_label_set_line_wrap((GtkLabel *)label, TRUE);
+    }
+    p_gtk_box_pack_start((GtkBox *)content, label, FALSE, FALSE, 4);
     p_gtk_box_pack_start((GtkBox *)content, chooser->entry, FALSE, FALSE, 4);
     p_gtk_box_pack_start((GtkBox *)content, scrolled, TRUE, TRUE, 4);
     g_signal_connect(dialog, "response", G_CALLBACK(chooser->chosen_one != NULL ? list_picker_response : list_chooser_response), chooser);
