@@ -1863,14 +1863,331 @@ static void conversation_created(PurpleConversation *conv, gpointer data) {
 }
 
 // Pidgin registers its conversation window's signals after protocol plug-ins are loaded
+/*
+ * A window of information about a person or group, as tdlib-purple has one, which Get Info opens:
+ * what WhatsApp tells of them first (info.go), then their media, files and links, what this device
+ * has seen of them, from Pidgin's logs of the conversation (WhatsApp keeps no messages to be
+ * searched), newest first, a tab for each kind; each tab filled when first chosen. Its icon is
+ * their picture, as the buddy list has it. One per conversation: opened again, it is brought up.
+ */
+static GtkWidget *(*p_gtk_window_new)(GtkWindowType type);
+static GtkWidget *(*p_gtk_notebook_new)(void);
+static gint (*p_gtk_notebook_append_page)(GtkNotebook *notebook, GtkWidget *child, GtkWidget *tab_label);
+static GtkWidget *(*p_gtk_label_new)(const gchar *str);
+static void (*p_gtk_container_add)(GtkContainer *container, GtkWidget *widget);
+static void (*p_gtk_window_present)(GtkWindow *window);
+static void (*p_gtk_window_set_title)(GtkWindow *window, const gchar *title);
+static void (*p_gtk_window_set_default_size)(GtkWindow *window, gint width, gint height);
+static GtkWidget *(*p_pidgin_create_imhtml)(gboolean editable, GtkWidget **imhtml_ret, GtkWidget **toolbar_ret, GtkWidget **sw_ret);
+static void (*p_gtk_imhtml_set_format_functions)(GtkIMHtml *imhtml, GtkIMHtmlButtons buttons);
+static void (*p_gtk_widget_destroy)(GtkWidget *widget);
+static void (*p_gtk_notebook_set_current_page)(GtkNotebook *notebook, gint page_num);
+static void (*p_gtk_window_set_icon)(GtkWindow *window, GdkPixbuf *icon);
+static GdkPixbuf *(*p_gdk_pixbuf_new_from_file)(const char *filename, GError **error);
+static gboolean info_windows_available = FALSE;
+
+enum { INFO_ABOUT, INFO_MEDIA, INFO_FILES, INFO_AUDIO, INFO_LINKS, INFO_TABS };
+static const char *const info_tab_titles[INFO_TABS] = {"Information", "Photos and Videos", "Files", "Voice and Music", "Links"};
+#define INFO_LINES_MAX 200 // the newest so many of a kind
+#define INFO_MEDIA_LINK "href=\"whatsmeow://"
+
+typedef struct {
+    char *key;
+    PurpleAccount *account;
+    char *name;
+    PurpleLogType type;
+    GtkWidget *window;
+    GtkWidget *notebook;
+    GtkWidget *texts[INFO_TABS];
+    gboolean filled[INFO_TABS];
+} info_window;
+
+static GHashTable *info_windows = NULL; // of info_window, by account and conversation
+
+// the kinds a logged line is of, a bit for each: its media link's type, written first in the
+// link's text ("image/jpeg, ..."), or after a document's name ("6D.pdf, application/pdf, ...")
+static int line_kinds(const char *html) {
+    int kinds = 0;
+    for (const char *link = strstr(html, INFO_MEDIA_LINK); link != NULL; link = strstr(link + 1, INFO_MEDIA_LINK)) {
+        const char *text = strchr(link, '>');
+        if (text == NULL) {
+            break;
+        }
+        text++;
+        if (g_str_has_prefix(text, "image/") || g_str_has_prefix(text, "video/")) {
+            kinds |= 1 << INFO_MEDIA;
+        } else if (g_str_has_prefix(text, "audio/")) {
+            kinds |= 1 << INFO_AUDIO;
+        } else {
+            kinds |= 1 << INFO_FILES;
+        }
+    }
+    if (strstr(html, "href=\"http://") != NULL || strstr(html, "href=\"https://") != NULL) {
+        kinds |= 1 << INFO_LINKS;
+    }
+    return kinds;
+}
+
+static void fill_info_tab(info_window *window, int tab) {
+    if (tab < 0 || tab >= INFO_TABS || window->filled[tab]) {
+        return;
+    }
+    window->filled[tab] = TRUE;
+    GtkIMHtml *imhtml = (GtkIMHtml *)window->texts[tab];
+    if (tab == INFO_ABOUT) {
+        // the answer comes later, see gowhatsapp_pidgin_info_answer
+        p_gtk_imhtml_delete(imhtml, NULL, NULL);
+        p_gtk_imhtml_append_text_with_images(imhtml, "<i>Asking WhatsApp\xe2\x80\xa6</i>", 0, NULL);
+        gowhatsapp_go_get_info(window->account, window->name);
+        return;
+    }
+    GList *logs = purple_log_get_logs(window->type, window->name, window->account);
+    GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
+    for (GList *l = logs; l != NULL; l = l->next) {
+        PurpleLogCommonLoggerData *data = ((PurpleLog *)l->data)->logger_data;
+        if (data != NULL && data->path != NULL && g_str_has_suffix(data->path, ".html")) {
+            g_ptr_array_add(paths, g_strdup(data->path));
+        }
+    }
+    g_list_free_full(logs, (GDestroyNotify)purple_log_free);
+    g_ptr_array_sort(paths, by_path);
+    GString *html = g_string_new(NULL);
+    GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
+    guint found = 0;
+    // the newest log first, its newest line first
+    for (guint p = paths->len; p > 0 && found < INFO_LINES_MAX; p--) {
+        const char *path = g_ptr_array_index(paths, p - 1);
+        GPtrArray *lines = read_log(path);
+        if (lines == NULL) {
+            continue;
+        }
+        char *directory = g_path_get_dirname(path);
+        char *base = g_path_get_basename(path);
+        if (strlen(base) > 10) {
+            base[10] = '\0'; // the date the log's name starts with
+        }
+        for (guint i = lines->len; i > 0 && found < INFO_LINES_MAX; i--) {
+            const char *line = g_ptr_array_index(lines, i - 1);
+            if (line_kinds(line) & (1 << tab)) {
+                char *shown = load_logged_images(line, directory, image_ids);
+                g_string_append_printf(html, "%s<font size=\"2\">%s</font> %s", found > 0 ? "<br>" : "", base, shown);
+                g_free(shown);
+                found++;
+            }
+        }
+        g_free(base);
+        g_free(directory);
+        g_ptr_array_free(lines, TRUE);
+    }
+    g_ptr_array_free(paths, TRUE);
+    if (found == 0) {
+        g_string_append(html, "<i>Nothing of this kind in the logs of this conversation.</i>");
+    } else if (found == INFO_LINES_MAX) {
+        g_string_append_printf(html, "<br><i>The newest %d only; the logs have more.</i>", INFO_LINES_MAX);
+    }
+    p_gtk_imhtml_delete(imhtml, NULL, NULL);
+    p_gtk_imhtml_append_text_with_images(imhtml, html->str, 0, NULL);
+    g_string_free(html, TRUE);
+    // GtkIMHtml holds its own references by now
+    for (guint i = 0; i < image_ids->len; i++) {
+        purple_imgstore_unref_by_id(g_array_index(image_ids, int, i));
+    }
+    g_array_free(image_ids, TRUE);
+}
+
+static void info_tab_switched(GtkNotebook *notebook, gpointer page, guint page_num, gpointer data) {
+    fill_info_tab(data, (int)page_num);
+}
+
+static void info_window_destroyed(GtkWidget *widget, gpointer data) {
+    info_window *window = data;
+    if (info_windows != NULL) {
+        g_hash_table_remove(info_windows, window->key);
+    }
+    g_free(window->key);
+    g_free(window->name);
+    g_free(window);
+}
+
+// the picture of a person or group, as the buddy list has it, or NULL
+static GdkPixbuf *info_icon(PurpleAccount *account, const char *name, gboolean is_chat) {
+    char *path = NULL;
+    if (is_chat) {
+        PurpleChat *chat = purple_blist_find_chat(account, name);
+        PurpleStoredImage *image = chat != NULL ? purple_buddy_icons_node_find_custom_icon((PurpleBlistNode *)chat) : NULL;
+        if (image != NULL) {
+            if (purple_imgstore_get_filename(image) != NULL) {
+                path = g_build_filename(purple_buddy_icons_get_cache_dir(), purple_imgstore_get_filename(image), NULL);
+            }
+            purple_imgstore_unref(image);
+        }
+    } else {
+        PurpleBuddyIcon *icon = purple_buddy_icons_find(account, name);
+        if (icon != NULL) {
+            path = purple_buddy_icon_get_full_path(icon);
+            purple_buddy_icon_unref(icon);
+        }
+    }
+    GdkPixbuf *pixbuf = path != NULL ? p_gdk_pixbuf_new_from_file(path, NULL) : NULL;
+    g_free(path);
+    return pixbuf;
+}
+
+// opened, or brought up, at the tab given
+static gboolean open_info_window(PurpleAccount *account, const char *name, gboolean is_chat, const char *title, int tab) {
+    if (!info_windows_available || account == NULL || name == NULL) {
+        return FALSE;
+    }
+    if (info_windows == NULL) {
+        info_windows = g_hash_table_new(g_str_hash, g_str_equal);
+    }
+    char *key = g_strdup_printf("%s\t%s", purple_account_get_username(account), name);
+    info_window *open = g_hash_table_lookup(info_windows, key);
+    if (open != NULL) {
+        p_gtk_notebook_set_current_page((GtkNotebook *)open->notebook, tab);
+        p_gtk_window_present((GtkWindow *)open->window);
+        g_free(key);
+        return TRUE;
+    }
+    info_window *window = g_new0(info_window, 1);
+    window->key = key;
+    window->account = account;
+    window->name = g_strdup(name);
+    window->type = is_chat ? PURPLE_LOG_CHAT : PURPLE_LOG_IM;
+    window->window = p_gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    p_gtk_window_set_title((GtkWindow *)window->window, title != NULL ? title : name);
+    p_gtk_window_set_default_size((GtkWindow *)window->window, 600, 600);
+    GdkPixbuf *icon = info_icon(account, name, is_chat);
+    if (icon != NULL) {
+        p_gtk_window_set_icon((GtkWindow *)window->window, icon);
+        g_object_unref(icon);
+    }
+    GtkWidget *notebook = p_gtk_notebook_new();
+    window->notebook = notebook;
+    for (int tab = 0; tab < INFO_TABS; tab++) {
+        GtkWidget *text = NULL, *toolbar = NULL, *scrolled = NULL;
+        GtkWidget *page = p_pidgin_create_imhtml(FALSE, &text, &toolbar, &scrolled);
+        // Pidgin's helper leaves pictures out, which the tabs have
+        p_gtk_imhtml_set_format_functions((GtkIMHtml *)text, GTK_IMHTML_ALL);
+        p_gtk_notebook_append_page((GtkNotebook *)notebook, page, p_gtk_label_new(info_tab_titles[tab]));
+        window->texts[tab] = text;
+    }
+    p_gtk_container_add((GtkContainer *)window->window, notebook);
+    g_hash_table_insert(info_windows, window->key, window);
+    g_signal_connect(window->window, "destroy", G_CALLBACK(info_window_destroyed), window);
+    p_gtk_widget_show_all(window->window);
+    g_signal_connect(notebook, "switch-page", G_CALLBACK(info_tab_switched), window);
+    if (tab == 0) {
+        fill_info_tab(window, 0);
+    } else {
+        // filled as it is switched to
+        p_gtk_notebook_set_current_page((GtkNotebook *)notebook, tab);
+    }
+    return TRUE;
+}
+
+// a name as the buddy list has it
+static char *info_title(PurpleAccount *account, const char *name, gboolean is_chat) {
+    if (is_chat) {
+        PurpleChat *chat = purple_blist_find_chat(account, name);
+        return g_strdup(chat != NULL ? purple_chat_get_name(chat) : name);
+    }
+    PurpleBuddy *buddy = purple_find_buddy(account, name);
+    return g_strdup(buddy != NULL ? purple_buddy_get_contact_alias(buddy) : name);
+}
+
+gboolean gowhatsapp_pidgin_open_info(PurpleAccount *account, const char *name) {
+    gboolean is_chat = g_str_has_suffix(name, "@g.us");
+    char *title = info_title(account, name, is_chat);
+    gboolean opened = open_info_window(account, name, is_chat, title, INFO_ABOUT);
+    g_free(title);
+    return opened;
+}
+
+gboolean gowhatsapp_pidgin_info_answer(PurpleAccount *account, const char *name, const char *html) {
+    char *key = g_strdup_printf("%s\t%s", purple_account_get_username(account), name);
+    info_window *window = info_windows != NULL ? g_hash_table_lookup(info_windows, key) : NULL;
+    g_free(key);
+    if (window == NULL || !window->filled[INFO_ABOUT]) {
+        // asked for by a window closed since: not shown in another
+        return info_windows_available;
+    }
+    GtkIMHtml *imhtml = (GtkIMHtml *)window->texts[INFO_ABOUT];
+    p_gtk_imhtml_delete(imhtml, NULL, NULL);
+    p_gtk_imhtml_append_text_with_images(imhtml, html, 0, NULL);
+    return TRUE;
+}
+
+static void blist_media_chosen(PurpleBlistNode *node, gpointer data) {
+    if (PURPLE_BLIST_NODE_IS_BUDDY(node)) {
+        PurpleBuddy *buddy = PURPLE_BUDDY(node);
+        open_info_window(purple_buddy_get_account(buddy), purple_buddy_get_name(buddy), FALSE, purple_buddy_get_contact_alias(buddy), INFO_MEDIA);
+    } else if (PURPLE_BLIST_NODE_IS_CHAT(node)) {
+        PurpleChat *chat = PURPLE_CHAT(node);
+        open_info_window(purple_chat_get_account(chat), g_hash_table_lookup(purple_chat_get_components(chat), "name"), TRUE, purple_chat_get_name(chat), INFO_MEDIA);
+    }
+}
+
+static void blist_media_menu(PurpleBlistNode *node, GList **menu, gpointer data) {
+    PurpleAccount *account = NULL;
+    if (PURPLE_BLIST_NODE_IS_BUDDY(node)) {
+        account = purple_buddy_get_account(PURPLE_BUDDY(node));
+    } else if (PURPLE_BLIST_NODE_IS_CHAT(node)) {
+        account = purple_chat_get_account(PURPLE_CHAT(node));
+    }
+    if (account != NULL && purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID)) {
+        *menu = g_list_append(*menu, purple_menu_action_new("Media, Files and Links...", PURPLE_CALLBACK(blist_media_chosen), NULL, NULL));
+    }
+}
+
+static void conversation_media_chosen(PurpleConversation *conv, gpointer data) {
+    open_info_window(purple_conversation_get_account(conv), purple_conversation_get_name(conv), purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT, purple_conversation_get_title(conv), INFO_MEDIA);
+}
+
+static void conversation_media_menu(PurpleConversation *conv, GList **menu, gpointer data) {
+    if (purple_strequal(purple_account_get_protocol_id(purple_conversation_get_account(conv)), GOWHATSAPP_PRPL_ID)) {
+        *menu = g_list_append(*menu, purple_menu_action_new("Media, Files and Links...", PURPLE_CALLBACK(conversation_media_chosen), NULL, NULL));
+    }
+}
+
+static void close_info_windows(void) {
+    if (info_windows == NULL) {
+        return;
+    }
+    GList *windows = g_hash_table_get_values(info_windows);
+    for (GList *w = windows; w != NULL; w = w->next) {
+        // its handler takes it out of the table and frees it
+        p_gtk_widget_destroy(((info_window *)w->data)->window);
+    }
+    g_list_free(windows);
+    g_hash_table_destroy(info_windows);
+    info_windows = NULL;
+}
+
+/*
+ * Pidgin quitting: the windows of information are closed while libpurple still has the pictures
+ * they show, which it gives up (purple_imgstore_uninit) before it unloads plug-ins; closed only
+ * then, each picture's release crashed Pidgin.
+ */
+static void core_quitting(gpointer data) {
+    close_info_windows();
+}
+
 static gboolean connect_signals(gpointer plugin) {
     connect_source = 0;
+    if (info_windows_available) {
+        purple_signal_connect(purple_get_core(), "quitting", plugin, PURPLE_CALLBACK(core_quitting), NULL);
+    }
     void *handle = p_pidgin_conversations_get_handle();
     purple_signal_connect(handle, "displaying-im-msg", plugin, PURPLE_CALLBACK(displaying_message), NULL);
     purple_signal_connect(handle, "displaying-chat-msg", plugin, PURPLE_CALLBACK(displaying_message), NULL);
     purple_signal_connect(handle, "displayed-im-msg", plugin, PURPLE_CALLBACK(displayed_message), NULL);
     purple_signal_connect(handle, "displayed-chat-msg", plugin, PURPLE_CALLBACK(displayed_message), NULL);
     purple_signal_connect(purple_conversations_get_handle(), "conversation-created", plugin, PURPLE_CALLBACK(conversation_created), NULL);
+    if (info_windows_available) {
+        purple_signal_connect(purple_blist_get_handle(), "blist-node-extended-menu", plugin, PURPLE_CALLBACK(blist_media_menu), NULL);
+        purple_signal_connect(p_pidgin_conversations_get_handle(), "conversation-extended-menu", plugin, PURPLE_CALLBACK(conversation_media_menu), NULL);
+    }
     popup_signal = g_signal_lookup("populate-popup", p_gtk_text_view_get_type());
     popup_hook = popup_signal ? g_signal_add_emission_hook(popup_signal, 0, populating_popup, NULL, NULL) : 0;
     return FALSE;
@@ -1931,6 +2248,21 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_text_buffer_get_line_count) &&
         LOOK_UP(self, gtk_text_buffer_get_iter_at_line) &&
         LOOK_UP(self, gtk_text_view_scroll_to_mark);
+    info_windows_available = ui_available &&
+        LOOK_UP(self, gtk_window_new) &&
+        LOOK_UP(self, gtk_notebook_new) &&
+        LOOK_UP(self, gtk_notebook_append_page) &&
+        LOOK_UP(self, gtk_label_new) &&
+        LOOK_UP(self, gtk_container_add) &&
+        LOOK_UP(self, gtk_window_present) &&
+        LOOK_UP(self, gtk_window_set_title) &&
+        LOOK_UP(self, gtk_window_set_default_size) &&
+        LOOK_UP(self, pidgin_create_imhtml) &&
+        LOOK_UP(self, gtk_imhtml_set_format_functions) &&
+        LOOK_UP(self, gtk_widget_destroy) &&
+        LOOK_UP(self, gtk_notebook_set_current_page) &&
+        LOOK_UP(self, gtk_window_set_icon) &&
+        LOOK_UP(self, gdk_pixbuf_new_from_file);
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
@@ -1950,6 +2282,10 @@ void gowhatsapp_pidgin_edit_uninit(void) {
         popup_hook = 0;
     }
     gowhatsapp_pidgin_writing_message(NULL);
+    if (info_windows_available) {
+        close_info_windows();
+    }
+    info_windows_available = FALSE;
     ui_available = FALSE;
 }
 
@@ -1983,6 +2319,14 @@ void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, 
 }
 
 void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep) {
+}
+
+gboolean gowhatsapp_pidgin_open_info(PurpleAccount *account, const char *name) {
+    return FALSE;
+}
+
+gboolean gowhatsapp_pidgin_info_answer(PurpleAccount *account, const char *name, const char *html) {
+    return FALSE;
 }
 
 #endif
