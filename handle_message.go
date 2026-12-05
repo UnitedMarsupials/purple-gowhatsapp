@@ -245,6 +245,8 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 			} else {
 				text += fmt.Sprintf("reacted with %s to %s.", *rm.Text, quote)
 			}
+			// the line of reactions under the message too
+			handler.note_reaction(info.MessageSource.Chat, info.MessageSource.IsGroup, info.MessageSource.Sender, rm.Key.GetID(), rm.GetText())
 		}
 	}
 	{

@@ -104,3 +104,73 @@ In Finch, or another front-end without Pidgin's window, edit a message of ours w
 
 * Each edit is a line with the new text, "<sender> edited the message from <time>: ...", shown
   and logged; the phone shows ours edited.
+
+## Reactions
+
+### R1. A reaction received
+
+Have the second account react to a message in the test group (`?react <a word of it> 👍`), then
+another member, or the phone, give the same reaction.
+
+* A line under the message lists the reaction, with its count once more than one gave it; the
+  line is not in the log. The notice "reacted with 👍 to message ..." is shown and logged, as
+  before.
+* Taken back (`?react <a word of it>`), the reaction goes from the line, or the line with it.
+
+### R2. Reacting from a message's menu
+
+Right-click a message, and pick a reaction from "React". Pick another one; then "Take Back
+Reaction".
+
+* The reaction is under the message, in bold as ours, in Pidgin and on the phone; the second
+  replaces the first, as WhatsApp has one reaction per member; taking it back removes it.
+* "React" marks ours with a tick; "Take Back Reaction" is there only while we gave one.
+* Log: `Reaction <emoji> to message <id> picked`.
+
+Then pick "Other Emoji…" under "React": type or paste an emoji none of the six is, such as 🎉,
+or a flag, or one with a skin tone; then, from it again, a word.
+
+* The emoji is given as ours, as the six are, on the phone too; "React" now lists it after the
+  six, ticked, and "Other Emoji…" offers it to change.
+* The word is not sent: a grey line says a reaction is an emoji. Cancelling sends nothing.
+* Log: `Reaction <emoji> to message <id> typed`.
+
+Since: only the six could be picked, where the phone app takes any emoji.
+
+### R3. Clicking a reaction
+
+Click a reaction someone else gave, on the line under a message; then click it again.
+
+* The first click gives it as ours too, in bold, its count one more; the second takes it back.
+* Log: `Reaction <emoji> to message <id> clicked: giving it`, then `taking it back`.
+
+### R4. Who reacted
+
+Point at a reaction under a group's message.
+
+* The tooltip lists who gave it: their names, and "you" for ours.
+
+### R5. Reactions and edits
+
+React to a message, then have it edited (as in E1).
+
+* The edit is written over the text; the line of reactions stays under it.
+
+### R6. Reactions across a restart
+
+React to a message (as in R2), have the other account react to it too, and restart Pidgin.
+
+* The reactions, all those ever heard, are kept in the plug-in's database (`whatsmeow.db` in
+  purple's directory, or the PostgreSQL one `database-address` names), table
+  `gowhatsapp_reactions`, each as it comes: `sqlite3 ~/.purple/whatsmeow.db "SELECT * FROM
+  gowhatsapp_reactions"` shows it at once. Read back as the account comes on: log `Loaded the
+  reactions to <n> messages.` Killed with `kill -9` right after a reaction, Pidgin still has it.
+* A file `<account>-reactions.json` an earlier version wrote is read in once, then renamed
+  `.imported`: log `Read the reactions to <n> messages from ...`.
+* A reaction coming after the restart joins those before: the line shows them all, counts
+  included, and ours stays bold, not taken for a new one.
+* With the history of the logs (H1), the message written from them has its line of reactions
+  under it as it opens.
+
+Since: reactions were kept only while connected; after a restart a message's line had only those
+come since.
