@@ -38,3 +38,6 @@ void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, 
 
 // The ID of the message being edited in the conversation's input field, if any, ending the edit
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);
+
+// Read on another device of ours: the conversation shows none of its messages as unseen (see read_sync.go)
+void gowhatsapp_pidgin_read_elsewhere(PurpleConversation *conv);

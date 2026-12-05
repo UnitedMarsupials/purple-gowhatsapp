@@ -174,10 +174,13 @@ static gboolean displaying_message(PurpleAccount *account, const char *who, char
 // Emitted by Pidgin once it has written into a conversation
 static void mark_displayed(PurpleConversation *conv);
 
+static void schedule_seen_check(PurpleConversation *conv);
+
 static void displayed_message(PurpleAccount *account, const char *who, char *message, PurpleConversation *conv, PurpleMessageFlags flags) {
     mark_displayed(conv);
     if (is_ours(conv)) {
         history_shown(conv);
+        schedule_seen_check(conv);
     }
 }
 
@@ -1762,6 +1765,7 @@ static void load_later_idle(PurpleConversation *conv, history_state *state, GSou
 // the scrollbar at its top or its end
 static void scrolled(GtkAdjustment *adjustment, gpointer data) {
     PurpleConversation *conv = data;
+    schedule_seen_check(conv);
     GtkIMHtml *imhtml;
     history_state *state = history_of(conv, &imhtml);
     if (state == NULL || adjustment->upper <= adjustment->page_size) {
@@ -1854,6 +1858,339 @@ static void fill_history(PurpleConversation *conv) {
         g_signal_connect(adjustment, "value-changed", G_CALLBACK(scrolled), conv);
     }
     g_signal_connect(imhtml, "scroll-event", G_CALLBACK(wheel_turned), conv);
+    schedule_seen_check(conv);
+}
+
+/*
+ * Seen: the messages of a conversation on screen before the user's eyes, as tdlib-purple has it:
+ * its tab the one its window shows, the window neither hidden nor minimized and focused, the screen
+ * neither locked nor blanked, the conversation not scrolling still, settled a second; then the
+ * messages any part of which is in sight. They are marked read on our other devices (see
+ * read_sync.go). Looked at again whenever that may have changed: a message written, the
+ * conversation scrolled, a tab chosen, a window focused, minimized or restored.
+ */
+#define SEEN_SETTLE_MS 1000
+#define SEEN_SOURCE_KEY "gowhatsapp-seen-source"
+
+static PurpleConversation *(*p_pidgin_conv_window_get_active_conversation)(const PidginWindow *win);
+static gboolean (*p_gtk_window_is_active)(GtkWindow *window);
+static GdkWindowState (*p_gdk_window_get_state)(GdkWindow *window);
+static void (*p_gtk_text_view_get_visible_rect)(GtkTextView *text_view, GdkRectangle *visible_rect);
+static GType (*p_gtk_widget_get_type)(void);
+static gboolean seen_available = FALSE;
+static gulong focus_in_hook = 0, focus_out_hook = 0, window_state_hook = 0;
+static guint focus_in_signal = 0, focus_out_signal = 0, window_state_signal = 0;
+static guint seen_all_source = 0;
+
+// The screen locked, by a locker telling it on the session's D-Bus, each desktop's under a name of its own
+typedef struct {
+    const char *name; // its interface too
+    const char *path;
+} screen_locker;
+static const screen_locker screen_lockers[] = {
+    {"org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver"}, // KDE's, xfce4-screensaver, light-locker
+    {"org.gnome.ScreenSaver", "/org/gnome/ScreenSaver"},
+    {"org.mate.ScreenSaver", "/org/mate/ScreenSaver"},
+    {"org.cinnamon.ScreenSaver", "/org/cinnamon/ScreenSaver"},
+    {"org.xfce.ScreenSaver", "/org/xfce/ScreenSaver"},
+};
+#define SCREEN_LOCKER_COUNT G_N_ELEMENTS(screen_lockers)
+static GDBusConnection *session_bus = NULL;
+static GCancellable *bus_cancellable = NULL;
+static guint locker_subscriptions[SCREEN_LOCKER_COUNT];
+static gboolean locker_active[SCREEN_LOCKER_COUNT];
+
+static void set_locker_active(gsize index, GVariant *value) {
+    if (value == NULL || !g_variant_is_of_type(value, G_VARIANT_TYPE("(b)"))) {
+        return;
+    }
+    gboolean active = FALSE;
+    g_variant_get(value, "(b)", &active);
+    if (active != locker_active[index]) {
+        purple_debug_info(GOWHATSAPP_NAME, "%s is %s.\n", screen_lockers[index].name, active ? "on" : "off");
+    }
+    locker_active[index] = active;
+}
+
+static void locker_changed(GDBusConnection *bus, const gchar *sender, const gchar *path, const gchar *interface, const gchar *signal, GVariant *parameters, gpointer data) {
+    set_locker_active(GPOINTER_TO_SIZE(data), parameters);
+}
+
+static void locker_answered(GObject *source, GAsyncResult *result, gpointer data) {
+    GError *error = NULL;
+    GVariant *reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
+    if (reply == NULL) {
+        g_error_free(error);
+        return;
+    }
+    if (session_bus != NULL) {
+        set_locker_active(GPOINTER_TO_SIZE(data), reply);
+    }
+    g_variant_unref(reply);
+}
+
+static void session_bus_found(GObject *source, GAsyncResult *result, gpointer data) {
+    GError *error = NULL;
+    GDBusConnection *bus = g_bus_get_finish(result, &error);
+    if (bus == NULL) {
+        g_error_free(error);
+        return;
+    }
+    session_bus = bus;
+    for (gsize i = 0; i < SCREEN_LOCKER_COUNT; i++) {
+        locker_subscriptions[i] = g_dbus_connection_signal_subscribe(bus, screen_lockers[i].name, screen_lockers[i].name, "ActiveChanged", NULL, NULL, G_DBUS_SIGNAL_FLAGS_NONE, locker_changed, GSIZE_TO_POINTER(i), NULL);
+        g_dbus_connection_call(bus, screen_lockers[i].name, screen_lockers[i].path, screen_lockers[i].name, "GetActive", NULL, G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, bus_cancellable, locker_answered, GSIZE_TO_POINTER(i));
+    }
+}
+
+static void connect_screen_lockers(void) {
+    bus_cancellable = g_cancellable_new();
+    g_bus_get(G_BUS_TYPE_SESSION, bus_cancellable, session_bus_found, NULL);
+}
+
+static void disconnect_screen_lockers(void) {
+    if (bus_cancellable != NULL) {
+        g_cancellable_cancel(bus_cancellable);
+        g_object_unref(bus_cancellable);
+        bus_cancellable = NULL;
+    }
+    if (session_bus != NULL) {
+        for (gsize i = 0; i < SCREEN_LOCKER_COUNT; i++) {
+            if (locker_subscriptions[i]) {
+                g_dbus_connection_signal_unsubscribe(session_bus, locker_subscriptions[i]);
+            }
+            locker_subscriptions[i] = 0;
+            locker_active[i] = FALSE;
+        }
+        g_object_unref(session_bus);
+        session_bus = NULL;
+    }
+}
+
+/*
+ * The screen locked, as above; or blanked by the X server, or its monitor put to sleep, as asked of
+ * its extensions, which Pidgin links against for its idle time: without them, or without X, it is
+ * taken not to be. A screensaver program telling neither grabs the keyboard, taking the focus.
+ */
+typedef struct { // XScreenSaverInfo, as in X11/extensions/scrnsaver.h
+    unsigned long window;
+    int state;
+    int kind;
+    unsigned long til_or_since;
+    unsigned long idle;
+    unsigned long event_mask;
+} screen_saver_info;
+#define SCREEN_SAVER_ON 1
+#define DPMS_MODE_ON 0
+
+static gboolean screen_blanked(void) {
+    for (gsize i = 0; i < SCREEN_LOCKER_COUNT; i++) {
+        if (locker_active[i]) {
+            return TRUE;
+        }
+    }
+    static gboolean looked_up = FALSE;
+    static void *display = NULL;
+    static unsigned long root = 0;
+    static int (*query_saver)(void *display, unsigned long drawable, screen_saver_info *info) = NULL;
+    static int (*dpms_info)(void *display, unsigned short *power_level, unsigned char *state) = NULL;
+    if (!looked_up) {
+        looked_up = TRUE;
+        GModule *self = g_module_open(NULL, 0);
+        void *(*get_display)(void) = NULL;
+        unsigned long (*get_root)(void) = NULL;
+        int (*saver_extension)(void *display, int *event_base, int *error_base) = NULL;
+        int (*dpms_extension)(void *display, int *event_base, int *error_base) = NULL;
+        int (*dpms_capable)(void *display) = NULL;
+        g_module_symbol(self, "gdk_x11_get_default_xdisplay", (gpointer *)&get_display);
+        g_module_symbol(self, "gdk_x11_get_default_root_xwindow", (gpointer *)&get_root);
+        g_module_symbol(self, "XScreenSaverQueryExtension", (gpointer *)&saver_extension);
+        g_module_symbol(self, "DPMSQueryExtension", (gpointer *)&dpms_extension);
+        g_module_symbol(self, "DPMSCapable", (gpointer *)&dpms_capable);
+        display = get_display != NULL ? get_display() : NULL;
+        root = display != NULL && get_root != NULL ? get_root() : 0;
+        int event_base, error_base;
+        if (root != 0 && saver_extension != NULL && saver_extension(display, &event_base, &error_base)) {
+            g_module_symbol(self, "XScreenSaverQueryInfo", (gpointer *)&query_saver);
+        }
+        if (display != NULL && dpms_extension != NULL && dpms_capable != NULL && dpms_extension(display, &event_base, &error_base) && dpms_capable(display)) {
+            g_module_symbol(self, "DPMSInfo", (gpointer *)&dpms_info);
+        }
+        g_module_close(self);
+        purple_debug_info(GOWHATSAPP_NAME, "Screen blanking %s told by the X server's saver, %s by DPMS.\n", query_saver != NULL ? "is" : "is not", dpms_info != NULL ? "is" : "is not");
+    }
+    screen_saver_info info;
+    if (query_saver != NULL && query_saver(display, root, &info) && info.state == SCREEN_SAVER_ON) {
+        return TRUE;
+    }
+    unsigned short power_level;
+    unsigned char enabled;
+    return dpms_info != NULL && dpms_info(display, &power_level, &enabled) && enabled && power_level != DPMS_MODE_ON;
+}
+
+// the conversation's tab the one its window shows, the window on screen
+static gboolean conversation_shown(PurpleConversation *conv) {
+    PidginWindow *win = get_imhtml(conv) != NULL ? PIDGIN_CONVERSATION(conv)->win : NULL;
+    GtkWidget *window = win != NULL ? win->window : NULL;
+    return window != NULL && p_pidgin_conv_window_get_active_conversation(win) == conv &&
+        GTK_WIDGET_MAPPED(window) && window->window != NULL && !(p_gdk_window_get_state(window->window) & GDK_WINDOW_STATE_ICONIFIED);
+}
+
+static gboolean conversation_focused(PurpleConversation *conv) {
+    return conversation_shown(conv) && p_gtk_window_is_active((GtkWindow *)(PIDGIN_CONVERSATION(conv)->win->window));
+}
+
+// the messages any part of which is between the top and the bottom of the conversation on screen
+static GPtrArray *messages_in_sight(GtkIMHtml *imhtml) {
+    GPtrArray *ids = g_ptr_array_new_with_free_func(g_free);
+    GtkTextView *view = (GtkTextView *)imhtml;
+    GdkRectangle rect;
+    GtkTextIter iter, last;
+    p_gtk_text_view_get_visible_rect(view, &rect);
+    p_gtk_text_view_get_iter_at_location(view, &iter, rect.x, rect.y);
+    p_gtk_text_view_get_iter_at_location(view, &last, rect.x + rect.width, rect.y + rect.height - 1);
+    char *first = find_message_at(imhtml->text_buffer, &iter);
+    if (first != NULL) {
+        g_ptr_array_add(ids, first);
+    }
+    do {
+        GSList *marks = p_gtk_text_iter_get_marks(&iter);
+        for (GSList *mark = marks; mark != NULL; mark = mark->next) {
+            const char *name = p_gtk_text_mark_get_name(mark->data);
+            if (name != NULL && g_str_has_prefix(name, MARK_START)) {
+                const char *id = name + strlen(MARK_START);
+                if (ids->len == 0 || !purple_strequal(g_ptr_array_index(ids, ids->len - 1), id)) {
+                    g_ptr_array_add(ids, g_strdup(id));
+                }
+            }
+        }
+        g_slist_free(marks);
+    } while (p_gtk_text_iter_compare(&iter, &last) < 0 && p_gtk_text_iter_forward_char(&iter));
+    return ids;
+}
+
+static gboolean check_seen(gpointer data) {
+    PurpleConversation *conv = data;
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    gboolean focused = imhtml != NULL && conversation_focused(conv);
+    // still scrolling to its end; or nobody sees it until the screen wakes, which nothing tells: asked again
+    if (imhtml != NULL && (imhtml->scroll_src || (focused && screen_blanked()))) {
+        return G_SOURCE_CONTINUE;
+    }
+    purple_conversation_set_data(conv, SEEN_SOURCE_KEY, NULL);
+    if (focused) {
+        GPtrArray *ids = messages_in_sight(imhtml);
+        if (ids->len > 0) {
+            gowhatsapp_go_messages_seen(purple_conversation_get_account(conv), (char *)purple_conversation_get_name(conv), (char **)ids->pdata, (int)ids->len);
+        }
+        g_ptr_array_free(ids, TRUE);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void stop_seen_check(PurpleConversation *conv) {
+    guint source = GPOINTER_TO_UINT(purple_conversation_get_data(conv, SEEN_SOURCE_KEY));
+    if (source) {
+        g_source_remove(source);
+        purple_conversation_set_data(conv, SEEN_SOURCE_KEY, NULL);
+    }
+}
+
+// looked at once it has stood still a while: anew, if asked again meanwhile
+static void schedule_seen_check(PurpleConversation *conv) {
+    if (!seen_available || get_imhtml(conv) == NULL) {
+        return;
+    }
+    stop_seen_check(conv);
+    purple_conversation_set_data(conv, SEEN_SOURCE_KEY, GUINT_TO_POINTER(g_timeout_add(SEEN_SETTLE_MS, check_seen, conv)));
+}
+
+// every conversation of ours, as a window was focused, minimized or restored, or a tab chosen
+static gboolean schedule_seen_all(gpointer data) {
+    seen_all_source = 0;
+    for (GList *c = purple_get_conversations(); c != NULL; c = c->next) {
+        if (get_imhtml(c->data) != NULL && conversation_shown(c->data)) {
+            schedule_seen_check(c->data);
+        }
+    }
+    return G_SOURCE_REMOVE;
+}
+
+// once Pidgin is done: a window's chosen tab, and whether it is active, are told only after
+static void schedule_seen_all_later(void) {
+    if (seen_all_source == 0) {
+        seen_all_source = g_idle_add(schedule_seen_all, NULL);
+    }
+}
+
+static gboolean window_changed(GSignalInvocationHint *hint, guint count, const GValue *params, gpointer data) {
+    schedule_seen_all_later();
+    return TRUE;
+}
+
+static void conversation_switched(PurpleConversation *conv, gpointer data) {
+    schedule_seen_all_later();
+}
+
+static void deleting_conversation(PurpleConversation *conv, gpointer data) {
+    stop_seen_check(conv);
+}
+
+static void connect_seen(gpointer plugin) {
+    if (!seen_available) {
+        return;
+    }
+    focus_in_signal = g_signal_lookup("focus-in-event", p_gtk_widget_get_type());
+    focus_out_signal = g_signal_lookup("focus-out-event", p_gtk_widget_get_type());
+    window_state_signal = g_signal_lookup("window-state-event", p_gtk_widget_get_type());
+    focus_in_hook = focus_in_signal ? g_signal_add_emission_hook(focus_in_signal, 0, window_changed, NULL, NULL) : 0;
+    focus_out_hook = focus_out_signal ? g_signal_add_emission_hook(focus_out_signal, 0, window_changed, NULL, NULL) : 0;
+    window_state_hook = window_state_signal ? g_signal_add_emission_hook(window_state_signal, 0, window_changed, NULL, NULL) : 0;
+    purple_signal_connect(p_pidgin_conversations_get_handle(), "conversation-switched", plugin, PURPLE_CALLBACK(conversation_switched), NULL);
+    purple_signal_connect(purple_conversations_get_handle(), "deleting-conversation", plugin, PURPLE_CALLBACK(deleting_conversation), NULL);
+    connect_screen_lockers();
+}
+
+static void disconnect_seen(void) {
+    if (focus_in_hook) {
+        g_signal_remove_emission_hook(focus_in_signal, focus_in_hook);
+    }
+    if (focus_out_hook) {
+        g_signal_remove_emission_hook(focus_out_signal, focus_out_hook);
+    }
+    if (window_state_hook) {
+        g_signal_remove_emission_hook(window_state_signal, window_state_hook);
+    }
+    focus_in_hook = focus_out_hook = window_state_hook = 0;
+    if (seen_all_source) {
+        g_source_remove(seen_all_source);
+        seen_all_source = 0;
+    }
+    for (GList *c = purple_get_conversations(); c != NULL; c = c->next) {
+        stop_seen_check(c->data);
+    }
+    disconnect_screen_lockers();
+}
+
+/*
+ * Read on another device: the conversation shows none of its messages as unseen, as Pidgin's
+ * gtkconv_set_unseen() does it, which it does not export.
+ */
+void gowhatsapp_pidgin_read_elsewhere(PurpleConversation *conv) {
+    PidginConversation *gtkconv = get_imhtml(conv) != NULL ? PIDGIN_CONVERSATION(conv) : NULL;
+    if (gtkconv != NULL && gtkconv->active_conv != conv) {
+        return;
+    }
+    if (gtkconv != NULL) {
+        if (gtkconv->unseen_state == PIDGIN_UNSEEN_NONE) {
+            return;
+        }
+        gtkconv->unseen_count = 0;
+        gtkconv->unseen_state = PIDGIN_UNSEEN_NONE;
+    }
+    purple_conversation_set_data(conv, "unseen-count", GINT_TO_POINTER(0));
+    purple_conversation_set_data(conv, "unseen-state", GINT_TO_POINTER(PIDGIN_UNSEEN_NONE));
+    purple_conversation_update(conv, PURPLE_CONV_UPDATE_UNSEEN);
 }
 
 static void conversation_created(PurpleConversation *conv, gpointer data) {
@@ -1873,6 +2210,7 @@ static gboolean connect_signals(gpointer plugin) {
     purple_signal_connect(purple_conversations_get_handle(), "conversation-created", plugin, PURPLE_CALLBACK(conversation_created), NULL);
     popup_signal = g_signal_lookup("populate-popup", p_gtk_text_view_get_type());
     popup_hook = popup_signal ? g_signal_add_emission_hook(popup_signal, 0, populating_popup, NULL, NULL) : 0;
+    connect_seen(plugin);
     return FALSE;
 }
 
@@ -1931,6 +2269,12 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_text_buffer_get_line_count) &&
         LOOK_UP(self, gtk_text_buffer_get_iter_at_line) &&
         LOOK_UP(self, gtk_text_view_scroll_to_mark);
+    seen_available = ui_available &&
+        LOOK_UP(self, pidgin_conv_window_get_active_conversation) &&
+        LOOK_UP(self, gtk_window_is_active) &&
+        LOOK_UP(self, gdk_window_get_state) &&
+        LOOK_UP(self, gtk_text_view_get_visible_rect) &&
+        LOOK_UP(self, gtk_widget_get_type);
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
@@ -1950,6 +2294,10 @@ void gowhatsapp_pidgin_edit_uninit(void) {
         popup_hook = 0;
     }
     gowhatsapp_pidgin_writing_message(NULL);
+    if (seen_available) {
+        disconnect_seen();
+    }
+    seen_available = FALSE;
     ui_available = FALSE;
 }
 
@@ -1960,6 +2308,12 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
 }
 
 void gowhatsapp_pidgin_edit_uninit(void) {
+}
+
+// read on another device: the conversation shows nothing as unseen, as far as purple tells
+void gowhatsapp_pidgin_read_elsewhere(PurpleConversation *conv) {
+    purple_conversation_set_data(conv, "unseen-count", GINT_TO_POINTER(0));
+    purple_conversation_update(conv, PURPLE_CONV_UPDATE_UNSEEN);
 }
 
 void gowhatsapp_pidgin_writing_message(const char *id) {
