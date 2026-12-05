@@ -193,8 +193,8 @@ React to a message (as in R2), have the other account react to it too, and resta
   `.imported`: log `Read the reactions to <n> messages from ...`.
 * A reaction coming after the restart joins those before: the line shows them all, counts
   included, and ours stays bold, not taken for a new one.
-* With the history of the logs (H1), the message written from them has its line of reactions
-  under it as it opens.
+* (With the branch "history", which fills a conversation from its logs, its H1: the message
+  written from them has its line of reactions under it as it opens. Not on this branch alone.)
 
 Since: reactions were kept only while connected; after a restart a message's line had only those
 come since.

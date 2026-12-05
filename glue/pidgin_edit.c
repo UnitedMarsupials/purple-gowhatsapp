@@ -1095,7 +1095,11 @@ static void place_reactions(PurpleConversation *conv, GtkIMHtml *imhtml, const c
             p_gtk_text_buffer_get_iter_at_mark(buffer, &end, after);
             gint start = p_gtk_text_iter_get_offset(&end);
             char *escaped = g_markup_escape_text(emoji, -1);
-            char *html = g_strdup_printf("<font size=\"2\">%s%s%s%s%s</font>", ours ? "<b>" : "", escaped, purple_strequal(count, "1") ? "" : " ", purple_strequal(count, "1") ? "" : count, ours ? "</b>" : "");
+            // a number, as reactions_text writes it
+            int how_many = atoi(count);
+            char *counted = how_many > 1 ? g_strdup_printf(" %d", how_many) : g_strdup("");
+            char *html = g_strdup_printf("<font size=\"2\">%s%s%s%s</font>", ours ? "<b>" : "", escaped, counted, ours ? "</b>" : "");
+            g_free(counted);
             p_gtk_imhtml_insert_html_at_iter(imhtml, html, GTK_IMHTML_NO_SCROLL, &end);
             p_gtk_text_buffer_get_iter_at_mark(buffer, &end, after);
             g_free(html);
