@@ -2142,6 +2142,8 @@ enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON, CO
 #define TYPED_INDEX -2
 // the button taking what was typed as it is, whatever is picked in the list
 #define RESPONSE_TYPED 1
+// a row not matching what is searched (see list_rank)
+#define RANK_NONE 7
 
 typedef struct {
     GtkListStore *store;
@@ -2151,6 +2153,9 @@ typedef struct {
     GtkWidget *view;
     GtkWidget *entry;
     gchar *needle;
+    guint count;
+    char **searched;                       // each row's label and details, case-folded, by index
+    int *ranks;                            // how well each row matches what is searched (see list_rank), by index
     gowhatsapp_chosen_func chosen;
     gowhatsapp_chosen_one_func chosen_one; // picking one: no ticks
     GtkCellRenderer *text;                 // of the labels, wrapped to the list's width
@@ -2172,12 +2177,8 @@ static gboolean list_item_visible(GtkTreeModel *model, GtkTreeIter *iter, gpoint
     if (chooser->needle == NULL || *chooser->needle == '\0') {
         return TRUE;
     }
-    gchar *searched = NULL;
     // the details too: a group is found by a member's name, an emoji by its keywords
-    p_gtk_tree_model_get(model, iter, COLUMN_SEARCHED, &searched, -1);
-    gboolean visible = searched != NULL && strstr(searched, chooser->needle) != NULL;
-    g_free(searched);
-    return visible;
+    return index >= 0 && (guint)index < chooser->count && chooser->ranks[index] < RANK_NONE;
 }
 
 /*
@@ -2218,49 +2219,38 @@ static gboolean word_starts(const char *text, const char *at) {
     return !g_unichar_isalnum(before);
 }
 
-static int list_rank(list_chooser *chooser, GtkTreeModel *model, GtkTreeIter *iter) {
-    int index = -1;
-    gchar *searched = NULL;
-    p_gtk_tree_model_get(model, iter, COLUMN_INDEX, &index, COLUMN_SEARCHED, &searched, -1);
-    if (index == TYPED_INDEX) {
-        g_free(searched);
-        return -1;
+static int list_rank(const char *searched, const char *needle) {
+    if (searched == NULL || needle == NULL || *needle == '\0') {
+        return 0;
     }
-    int rank = 7;
-    const char *needle = chooser->needle;
-    if (searched != NULL && needle != NULL && *needle != '\0') {
-        char *newline = strchr(searched, '\n');
-        char *details = newline != NULL ? newline + 1 : NULL;
-        if (newline != NULL) {
-            *newline = '\0';
-        }
-        // the label past the emoji and the spaces after it
-        char *name = searched;
-        while (*name != '\0' && !g_unichar_isalnum(g_utf8_get_char(name))) {
-            name = g_utf8_next_char(name);
-        }
-        for (int part = 0; part < 2 && rank == 7; part++) {
-            const char *text = part == 0 ? name : details;
-            for (const char *at = text != NULL ? strstr(text, needle) : NULL; at != NULL; at = strstr(at + 1, needle)) {
-                int here = part * 3 + (at == text ? 0 : word_starts(text, at) ? 1 : 2);
-                rank = MIN(rank, here);
-            }
-        }
+    int rank = RANK_NONE;
+    const char *newline = strchr(searched, '\n');
+    // the label past the emoji and the spaces after it, then the details
+    const char *name = searched;
+    while (*name != '\0' && *name != '\n' && !g_unichar_isalnum(g_utf8_get_char(name))) {
+        name = g_utf8_next_char(name);
     }
-    g_free(searched);
+    for (const char *at = strstr(searched, needle); at != NULL && rank > 0; at = strstr(at + 1, needle)) {
+        gboolean in_details = newline != NULL && at > newline;
+        const char *text = in_details ? newline + 1 : name;
+        int here = (in_details ? 3 : 0) + (at == text ? 0 : word_starts(text, at) ? 1 : 2);
+        rank = MIN(rank, here);
+    }
     return rank;
 }
 
 // best first, else as listed
 static gint list_compare(GtkTreeModel *model, GtkTreeIter *a, GtkTreeIter *b, gpointer data) {
     list_chooser *chooser = data;
-    int rank_a = list_rank(chooser, model, a), rank_b = list_rank(chooser, model, b);
-    if (rank_a != rank_b) {
-        return rank_a - rank_b;
-    }
     int index_a = -1, index_b = -1;
     p_gtk_tree_model_get(model, a, COLUMN_INDEX, &index_a, -1);
     p_gtk_tree_model_get(model, b, COLUMN_INDEX, &index_b, -1);
+    // what was typed first of all
+    int rank_a = index_a >= 0 && (guint)index_a < chooser->count ? chooser->ranks[index_a] : -1;
+    int rank_b = index_b >= 0 && (guint)index_b < chooser->count ? chooser->ranks[index_b] : -1;
+    if (rank_a != rank_b) {
+        return rank_a - rank_b;
+    }
     return index_a - index_b;
 }
 
@@ -2278,6 +2268,10 @@ static void list_search_changed(GtkEditable *editable, gpointer data) {
     const char *typed = p_gtk_entry_get_text((GtkEntry *)chooser->entry);
     g_free(chooser->needle);
     chooser->needle = g_utf8_casefold(typed, -1);
+    // each row's rank, once, for the filter and the sorting
+    for (guint i = 0; i < chooser->count; i++) {
+        chooser->ranks[i] = list_rank(chooser->searched[i], chooser->needle);
+    }
     GtkTreeIter first;
     if (chooser->typed_format != NULL && p_gtk_tree_model_get_iter_first((GtkTreeModel *)chooser->store, &first)) {
         // the first row says what was typed, to be picked as it is
@@ -2445,6 +2439,8 @@ static void list_chooser_free(gpointer data) {
     }
     g_free(chooser->needle);
     g_free(chooser->typed_format);
+    g_strfreev(chooser->searched);
+    g_free(chooser->ranks);
     g_free(chooser);
 }
 
@@ -2490,6 +2486,9 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
     // let go with the dialog
     g_object_set_data_full(G_OBJECT(dialog), "gowhatsapp-chooser", chooser, list_chooser_free);
     // kept with the chooser, for the ticks of the items not shown
+    chooser->count = count;
+    chooser->searched = g_new0(char *, count + 1);
+    chooser->ranks = g_new0(int, count + 1);
     chooser->store = p_gtk_list_store_new(7, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING, chooser_icons ? p_gdk_pixbuf_get_type() : G_TYPE_OBJECT, G_TYPE_STRING, G_TYPE_STRING);
     if (chooser->typed_format != NULL) {
         // first, what was typed, as it is: filled in as it is typed
@@ -2504,13 +2503,11 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
         char *more = details != NULL && details[i] != NULL && chooser->chosen_one == NULL ? g_markup_escape_text(details[i], -1) : NULL;
         char *markup = more != NULL ? g_strdup_printf("%s\n<small><span foreground=\"#888888\">%s</span></small>", label, more) : g_strdup(label);
         char *both = g_strconcat(labels[i], "\n", details != NULL && details[i] != NULL ? details[i] : "", NULL);
-        char *searched = g_utf8_casefold(both, -1);
+        chooser->searched[i] = g_utf8_casefold(both, -1);
         g_free(both);
         p_gtk_list_store_append(chooser->store, &iter);
         GdkPixbuf *icon = chooser_icons && accounts != NULL && accounts[i] != NULL ? p_pidgin_create_prpl_icon(accounts[i], PIDGIN_PRPL_ICON_SMALL) : NULL;
-        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, COLUMN_ICON, icon, COLUMN_SEARCHED, searched,
-            COLUMN_TOOLTIP, tooltips != NULL ? tooltips[i] : NULL, -1);
-        g_free(searched);
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, COLUMN_ICON, icon, COLUMN_TOOLTIP, tooltips != NULL ? tooltips[i] : NULL, -1);
         if (icon != NULL) {
             g_object_unref(icon);
         }
