@@ -354,8 +354,13 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 	handler.handle_attachment(message, info.ID, info.MessageSource, info.Timestamp)
 	// evt.Info still holds the chat and sender as received, before the conversions above
 	handler.add_to_cache(message, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)
-	// unread until seen here, or read elsewhere (see read_sync.go): not our own, nor an edit, nor a status
+	/* Unread until seen here, or read elsewhere (see read_sync.go), and its receipt, as the setting
+	 * says when: not for our own, nor an edit (of a message receipted already), nor a status
+	 * (which would tell its author it was viewed) */
 	if !evt.Info.IsFromMe && !isEdit && evt.Info.Chat != types.StatusBroadcastJID {
-		handler.note_unread(info.MessageSource.Chat.ToNonAD(), evt.Info.ID, evt.Info.Chat, evt.Info.Sender)
+		chat := info.MessageSource.Chat.ToNonAD()
+		handler.note_unread(chat, evt.Info.ID, evt.Info.Chat, evt.Info.Sender)
+		handler.mark_read_defer(evt.Info.ID, chat, evt.Info.Chat, evt.Info.Sender)
+		handler.mark_read_if_on_receival(chat)
 	}
 }
