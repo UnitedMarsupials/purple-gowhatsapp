@@ -95,6 +95,7 @@ static GList * actions(PurplePlugin *plugin, gpointer context) {
 static gboolean
 libpurple2_plugin_load(PurplePlugin *plugin)
 {
+    gowhatsapp_info_init(plugin);
     return TRUE;
 }
 
@@ -129,6 +130,7 @@ static PurplePluginProtocolInfo prpl_info = {
     // managing buddies (contacts)
     .add_buddy = gowhatsapp_add_buddy,
     .tooltip_text = gowhatsapp_tooltip_text,
+    .get_info = gowhatsapp_get_info,
     // file transfer
     .new_xfer = gowhatsapp_new_xfer,
     .send_typing = gowhatsapp_send_typing,
