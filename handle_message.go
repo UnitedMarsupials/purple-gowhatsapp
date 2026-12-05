@@ -344,4 +344,11 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 	}
 	// evt.Info still holds the chat and sender as received, before the conversions above
 	handler.add_to_cache(message, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)
+	/* Its receipt, as the setting says when: not for our own, nor an edit (of a message receipted
+	 * already), nor a status (which would tell its author it was viewed) */
+	if !evt.Info.IsFromMe && !isEdit && evt.Info.Chat != types.StatusBroadcastJID {
+		chat := info.MessageSource.Chat.ToNonAD()
+		handler.mark_read_defer(evt.Info.ID, chat, evt.Info.Chat, evt.Info.Sender)
+		handler.mark_read_if_on_receival(chat)
+	}
 }
