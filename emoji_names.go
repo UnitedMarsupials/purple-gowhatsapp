@@ -28,6 +28,14 @@ type emoji_name struct {
 	keywords []string // the user's language's and English
 }
 
+/*
+ * CLDR names emoji without the variation selector (U+FE0F) that emoji-test.txt's fully qualified
+ * ones have ("❣" for "❣️", "❤‍🔥" for "❤️‍🔥"): matched without it, kept with it, as sent.
+ */
+func emoji_key(emoji string) string {
+	return strings.ReplaceAll(emoji, "\uFE0F", "")
+}
+
 var emoji_names struct {
 	sync.Once
 	list []emoji_name
@@ -97,11 +105,12 @@ func read_cldr_annotations(path string, names map[string]*emoji_name, order *[]s
 		if annotation.Emoji == "" || text == "" || strings.Contains(text, "↑↑↑") {
 			continue
 		}
-		entry, known := names[annotation.Emoji]
+		key := emoji_key(annotation.Emoji)
+		entry, known := names[key]
 		if !known {
 			entry = &emoji_name{emoji: annotation.Emoji}
-			names[annotation.Emoji] = entry
-			*order = append(*order, annotation.Emoji)
+			names[key] = entry
+			*order = append(*order, key)
 		}
 		if annotation.Type == "tts" {
 			// the first language's name, the others' among the keywords
@@ -143,11 +152,12 @@ func read_emoji_test(path string, names map[string]*emoji_name, order *[]string)
 			continue
 		}
 		emoji, name := fields[0], strings.Join(fields[2:], " ")
-		entry, known := names[emoji]
+		key := emoji_key(emoji)
+		entry, known := names[key]
 		if !known {
 			entry = &emoji_name{emoji: emoji}
-			names[emoji] = entry
-			*order = append(*order, emoji)
+			names[key] = entry
+			*order = append(*order, key)
 		}
 		if entry.name == "" {
 			entry.name = name
@@ -181,13 +191,15 @@ func load_emoji_names() []emoji_name {
 		test_order := []string{}
 		read_emoji_test(test, test_names, &test_order)
 		listed := map[string]bool{}
-		for _, emoji := range test_order {
-			if entry, known := names[emoji]; known {
-				entry.keywords = append(entry.keywords, test_names[emoji].name)
+		for _, key := range test_order {
+			if entry, known := names[key]; known {
+				entry.keywords = append(entry.keywords, test_names[key].name)
+				// fully qualified, as the phone app sends it
+				entry.emoji = test_names[key].emoji
 			} else {
-				names[emoji] = test_names[emoji]
+				names[key] = test_names[key]
 			}
-			listed[emoji] = true
+			listed[key] = true
 		}
 		for _, emoji := range order {
 			if !listed[emoji] {

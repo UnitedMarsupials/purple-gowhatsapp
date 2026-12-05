@@ -2297,12 +2297,15 @@ static void list_search_changed(GtkEditable *editable, gpointer data) {
             found = first;
         }
         if (picker_available) {
-            // from the top, the row of what was typed in sight above what was found
+            /* from the top, the row of what was typed in sight above what was found, the second
+             * row: selected only, as a tree view keeps one scroll asked for, the last */
             GtkTreePath *top = p_gtk_tree_model_get_path(chooser->shown, &first);
             p_gtk_tree_view_scroll_to_cell((GtkTreeView *)chooser->view, top, NULL, TRUE, 0, 0);
             p_gtk_tree_path_free(top);
+            p_gtk_tree_selection_select_iter(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &found);
+        } else {
+            list_select(chooser, &found);
         }
-        list_select(chooser, &found);
     }
 }
 

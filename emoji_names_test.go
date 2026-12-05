@@ -21,9 +21,9 @@ func TestEmojiNames(t *testing.T) {
 	t.Setenv("LC_MESSAGES", "")
 	t.Setenv("LANG", "uk_UA.KOI8-U")
 	// without CLDR: emoji-test.txt, in English
-	write("unicode/emoji/emoji-test.txt", "# group: Smileys\n1F44D ; fully-qualified # 👍 E0.6 thumbs up\n2764 ; unqualified # ❤ E0.6 red heart\n2764 FE0F ; fully-qualified # ❤️ E0.6 red heart\n")
+	write("unicode/emoji/emoji-test.txt", "# group: Smileys\n1F44D ; fully-qualified # 👍 E0.6 thumbs up\n2763 FE0F ; fully-qualified # ❣️ E1.0 heart exclamation\n2764 ; unqualified # ❤ E0.6 red heart\n2764 FE0F ; fully-qualified # ❤️ E0.6 red heart\n")
 	list := load_emoji_names()
-	if len(list) != 2 || list[0].emoji != "👍" || list[0].name != "thumbs up" || list[1].emoji != "❤️" {
+	if len(list) != 3 || list[0].emoji != "👍" || list[0].name != "thumbs up" || list[2].emoji != "❤️" {
 		t.Fatalf("from emoji-test.txt: %+v", list)
 	}
 	// with CLDR: the user's language's names first, English among the keywords
@@ -37,17 +37,22 @@ func TestEmojiNames(t *testing.T) {
 		<annotation cp="👍">+1 | чудово | палець угору</annotation>
 		<annotation cp="👍" type="tts">великі пальці вгору</annotation>
 		<annotation cp="∞">↑↑↑</annotation>
+		<annotation cp="❣">серце | знак оклику</annotation>
+		<annotation cp="❣" type="tts">знак оклику у формі серця</annotation>
 	</annotations></ldml>`)
 	write("unicode/cldr/common/annotationsDerived/en.xml", `<ldml><annotations>
 		<annotation cp="👍🏽">thumbs up | medium skin tone</annotation>
 		<annotation cp="👍🏽" type="tts">thumbs up: medium skin tone</annotation>
 	</annotations></ldml>`)
 	list = load_emoji_names()
-	// in emoji-test.txt's order (❤️ known from it only), CLDR's others after
-	if len(list) != 4 || list[1].emoji != "❤️" || list[1].name != "red heart" {
+	// in emoji-test.txt's order (❤️ known from it only), CLDR's others after; ❣ matched to ❣️, sent so
+	if len(list) != 5 || list[2].emoji != "❤️" || list[2].name != "red heart" {
 		t.Fatalf("from CLDR and emoji-test.txt: %+v", list)
 	}
-	list = append(list[:1], list[2:]...)
+	if list[1].emoji != "❣️" || list[1].name != "знак оклику у формі серця" {
+		t.Errorf("❣️: %+v", list[1])
+	}
+	list = append(list[:1], list[3:]...)
 	if len(list) != 3 {
 		t.Fatalf("from CLDR: %+v", list)
 	}
