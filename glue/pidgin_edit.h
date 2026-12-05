@@ -47,3 +47,13 @@ char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);
  */
 typedef void (*gowhatsapp_chosen_func)(GArray *indices, gpointer data);
 gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy);
+
+/*
+ * Asks to pick one of the labels, as gowhatsapp_pidgin_choose_from_list does, with no ticks: Enter
+ * takes the first one found by the search, Up and Down in the search's field move in the list.
+ * With typed_format (a "%s" in it, for the text typed, as markup), a row first says what was
+ * typed, to be taken as it is. Calls chosen with the index picked, or -1 and the text typed, then
+ * destroy with data. FALSE, without Pidgin's window, and nothing asked.
+ */
+typedef void (*gowhatsapp_chosen_one_func)(int index, const char *typed, gpointer data);
+gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, guint count, const char *typed_format, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy);

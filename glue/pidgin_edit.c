@@ -102,6 +102,13 @@ static GtkWidget *(*p_gtk_label_new)(const gchar *str);
 static void (*p_gtk_widget_destroy)(GtkWidget *widget);
 // the protocols' icons in the list, if these are found too
 static gboolean chooser_icons = FALSE;
+// for picking one, with the keys of the search's field moving in the list too
+static GtkTreePath *(*p_gtk_tree_model_get_path)(GtkTreeModel *tree_model, GtkTreeIter *iter);
+static gboolean (*p_gtk_tree_model_get_iter)(GtkTreeModel *tree_model, GtkTreeIter *iter, GtkTreePath *path);
+static gboolean (*p_gtk_tree_path_prev)(GtkTreePath *path);
+static void (*p_gtk_tree_path_free)(GtkTreePath *path);
+static void (*p_gtk_tree_view_scroll_to_cell)(GtkTreeView *tree_view, GtkTreePath *path, GtkTreeViewColumn *column, gboolean use_align, gfloat row_align, gfloat col_align);
+static gboolean picker_available = FALSE;
 static GdkPixbuf *(*p_pidgin_create_prpl_icon)(PurpleAccount *account, PidginPrplIconSize size);
 static GType (*p_gdk_pixbuf_get_type)(void);
 static GtkCellRenderer *(*p_gtk_cell_renderer_pixbuf_new)(void);
@@ -809,23 +816,14 @@ static GtkWidget *reaction_item(PurpleConversation *conv, const char *label, con
 }
 
 /*
- * Whether what was typed as a reaction can be one: WhatsApp takes any emoji, of one or more
- * characters (a flag, a skin tone, a family joined by zero-width joiners), but no words and no
- * spaces.
+ * Whether what was typed as a reaction can be one: WhatsApp takes any text, not only an emoji (a
+ * flag, a skin tone, a family joined by zero-width joiners), letters and words too, as its server
+ * passes them on; not too long, though.
  */
-static gboolean emoji_acceptable(const char *text) {
-    if (text == NULL || *text == '\0' || strlen(text) > 64 || !g_utf8_validate(text, -1, NULL)) {
-        return FALSE;
-    }
-    gboolean pictured = FALSE;
-    for (const char *p = text; *p != '\0'; p = g_utf8_next_char(p)) {
-        gunichar c = g_utf8_get_char(p);
-        if (g_unichar_isspace(c) || g_unichar_isalpha(c)) {
-            return FALSE;
-        }
-        pictured = pictured || c >= 0xa9;
-    }
-    return pictured;
+#define REACTION_LENGTH_MAX 64 // bytes
+
+static gboolean reaction_acceptable(const char *text) {
+    return text != NULL && *text != '\0' && strlen(text) <= REACTION_LENGTH_MAX && g_utf8_validate(text, -1, NULL);
 }
 
 static void other_reaction_typed(gpointer data, const char *typed) {
@@ -833,11 +831,11 @@ static void other_reaction_typed(gpointer data, const char *typed) {
     char *emoji = g_strstrip(g_strdup(typed != NULL ? typed : ""));
     if (g_list_find(purple_get_conversations(), request->conv) == NULL) {
         // closed meanwhile
-    } else if (emoji_acceptable(emoji)) {
+    } else if (reaction_acceptable(emoji)) {
         purple_debug_info(GOWHATSAPP_NAME, "Reaction %s to message %s typed.\n", emoji, request->id);
         react(request->conv, request->id, emoji);
     } else if (*emoji != '\0') {
-        purple_conversation_write(request->conv, "", "Not sent as a reaction: a reaction is an emoji, with no letters or spaces.", PURPLE_MESSAGE_SYSTEM | PURPLE_MESSAGE_NO_LOG | PURPLE_MESSAGE_ERROR, time(NULL));
+        purple_conversation_write(request->conv, "", "Not sent as a reaction: too long for one.", PURPLE_MESSAGE_SYSTEM | PURPLE_MESSAGE_NO_LOG | PURPLE_MESSAGE_ERROR, time(NULL));
     }
     g_free(emoji);
     reaction_request_free(request, NULL);
@@ -848,6 +846,72 @@ static void other_reaction_cancelled(gpointer data, const char *typed) {
 }
 
 // Any emoji, as the phone app takes: typed, pasted or picked by the desktop's emoji input
+// the emoji the picker offers, by its rows
+typedef struct {
+    reaction_request *request;
+    char **emoji;
+} reaction_picker;
+
+static void reaction_picked(int index, const char *typed, gpointer data) {
+    reaction_picker *picker = data;
+    // the conversation may have closed meanwhile; that checks it
+    if (index >= 0) {
+        other_reaction_typed(picker->request, picker->emoji[index]);
+    } else {
+        other_reaction_typed(picker->request, typed);
+    }
+    picker->request = NULL; // freed there
+}
+
+static void reaction_picker_free(gpointer data) {
+    reaction_picker *picker = data;
+    if (picker->request != NULL) {
+        reaction_request_free(picker->request, NULL);
+    }
+    g_strfreev(picker->emoji);
+    g_free(picker);
+}
+
+/*
+ * The emoji by their names (see emoji_names.go), searched by any word of them, in the user's
+ * language or in English; what is typed taken as it is too, as WhatsApp takes any text. FALSE
+ * without the picker (not Pidgin), or without names.
+ */
+static gboolean pick_reaction(reaction_request *request) {
+    char *names = gowhatsapp_go_emoji_names();
+    char **lines = g_strsplit(names != NULL ? names : "", "\n", -1);
+    g_free(names);
+    guint count = 0;
+    GPtrArray *emoji = g_ptr_array_new();
+    GPtrArray *labels = g_ptr_array_new_with_free_func(g_free);
+    GPtrArray *details = g_ptr_array_new_with_free_func(g_free);
+    for (char **line = lines; *line != NULL; line++) {
+        char **fields = g_strsplit(*line, "\t", 3);
+        if (g_strv_length(fields) == 3) {
+            g_ptr_array_add(emoji, g_strdup(fields[0]));
+            g_ptr_array_add(labels, g_strdup_printf("%s   %s", fields[0], fields[1]));
+            g_ptr_array_add(details, g_strdup(fields[2]));
+            count++;
+        }
+        g_strfreev(fields);
+    }
+    g_strfreev(lines);
+    g_ptr_array_add(emoji, NULL);
+    reaction_picker *picker = g_new0(reaction_picker, 1);
+    picker->request = request;
+    picker->emoji = (char **)g_ptr_array_free(emoji, FALSE);
+    gboolean asked = gowhatsapp_pidgin_choose_one("React", "Find an emoji by a word of it, or type what to react with, as WhatsApp takes any text:",
+        (const char *const *)labels->pdata, (const char *const *)details->pdata, count,
+        "React with \xc2\xab<b>%s</b>\xc2\xbb, as typed", reaction_picked, picker, reaction_picker_free);
+    if (!asked) {
+        picker->request = NULL; // the caller's still
+        reaction_picker_free(picker);
+    }
+    g_ptr_array_free(labels, TRUE);
+    g_ptr_array_free(details, TRUE);
+    return asked;
+}
+
 static void other_reaction_chosen(GtkWidget *item, gpointer data) {
     reaction_request *picked = data;
     if (g_list_find(purple_get_conversations(), picked->conv) == NULL) {
@@ -856,8 +920,11 @@ static void other_reaction_chosen(GtkWidget *item, gpointer data) {
     reaction_request *request = g_new0(reaction_request, 1);
     request->conv = picked->conv;
     request->id = g_strdup(picked->id);
-    purple_request_input(picked->conv, "React", "React with any emoji",
-        "Type or paste the emoji to react with: one, as a flag or a skin tone counts as one.",
+    if (pick_reaction(request)) {
+        return;
+    }
+    purple_request_input(picked->conv, "React", "React with any emoji, or any text",
+        "Type or paste what to react with: an emoji (a flag or a skin tone counts as one), or any text, as WhatsApp takes it.",
         picked->emoji, FALSE, FALSE, NULL,
         "_React", G_CALLBACK(other_reaction_typed), "_Cancel", G_CALLBACK(other_reaction_cancelled),
         purple_conversation_get_account(picked->conv), NULL, picked->conv, request);
@@ -2004,6 +2071,12 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_box_pack_start) &&
         LOOK_UP(self, gtk_label_new) &&
         LOOK_UP(self, gtk_widget_destroy);
+    picker_available = chooser_available &&
+        LOOK_UP(self, gtk_tree_model_get_path) &&
+        LOOK_UP(self, gtk_tree_model_get_iter) &&
+        LOOK_UP(self, gtk_tree_path_prev) &&
+        LOOK_UP(self, gtk_tree_path_free) &&
+        LOOK_UP(self, gtk_tree_view_scroll_to_cell);
     chooser_icons = chooser_available &&
         LOOK_UP(self, pidgin_create_prpl_icon) &&
         LOOK_UP(self, gdk_pixbuf_get_type) &&
@@ -2033,6 +2106,9 @@ void gowhatsapp_pidgin_edit_uninit(void) {
 // the label as shown is its markup, with any details on a line of their own, in grey
 enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON };
 
+// the row of what was typed, picking one: its index
+#define TYPED_INDEX -2
+
 typedef struct {
     GtkListStore *store;
     GtkTreeModel *filter;
@@ -2040,12 +2116,20 @@ typedef struct {
     GtkWidget *entry;
     gchar *needle;
     gowhatsapp_chosen_func chosen;
+    gowhatsapp_chosen_one_func chosen_one; // picking one: no ticks
+    char *typed_format;                    // picking one, the label of the row of what was typed ("%s"), if any
     gpointer data;
     GDestroyNotify destroy;
 } list_chooser;
 
 static gboolean list_item_visible(GtkTreeModel *model, GtkTreeIter *iter, gpointer data) {
     list_chooser *chooser = data;
+    int index = -1;
+    p_gtk_tree_model_get(model, iter, COLUMN_INDEX, &index, -1);
+    if (index == TYPED_INDEX) {
+        // there once something is typed
+        return chooser->needle != NULL && *chooser->needle != '\0';
+    }
     if (chooser->needle == NULL || *chooser->needle == '\0') {
         return TRUE;
     }
@@ -2059,16 +2143,70 @@ static gboolean list_item_visible(GtkTreeModel *model, GtkTreeIter *iter, gpoint
     return visible;
 }
 
+static void list_select(list_chooser *chooser, GtkTreeIter *shown) {
+    p_gtk_tree_selection_select_iter(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), shown);
+    if (picker_available) {
+        GtkTreePath *path = p_gtk_tree_model_get_path(chooser->filter, shown);
+        p_gtk_tree_view_scroll_to_cell((GtkTreeView *)chooser->view, path, NULL, FALSE, 0, 0);
+        p_gtk_tree_path_free(path);
+    }
+}
+
 static void list_search_changed(GtkEditable *editable, gpointer data) {
     list_chooser *chooser = data;
+    const char *typed = p_gtk_entry_get_text((GtkEntry *)chooser->entry);
     g_free(chooser->needle);
-    chooser->needle = g_utf8_casefold(p_gtk_entry_get_text((GtkEntry *)chooser->entry), -1);
-    p_gtk_tree_model_filter_refilter((GtkTreeModelFilter *)chooser->filter);
-    // the first of what is left is what Enter takes
+    chooser->needle = g_utf8_casefold(typed, -1);
     GtkTreeIter first;
-    if (p_gtk_tree_model_get_iter_first(chooser->filter, &first)) {
-        p_gtk_tree_selection_select_iter(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &first);
+    if (chooser->typed_format != NULL && p_gtk_tree_model_get_iter_first((GtkTreeModel *)chooser->store, &first)) {
+        // the first row says what was typed, to be picked as it is
+        char *trimmed = g_strstrip(g_strdup(typed));
+        char *escaped = g_markup_escape_text(trimmed, -1);
+        char *markup = g_strdup_printf(chooser->typed_format, escaped);
+        p_gtk_list_store_set(chooser->store, &first, COLUMN_LABEL, trimmed, COLUMN_MARKUP, markup, -1);
+        g_free(markup);
+        g_free(escaped);
+        g_free(trimmed);
     }
+    p_gtk_tree_model_filter_refilter((GtkTreeModelFilter *)chooser->filter);
+    // the first of what is left is what Enter takes: what was found, else what was typed
+    if (p_gtk_tree_model_get_iter_first(chooser->filter, &first)) {
+        GtkTreeIter found = first;
+        int index = -1;
+        p_gtk_tree_model_get(chooser->filter, &first, COLUMN_INDEX, &index, -1);
+        if (index != TYPED_INDEX || !p_gtk_tree_model_iter_next(chooser->filter, &found)) {
+            found = first;
+        }
+        list_select(chooser, &found);
+    }
+}
+
+// Up and Down in the field of the search move in the list, as Enter there takes what is picked
+static gboolean list_search_key(GtkWidget *widget, GdkEventKey *event, gpointer data) {
+    list_chooser *chooser = data;
+    if (!picker_available || (event->keyval != GDK_Up && event->keyval != GDK_Down)) {
+        return FALSE;
+    }
+    GtkTreeModel *model = NULL;
+    GtkTreeIter shown;
+    if (!p_gtk_tree_selection_get_selected(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &model, &shown)) {
+        if (p_gtk_tree_model_get_iter_first(chooser->filter, &shown)) {
+            list_select(chooser, &shown);
+        }
+        return TRUE;
+    }
+    if (event->keyval == GDK_Down) {
+        if (p_gtk_tree_model_iter_next(chooser->filter, &shown)) {
+            list_select(chooser, &shown);
+        }
+    } else {
+        GtkTreePath *path = p_gtk_tree_model_get_path(chooser->filter, &shown);
+        if (p_gtk_tree_path_prev(path) && p_gtk_tree_model_get_iter(chooser->filter, &shown, path)) {
+            list_select(chooser, &shown);
+        }
+        p_gtk_tree_path_free(path);
+    }
+    return TRUE;
 }
 
 static void list_item_activated(GtkTreeView *view, GtkTreePath *path, GtkTreeViewColumn *column, gpointer dialog) {
@@ -2086,6 +2224,35 @@ static void list_item_toggled(GtkCellRendererToggle *cell, gchar *path, gpointer
     p_gtk_tree_model_filter_convert_iter_to_child_iter((GtkTreeModelFilter *)chooser->filter, &item, &shown);
     p_gtk_tree_model_get((GtkTreeModel *)chooser->store, &item, COLUMN_TICKED, &ticked, -1);
     p_gtk_list_store_set(chooser->store, &item, COLUMN_TICKED, !ticked, -1);
+}
+
+static void list_chooser_response(GtkDialog *dialog, gint response, gpointer data);
+
+// picking one: what was picked, or typed, if anything
+static void list_picker_response(GtkDialog *dialog, gint response, gpointer data) {
+    list_chooser *chooser = data;
+    int index = -1;
+    char *label = NULL;
+    GtkTreeModel *model = NULL;
+    GtkTreeIter iter;
+    if (response == GTK_RESPONSE_OK &&
+        p_gtk_tree_selection_get_selected(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &model, &iter)) {
+        p_gtk_tree_model_get(model, &iter, COLUMN_INDEX, &index, COLUMN_LABEL, &label, -1);
+    }
+    gowhatsapp_chosen_one_func chosen = chooser->chosen_one;
+    gpointer chosen_data = chooser->data;
+    GDestroyNotify destroy = chooser->destroy;
+    chooser->destroy = NULL;
+    p_gtk_widget_destroy((GtkWidget *)dialog);
+    if (index >= 0) {
+        chosen(index, NULL, chosen_data);
+    } else if (index == TYPED_INDEX && label != NULL && *label != '\0') {
+        chosen(-1, label, chosen_data);
+    }
+    g_free(label);
+    if (destroy != NULL) {
+        destroy(chosen_data);
+    }
 }
 
 static void list_chooser_response(GtkDialog *dialog, gint response, gpointer data) {
@@ -2135,8 +2302,11 @@ static void list_chooser_free(gpointer data) {
         g_object_unref(chooser->store);
     }
     g_free(chooser->needle);
+    g_free(chooser->typed_format);
     g_free(chooser);
 }
+
+static void open_chooser(list_chooser *chooser, const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count);
 
 gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
     if (!chooser_available) {
@@ -2146,6 +2316,24 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     chooser->chosen = chosen;
     chooser->data = data;
     chooser->destroy = destroy;
+    open_chooser(chooser, title, prompt, labels, details, accounts, count);
+    return TRUE;
+}
+
+gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, guint count, const char *typed_format, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy) {
+    if (!picker_available) {
+        return FALSE;
+    }
+    list_chooser *chooser = g_new0(list_chooser, 1);
+    chooser->chosen_one = chosen;
+    chooser->typed_format = g_strdup(typed_format);
+    chooser->data = data;
+    chooser->destroy = destroy;
+    open_chooser(chooser, title, prompt, labels, details, NULL, count);
+    return TRUE;
+}
+
+static void open_chooser(list_chooser *chooser, const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count) {
     GtkWidget *dialog = p_gtk_dialog_new_with_buttons(title, NULL, 0, GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL, GTK_STOCK_OK, GTK_RESPONSE_OK, NULL);
     p_gtk_dialog_set_default_response((GtkDialog *)dialog, GTK_RESPONSE_OK);
     p_gtk_window_set_default_size((GtkWindow *)dialog, 500, 500);
@@ -2153,6 +2341,12 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     g_object_set_data_full(G_OBJECT(dialog), "gowhatsapp-chooser", chooser, list_chooser_free);
     // kept with the chooser, for the ticks of the items not shown
     chooser->store = p_gtk_list_store_new(5, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING, chooser_icons ? p_gdk_pixbuf_get_type() : G_TYPE_OBJECT);
+    if (chooser->typed_format != NULL) {
+        // first, what was typed, as it is: filled in as it is typed
+        GtkTreeIter iter;
+        p_gtk_list_store_append(chooser->store, &iter);
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, "", COLUMN_INDEX, TYPED_INDEX, COLUMN_TICKED, FALSE, COLUMN_MARKUP, "", -1);
+    }
     for (guint i = 0; i < count; i++) {
         GtkTreeIter iter;
         char *label = g_markup_escape_text(labels[i], -1);
@@ -2173,9 +2367,11 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     chooser->view = p_gtk_tree_view_new_with_model(chooser->filter);
     g_object_unref(chooser->filter);
     p_gtk_tree_view_set_headers_visible((GtkTreeView *)chooser->view, FALSE);
-    GtkCellRenderer *toggle = p_gtk_cell_renderer_toggle_new();
-    g_signal_connect(toggle, "toggled", G_CALLBACK(list_item_toggled), chooser);
-    p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", toggle, "active", COLUMN_TICKED, NULL));
+    if (chooser->chosen_one == NULL) {
+        GtkCellRenderer *toggle = p_gtk_cell_renderer_toggle_new();
+        g_signal_connect(toggle, "toggled", G_CALLBACK(list_item_toggled), chooser);
+        p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", toggle, "active", COLUMN_TICKED, NULL));
+    }
     if (chooser_icons) {
         p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_pixbuf_new(), "pixbuf", COLUMN_ICON, NULL));
     }
@@ -2184,6 +2380,9 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     chooser->entry = p_gtk_entry_new();
     p_gtk_entry_set_activates_default((GtkEntry *)chooser->entry, TRUE);
     g_signal_connect(chooser->entry, "changed", G_CALLBACK(list_search_changed), chooser);
+    if (chooser->chosen_one != NULL) {
+        g_signal_connect(chooser->entry, "key-press-event", G_CALLBACK(list_search_key), chooser);
+    }
     GtkWidget *scrolled = p_gtk_scrolled_window_new(NULL, NULL);
     p_gtk_scrolled_window_set_policy((GtkScrolledWindow *)scrolled, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     p_gtk_container_add((GtkContainer *)scrolled, chooser->view);
@@ -2191,10 +2390,9 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     p_gtk_box_pack_start((GtkBox *)content, p_gtk_label_new(prompt), FALSE, FALSE, 4);
     p_gtk_box_pack_start((GtkBox *)content, chooser->entry, FALSE, FALSE, 4);
     p_gtk_box_pack_start((GtkBox *)content, scrolled, TRUE, TRUE, 4);
-    g_signal_connect(dialog, "response", G_CALLBACK(list_chooser_response), chooser);
+    g_signal_connect(dialog, "response", G_CALLBACK(chooser->chosen_one != NULL ? list_picker_response : list_chooser_response), chooser);
     list_search_changed(NULL, chooser);
     p_gtk_widget_show_all(dialog);
-    return TRUE;
 }
 
 #else
@@ -2230,6 +2428,10 @@ void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, 
 }
 
 gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
+    return FALSE;
+}
+
+gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, guint count, const char *typed_format, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy) {
     return FALSE;
 }
 
