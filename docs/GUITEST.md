@@ -133,7 +133,9 @@ desktop's language and English.
 
 * Each row is an emoji and its name (in the desktop's language where CLDR has it), no keywords.
   Typing a word ("серце", "heart", "чудово") narrows the list to the emoji whose name or keywords
-  have it, the first of them picked: Enter reacts with it. Up and Down in the field move in the
+  have it, best first (names starting with it, then a word of the name, then names having it,
+  then keywords likewise: "heart" lists the hearts before 😉, whose keyword is "heartbreaker"),
+  the first of them picked: Enter reacts with it; the row of what was typed stays in sight above. Up and Down in the field move in the
   list; a double-click reacts too.
 * Pointed at, a row's tooltip shows its emoji big (72 points), with its name.
 * The window can be made narrower than its longest name: names and the question above wrap to
@@ -143,7 +145,8 @@ desktop's language and English.
   text itself is the reaction, as WhatsApp takes any: 🎉 pasted, a flag, one with a skin tone, a
   letter, a word, words with spaces. Too long (over 64 bytes), a grey line says so.
 * The reaction is given as ours, as the six are, on the phone too; "React" now lists it after the
-  six, ticked, and "Other Emoji…" offers it to change. Cancelling sends nothing.
+  six, ticked, and "Other Emoji…" opens with it in the field, selected, to change. Cancelling sends
+  nothing.
 * Without either file, or Pidgin's window, a field asks for it, as before, taking any text too.
 * `?react <a word of the message> <any text>` reacts with the rest of the line, spaces and all.
 * Log: `Reaction <emoji> to message <id> typed`.

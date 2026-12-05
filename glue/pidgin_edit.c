@@ -109,6 +109,11 @@ static gboolean (*p_gtk_tree_path_prev)(GtkTreePath *path);
 static void (*p_gtk_tree_path_free)(GtkTreePath *path);
 static void (*p_gtk_tree_view_scroll_to_cell)(GtkTreeView *tree_view, GtkTreePath *path, GtkTreeViewColumn *column, gboolean use_align, gfloat row_align, gfloat col_align);
 static gboolean picker_available = FALSE;
+static GtkTreeModel *(*p_gtk_tree_model_sort_new_with_model)(GtkTreeModel *child_model);
+static void (*p_gtk_entry_set_text)(GtkEntry *entry, const gchar *text);
+static void (*p_gtk_editable_select_region)(GtkEditable *editable, gint start_pos, gint end_pos);
+static void (*p_gtk_tree_sortable_set_sort_func)(GtkTreeSortable *sortable, gint sort_column_id, GtkTreeIterCompareFunc sort_func, gpointer data, GDestroyNotify destroy);
+static void (*p_gtk_tree_sortable_set_sort_column_id)(GtkTreeSortable *sortable, gint sort_column_id, GtkSortType order);
 static void (*p_gtk_label_set_line_wrap)(GtkLabel *label, gboolean wrap); // NULL if not found: not wrapped
 static void (*p_gtk_tree_view_columns_autosize)(GtkTreeView *tree_view);   // NULL if not found: lines not wrapped
 static void (*p_gtk_tree_view_set_tooltip_column)(GtkTreeView *tree_view, gint column); // NULL if not found: no tooltips
@@ -880,7 +885,7 @@ static void reaction_picker_free(gpointer data) {
  * language or in English; what is typed taken as it is too, as WhatsApp takes any text. FALSE
  * without the picker (not Pidgin), or without names.
  */
-static gboolean pick_reaction(reaction_request *request) {
+static gboolean pick_reaction(reaction_request *request, const char *initial) {
     char *names = gowhatsapp_go_emoji_names();
     char **lines = g_strsplit(names != NULL ? names : "", "\n", -1);
     g_free(names);
@@ -912,7 +917,7 @@ static gboolean pick_reaction(reaction_request *request) {
     picker->emoji = (char **)g_ptr_array_free(emoji, FALSE);
     gboolean asked = gowhatsapp_pidgin_choose_one("React", "Find an emoji by a word of it, or type what to react with, as WhatsApp takes any text:",
         (const char *const *)labels->pdata, (const char *const *)details->pdata, (const char *const *)tooltips->pdata, count,
-        "React with \xc2\xab<b>%s</b>\xc2\xbb, as typed", reaction_picked, picker, reaction_picker_free);
+        "React with \xc2\xab<b>%s</b>\xc2\xbb, as typed", initial, reaction_picked, picker, reaction_picker_free);
     if (!asked) {
         picker->request = NULL; // the caller's still
         reaction_picker_free(picker);
@@ -931,7 +936,7 @@ static void other_reaction_chosen(GtkWidget *item, gpointer data) {
     reaction_request *request = g_new0(reaction_request, 1);
     request->conv = picked->conv;
     request->id = g_strdup(picked->id);
-    if (pick_reaction(request)) {
+    if (pick_reaction(request, picked->emoji)) {
         return;
     }
     purple_request_input(picked->conv, "React", "React with any emoji, or any text",
@@ -2087,7 +2092,12 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_tree_model_get_iter) &&
         LOOK_UP(self, gtk_tree_path_prev) &&
         LOOK_UP(self, gtk_tree_path_free) &&
-        LOOK_UP(self, gtk_tree_view_scroll_to_cell);
+        LOOK_UP(self, gtk_tree_view_scroll_to_cell) &&
+        LOOK_UP(self, gtk_tree_model_sort_new_with_model) &&
+        LOOK_UP(self, gtk_tree_sortable_set_sort_func) &&
+        LOOK_UP(self, gtk_tree_sortable_set_sort_column_id) &&
+        LOOK_UP(self, gtk_entry_set_text) &&
+        LOOK_UP(self, gtk_editable_select_region);
     if (!LOOK_UP(self, gtk_label_set_line_wrap)) {
         p_gtk_label_set_line_wrap = NULL;
     }
@@ -2134,6 +2144,7 @@ enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON, CO
 typedef struct {
     GtkListStore *store;
     GtkTreeModel *filter;
+    GtkTreeModel *shown;                   // what the view shows: the filter, or, picking one, it sorted (see list_rank)
     GtkWidget *view;
     GtkWidget *entry;
     gchar *needle;
@@ -2191,10 +2202,69 @@ static void list_resized(GtkWidget *scrolled, GtkAllocation *allocation, gpointe
     }
 }
 
+/*
+ * How well a row matches what is searched: its label (an emoji's name) starting with it, then a
+ * word of the label starting with it, then the label having it, then its details (keywords) the
+ * same way; what was typed first of all
+ */
+static gboolean word_starts(const char *text, const char *at) {
+    if (at == text) {
+        return TRUE;
+    }
+    gunichar before = g_utf8_get_char(g_utf8_prev_char(at));
+    return !g_unichar_isalnum(before);
+}
+
+static int list_rank(list_chooser *chooser, GtkTreeModel *model, GtkTreeIter *iter) {
+    int index = -1;
+    gchar *searched = NULL;
+    p_gtk_tree_model_get(model, iter, COLUMN_INDEX, &index, COLUMN_SEARCHED, &searched, -1);
+    if (index == TYPED_INDEX) {
+        g_free(searched);
+        return -1;
+    }
+    int rank = 7;
+    const char *needle = chooser->needle;
+    if (searched != NULL && needle != NULL && *needle != '\0') {
+        char *newline = strchr(searched, '\n');
+        char *details = newline != NULL ? newline + 1 : NULL;
+        if (newline != NULL) {
+            *newline = '\0';
+        }
+        // the label past the emoji and the spaces after it
+        char *name = searched;
+        while (*name != '\0' && !g_unichar_isalnum(g_utf8_get_char(name))) {
+            name = g_utf8_next_char(name);
+        }
+        for (int part = 0; part < 2 && rank == 7; part++) {
+            const char *text = part == 0 ? name : details;
+            for (const char *at = text != NULL ? strstr(text, needle) : NULL; at != NULL; at = strstr(at + 1, needle)) {
+                int here = part * 3 + (at == text ? 0 : word_starts(text, at) ? 1 : 2);
+                rank = MIN(rank, here);
+            }
+        }
+    }
+    g_free(searched);
+    return rank;
+}
+
+// best first, else as listed
+static gint list_compare(GtkTreeModel *model, GtkTreeIter *a, GtkTreeIter *b, gpointer data) {
+    list_chooser *chooser = data;
+    int rank_a = list_rank(chooser, model, a), rank_b = list_rank(chooser, model, b);
+    if (rank_a != rank_b) {
+        return rank_a - rank_b;
+    }
+    int index_a = -1, index_b = -1;
+    p_gtk_tree_model_get(model, a, COLUMN_INDEX, &index_a, -1);
+    p_gtk_tree_model_get(model, b, COLUMN_INDEX, &index_b, -1);
+    return index_a - index_b;
+}
+
 static void list_select(list_chooser *chooser, GtkTreeIter *shown) {
     p_gtk_tree_selection_select_iter(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), shown);
     if (picker_available) {
-        GtkTreePath *path = p_gtk_tree_model_get_path(chooser->filter, shown);
+        GtkTreePath *path = p_gtk_tree_model_get_path(chooser->shown, shown);
         p_gtk_tree_view_scroll_to_cell((GtkTreeView *)chooser->view, path, NULL, FALSE, 0, 0);
         p_gtk_tree_path_free(path);
     }
@@ -2217,13 +2287,23 @@ static void list_search_changed(GtkEditable *editable, gpointer data) {
         g_free(trimmed);
     }
     p_gtk_tree_model_filter_refilter((GtkTreeModelFilter *)chooser->filter);
+    if (chooser->shown != chooser->filter) {
+        // sorted anew for what is searched (setting the function of the column sorted by sorts again)
+        p_gtk_tree_sortable_set_sort_func((GtkTreeSortable *)chooser->shown, COLUMN_INDEX, list_compare, chooser, NULL);
+    }
     // the first of what is left is what Enter takes: what was found, else what was typed
-    if (p_gtk_tree_model_get_iter_first(chooser->filter, &first)) {
+    if (p_gtk_tree_model_get_iter_first(chooser->shown, &first)) {
         GtkTreeIter found = first;
         int index = -1;
-        p_gtk_tree_model_get(chooser->filter, &first, COLUMN_INDEX, &index, -1);
-        if (index != TYPED_INDEX || !p_gtk_tree_model_iter_next(chooser->filter, &found)) {
+        p_gtk_tree_model_get(chooser->shown, &first, COLUMN_INDEX, &index, -1);
+        if (index != TYPED_INDEX || !p_gtk_tree_model_iter_next(chooser->shown, &found)) {
             found = first;
+        }
+        if (picker_available) {
+            // from the top, the row of what was typed in sight above what was found
+            GtkTreePath *top = p_gtk_tree_model_get_path(chooser->shown, &first);
+            p_gtk_tree_view_scroll_to_cell((GtkTreeView *)chooser->view, top, NULL, TRUE, 0, 0);
+            p_gtk_tree_path_free(top);
         }
         list_select(chooser, &found);
     }
@@ -2238,18 +2318,18 @@ static gboolean list_search_key(GtkWidget *widget, GdkEventKey *event, gpointer 
     GtkTreeModel *model = NULL;
     GtkTreeIter shown;
     if (!p_gtk_tree_selection_get_selected(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &model, &shown)) {
-        if (p_gtk_tree_model_get_iter_first(chooser->filter, &shown)) {
+        if (p_gtk_tree_model_get_iter_first(chooser->shown, &shown)) {
             list_select(chooser, &shown);
         }
         return TRUE;
     }
     if (event->keyval == GDK_Down) {
-        if (p_gtk_tree_model_iter_next(chooser->filter, &shown)) {
+        if (p_gtk_tree_model_iter_next(chooser->shown, &shown)) {
             list_select(chooser, &shown);
         }
     } else {
-        GtkTreePath *path = p_gtk_tree_model_get_path(chooser->filter, &shown);
-        if (p_gtk_tree_path_prev(path) && p_gtk_tree_model_get_iter(chooser->filter, &shown, path)) {
+        GtkTreePath *path = p_gtk_tree_model_get_path(chooser->shown, &shown);
+        if (p_gtk_tree_path_prev(path) && p_gtk_tree_model_get_iter(chooser->shown, &shown, path)) {
             list_select(chooser, &shown);
         }
         p_gtk_tree_path_free(path);
@@ -2371,7 +2451,7 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     return TRUE;
 }
 
-gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, const char *const *tooltips, guint count, const char *typed_format, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy) {
+gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, const char *const *tooltips, guint count, const char *typed_format, const char *typed, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy) {
     if (!picker_available) {
         return FALSE;
     }
@@ -2381,6 +2461,11 @@ gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, con
     chooser->data = data;
     chooser->destroy = destroy;
     open_chooser(chooser, title, prompt, labels, details, tooltips, NULL, count);
+    if (typed != NULL && *typed != '\0') {
+        // to be changed, selected all: what is typed replaces it
+        p_gtk_entry_set_text((GtkEntry *)chooser->entry, typed);
+        p_gtk_editable_select_region((GtkEditable *)chooser->entry, 0, -1);
+    }
     return TRUE;
 }
 
@@ -2421,8 +2506,16 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
     }
     chooser->filter = p_gtk_tree_model_filter_new((GtkTreeModel *)chooser->store, NULL);
     p_gtk_tree_model_filter_set_visible_func((GtkTreeModelFilter *)chooser->filter, list_item_visible, chooser, NULL);
-    chooser->view = p_gtk_tree_view_new_with_model(chooser->filter);
-    g_object_unref(chooser->filter);
+    chooser->shown = chooser->filter;
+    if (chooser->chosen_one != NULL) {
+        // what is found best first
+        chooser->shown = p_gtk_tree_model_sort_new_with_model(chooser->filter);
+        g_object_unref(chooser->filter);
+        p_gtk_tree_sortable_set_sort_func((GtkTreeSortable *)chooser->shown, COLUMN_INDEX, list_compare, chooser, NULL);
+        p_gtk_tree_sortable_set_sort_column_id((GtkTreeSortable *)chooser->shown, COLUMN_INDEX, GTK_SORT_ASCENDING);
+    }
+    chooser->view = p_gtk_tree_view_new_with_model(chooser->shown);
+    g_object_unref(chooser->shown);
     p_gtk_tree_view_set_headers_visible((GtkTreeView *)chooser->view, FALSE);
     if (chooser->chosen_one == NULL) {
         GtkCellRenderer *toggle = p_gtk_cell_renderer_toggle_new();
@@ -2503,7 +2596,7 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     return FALSE;
 }
 
-gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, const char *const *tooltips, guint count, const char *typed_format, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy) {
+gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, const char *const *tooltips, guint count, const char *typed_format, const char *typed, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy) {
     return FALSE;
 }
 
