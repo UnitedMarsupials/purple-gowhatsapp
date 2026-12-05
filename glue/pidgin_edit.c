@@ -911,6 +911,14 @@ static gboolean pick_reaction(reaction_request *request, const char *initial) {
     }
     g_strfreev(lines);
     g_ptr_array_add(emoji, NULL);
+    if (count == 0) {
+        // no names to find any by: the field asks, as without the picker
+        g_strfreev((char **)g_ptr_array_free(emoji, FALSE));
+        g_ptr_array_free(labels, TRUE);
+        g_ptr_array_free(details, TRUE);
+        g_ptr_array_free(tooltips, TRUE);
+        return FALSE;
+    }
     reaction_picker *picker = g_new0(reaction_picker, 1);
     picker->request = request;
     picker->emoji = (char **)g_ptr_array_free(emoji, FALSE);
