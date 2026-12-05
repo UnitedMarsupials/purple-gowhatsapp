@@ -131,9 +131,14 @@ Then pick "Other Emoji…" under "React". With CLDR's annotations installed (tex
 else Unicode's emoji-test.txt (misc/unicode-emoji), a window lists the emoji by name, in the
 desktop's language and English.
 
-* Typing a word ("серце", "heart", "чудово") narrows the list to the emoji whose name or keywords
+* Each row is an emoji and its name (in the desktop's language where CLDR has it), no keywords.
+  Typing a word ("серце", "heart", "чудово") narrows the list to the emoji whose name or keywords
   have it, the first of them picked: Enter reacts with it. Up and Down in the field move in the
   list; a double-click reacts too.
+* Pointed at, a row's tooltip shows its emoji big (72 points), with its name.
+* The window can be made narrower than its longest name: names and the question above wrap to
+  it (a horizontal scroll bar may show for a moment as it is being sized), and widened again,
+  they unwrap.
 * The first row says «what was typed», as typed: picked (Up to it, or with no emoji found), the
   text itself is the reaction, as WhatsApp takes any: 🎉 pasted, a flag, one with a skin tone, a
   letter, a word, words with spaces. Too long (over 64 bytes), a grey line says so.
