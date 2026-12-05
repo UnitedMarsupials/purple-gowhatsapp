@@ -109,11 +109,10 @@ static gboolean (*p_gtk_tree_path_prev)(GtkTreePath *path);
 static void (*p_gtk_tree_path_free)(GtkTreePath *path);
 static void (*p_gtk_tree_view_scroll_to_cell)(GtkTreeView *tree_view, GtkTreePath *path, GtkTreeViewColumn *column, gboolean use_align, gfloat row_align, gfloat col_align);
 static gboolean picker_available = FALSE;
-static GtkTreeModel *(*p_gtk_tree_model_sort_new_with_model)(GtkTreeModel *child_model);
+static void (*p_gtk_tree_view_set_model)(GtkTreeView *tree_view, GtkTreeModel *model);
+static void (*p_gtk_list_store_clear)(GtkListStore *list_store);
 static void (*p_gtk_entry_set_text)(GtkEntry *entry, const gchar *text);
 static void (*p_gtk_editable_select_region)(GtkEditable *editable, gint start_pos, gint end_pos);
-static void (*p_gtk_tree_sortable_set_sort_func)(GtkTreeSortable *sortable, gint sort_column_id, GtkTreeIterCompareFunc sort_func, gpointer data, GDestroyNotify destroy);
-static void (*p_gtk_tree_sortable_set_sort_column_id)(GtkTreeSortable *sortable, gint sort_column_id, GtkSortType order);
 static void (*p_gtk_label_set_line_wrap)(GtkLabel *label, gboolean wrap); // NULL if not found: not wrapped
 static void (*p_gtk_tree_view_columns_autosize)(GtkTreeView *tree_view);   // NULL if not found: lines not wrapped
 static void (*p_gtk_tree_view_set_tooltip_column)(GtkTreeView *tree_view, gint column); // NULL if not found: no tooltips
@@ -2093,9 +2092,8 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_tree_path_prev) &&
         LOOK_UP(self, gtk_tree_path_free) &&
         LOOK_UP(self, gtk_tree_view_scroll_to_cell) &&
-        LOOK_UP(self, gtk_tree_model_sort_new_with_model) &&
-        LOOK_UP(self, gtk_tree_sortable_set_sort_func) &&
-        LOOK_UP(self, gtk_tree_sortable_set_sort_column_id) &&
+        LOOK_UP(self, gtk_tree_view_set_model) &&
+        LOOK_UP(self, gtk_list_store_clear) &&
         LOOK_UP(self, gtk_entry_set_text) &&
         LOOK_UP(self, gtk_editable_select_region);
     if (!LOOK_UP(self, gtk_label_set_line_wrap)) {
@@ -2144,6 +2142,9 @@ enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON, CO
 #define RESPONSE_TYPED 1
 // a row not matching what is searched (see list_rank)
 #define RANK_NONE 7
+// picking one, the most rows shown, and the row saying there are more
+#define PICKER_ROWS_MAX 600
+#define MORE_INDEX -3
 
 typedef struct {
     GtkListStore *store;
@@ -2156,6 +2157,9 @@ typedef struct {
     guint count;
     char **searched;                       // each row's label and details, case-folded, by index
     int *ranks;                            // how well each row matches what is searched (see list_rank), by index
+    char **labels;                         // picking one, each row's label, markup and tooltip, by index: the list
+    char **markups;                        // shown is filled anew from them as the search changes (see list_fill)
+    char **tooltips;
     gowhatsapp_chosen_func chosen;
     gowhatsapp_chosen_one_func chosen_one; // picking one: no ticks
     GtkCellRenderer *text;                 // of the labels, wrapped to the list's width
@@ -2244,18 +2248,58 @@ static int list_rank(const char *searched, const char *needle) {
 }
 
 // best first, else as listed
-static gint list_compare(GtkTreeModel *model, GtkTreeIter *a, GtkTreeIter *b, gpointer data) {
+static gint list_compare_indices(gconstpointer a, gconstpointer b, gpointer data) {
     list_chooser *chooser = data;
-    int index_a = -1, index_b = -1;
-    p_gtk_tree_model_get(model, a, COLUMN_INDEX, &index_a, -1);
-    p_gtk_tree_model_get(model, b, COLUMN_INDEX, &index_b, -1);
-    // what was typed first of all
-    int rank_a = index_a >= 0 && (guint)index_a < chooser->count ? chooser->ranks[index_a] : -1;
-    int rank_b = index_b >= 0 && (guint)index_b < chooser->count ? chooser->ranks[index_b] : -1;
-    if (rank_a != rank_b) {
-        return rank_a - rank_b;
+    int index_a = *(const int *)a, index_b = *(const int *)b;
+    int rank_a = chooser->ranks[index_a], rank_b = chooser->ranks[index_b];
+    return rank_a != rank_b ? rank_a - rank_b : index_a - index_b;
+}
+
+/*
+ * Picking one, the list shown filled anew: what was typed first, then what is found, best first,
+ * PICKER_ROWS_MAX at most. Filled while the view does not show it, as a filter's and a sorting's
+ * models, inserting and taking out thousands of rows one by one, lagged seconds behind the typing.
+ */
+static void list_fill(list_chooser *chooser, const char *typed) {
+    GArray *found = g_array_sized_new(FALSE, FALSE, sizeof(int), chooser->count);
+    for (guint i = 0; i < chooser->count; i++) {
+        if (chooser->ranks[i] < RANK_NONE) {
+            int index = (int)i;
+            g_array_append_val(found, index);
+        }
     }
-    return index_a - index_b;
+    g_array_sort_with_data(found, list_compare_indices, chooser);
+    GtkTreeModel *model = (GtkTreeModel *)chooser->store;
+    g_object_ref(model);
+    p_gtk_tree_view_set_model((GtkTreeView *)chooser->view, NULL);
+    p_gtk_list_store_clear(chooser->store);
+    GtkTreeIter iter;
+    char *trimmed = g_strstrip(g_strdup(typed));
+    if (chooser->typed_format != NULL && *trimmed != '\0') {
+        // the first row says what was typed, to be picked as it is
+        char *escaped = g_markup_escape_text(trimmed, -1);
+        char *markup = g_strdup_printf(chooser->typed_format, escaped);
+        p_gtk_list_store_append(chooser->store, &iter);
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, trimmed, COLUMN_INDEX, TYPED_INDEX, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, -1);
+        g_free(markup);
+        g_free(escaped);
+    }
+    g_free(trimmed);
+    for (guint n = 0; n < found->len && n < PICKER_ROWS_MAX; n++) {
+        int index = g_array_index(found, int, n);
+        p_gtk_list_store_append(chooser->store, &iter);
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, chooser->labels[index], COLUMN_INDEX, index, COLUMN_TICKED, FALSE,
+            COLUMN_MARKUP, chooser->markups[index], COLUMN_TOOLTIP, chooser->tooltips[index], -1);
+    }
+    if (found->len > PICKER_ROWS_MAX) {
+        char *more = g_strdup_printf("<i>\xe2\x80\xa6 and %u more: type to find them</i>", found->len - PICKER_ROWS_MAX);
+        p_gtk_list_store_append(chooser->store, &iter);
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, "", COLUMN_INDEX, MORE_INDEX, COLUMN_TICKED, FALSE, COLUMN_MARKUP, more, -1);
+        g_free(more);
+    }
+    p_gtk_tree_view_set_model((GtkTreeView *)chooser->view, model);
+    g_object_unref(model);
+    g_array_free(found, TRUE);
 }
 
 static void list_select(list_chooser *chooser, GtkTreeIter *shown) {
@@ -2277,20 +2321,10 @@ static void list_search_changed(GtkEditable *editable, gpointer data) {
         chooser->ranks[i] = list_rank(chooser->searched[i], chooser->needle);
     }
     GtkTreeIter first;
-    if (chooser->typed_format != NULL && p_gtk_tree_model_get_iter_first((GtkTreeModel *)chooser->store, &first)) {
-        // the first row says what was typed, to be picked as it is
-        char *trimmed = g_strstrip(g_strdup(typed));
-        char *escaped = g_markup_escape_text(trimmed, -1);
-        char *markup = g_strdup_printf(chooser->typed_format, escaped);
-        p_gtk_list_store_set(chooser->store, &first, COLUMN_LABEL, trimmed, COLUMN_MARKUP, markup, -1);
-        g_free(markup);
-        g_free(escaped);
-        g_free(trimmed);
-    }
-    p_gtk_tree_model_filter_refilter((GtkTreeModelFilter *)chooser->filter);
-    if (chooser->shown != chooser->filter) {
-        // sorted anew for what is searched (setting the function of the column sorted by sorts again)
-        p_gtk_tree_sortable_set_sort_func((GtkTreeSortable *)chooser->shown, COLUMN_INDEX, list_compare, chooser, NULL);
+    if (chooser->chosen_one != NULL) {
+        list_fill(chooser, typed);
+    } else {
+        p_gtk_tree_model_filter_refilter((GtkTreeModelFilter *)chooser->filter);
     }
     // the first of what is left is what Enter takes: what was found, else what was typed
     if (p_gtk_tree_model_get_iter_first(chooser->shown, &first)) {
@@ -2448,6 +2482,16 @@ static void list_chooser_free(gpointer data) {
     g_free(chooser->typed_format);
     g_strfreev(chooser->searched);
     g_free(chooser->ranks);
+    if (chooser->labels != NULL) {
+        for (guint i = 0; i < chooser->count; i++) {
+            g_free(chooser->labels[i]);
+            g_free(chooser->markups[i]);
+            g_free(chooser->tooltips[i]);
+        }
+        g_free(chooser->labels);
+        g_free(chooser->markups);
+        g_free(chooser->tooltips);
+    }
     g_free(chooser);
 }
 
@@ -2497,11 +2541,11 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
     chooser->searched = g_new0(char *, count + 1);
     chooser->ranks = g_new0(int, count + 1);
     chooser->store = p_gtk_list_store_new(7, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING, chooser_icons ? p_gdk_pixbuf_get_type() : G_TYPE_OBJECT, G_TYPE_STRING, G_TYPE_STRING);
-    if (chooser->typed_format != NULL) {
-        // first, what was typed, as it is: filled in as it is typed
-        GtkTreeIter iter;
-        p_gtk_list_store_append(chooser->store, &iter);
-        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, "", COLUMN_INDEX, TYPED_INDEX, COLUMN_TICKED, FALSE, COLUMN_MARKUP, "", -1);
+    if (chooser->chosen_one != NULL) {
+        // the rows are kept apart, the list filled from them (see list_fill)
+        chooser->labels = g_new0(char *, count + 1);
+        chooser->markups = g_new0(char *, count + 1);
+        chooser->tooltips = g_new0(char *, count + 1);
     }
     for (guint i = 0; i < count; i++) {
         GtkTreeIter iter;
@@ -2512,6 +2556,14 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
         char *both = g_strconcat(labels[i], "\n", details != NULL && details[i] != NULL ? details[i] : "", NULL);
         chooser->searched[i] = g_utf8_casefold(both, -1);
         g_free(both);
+        if (chooser->chosen_one != NULL) {
+            chooser->labels[i] = g_strdup(labels[i]);
+            chooser->markups[i] = markup;
+            chooser->tooltips[i] = g_strdup(tooltips != NULL ? tooltips[i] : NULL);
+            g_free(more);
+            g_free(label);
+            continue;
+        }
         p_gtk_list_store_append(chooser->store, &iter);
         GdkPixbuf *icon = chooser_icons && accounts != NULL && accounts[i] != NULL ? p_pidgin_create_prpl_icon(accounts[i], PIDGIN_PRPL_ICON_SMALL) : NULL;
         p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, COLUMN_ICON, icon, COLUMN_TOOLTIP, tooltips != NULL ? tooltips[i] : NULL, -1);
@@ -2522,18 +2574,17 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
         g_free(more);
         g_free(label);
     }
-    chooser->filter = p_gtk_tree_model_filter_new((GtkTreeModel *)chooser->store, NULL);
-    p_gtk_tree_model_filter_set_visible_func((GtkTreeModelFilter *)chooser->filter, list_item_visible, chooser, NULL);
-    chooser->shown = chooser->filter;
     if (chooser->chosen_one != NULL) {
-        // what is found best first
-        chooser->shown = p_gtk_tree_model_sort_new_with_model(chooser->filter);
-        g_object_unref(chooser->filter);
-        p_gtk_tree_sortable_set_sort_func((GtkTreeSortable *)chooser->shown, COLUMN_INDEX, list_compare, chooser, NULL);
-        p_gtk_tree_sortable_set_sort_column_id((GtkTreeSortable *)chooser->shown, COLUMN_INDEX, GTK_SORT_ASCENDING);
+        // the list itself shown, filled as searched (see list_fill)
+        chooser->shown = (GtkTreeModel *)chooser->store;
+        chooser->view = p_gtk_tree_view_new_with_model(chooser->shown);
+    } else {
+        chooser->filter = p_gtk_tree_model_filter_new((GtkTreeModel *)chooser->store, NULL);
+        p_gtk_tree_model_filter_set_visible_func((GtkTreeModelFilter *)chooser->filter, list_item_visible, chooser, NULL);
+        chooser->shown = chooser->filter;
+        chooser->view = p_gtk_tree_view_new_with_model(chooser->shown);
+        g_object_unref(chooser->shown);
     }
-    chooser->view = p_gtk_tree_view_new_with_model(chooser->shown);
-    g_object_unref(chooser->shown);
     p_gtk_tree_view_set_headers_visible((GtkTreeView *)chooser->view, FALSE);
     if (chooser->chosen_one == NULL) {
         GtkCellRenderer *toggle = p_gtk_cell_renderer_toggle_new();
