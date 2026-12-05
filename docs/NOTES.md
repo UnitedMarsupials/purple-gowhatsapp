@@ -67,6 +67,9 @@ This plug-in supports a couple of "IRC-style" commands. The user can write them 
 * `?react ID emoji` and `?react needle emoji`  
   Gives the emoji as our reaction to a message, replacing an earlier one of ours; without the emoji, our reaction is taken back. The message must have been previously cached. In case the ID lookup fails, the most recent message containing the needle is used. In Pidgin, each message's reactions are listed in a line under it, each with its count, ours in bold, who gave it in its tooltip; clicking one gives it as ours too, or takes ours back, and right-clicking a message offers "React" and "Take Back Reaction". The line is not logged.
 
+* `?delete ID` and `?delete needle`  
+  Deletes a message of ours for everyone. The message must have been previously cached. In case the ID lookup fails, the most recent message of ours containing the needle is deleted. In Pidgin, right-clicking a message of ours offers "Delete Message...", which asks first. A message deleted for everyone, by anyone, is struck out where it stands, or taken out, as the account's "Keep messages deleted for everyone, struck out" setting says.
+
 * `?logout`  
   Performs a log-out. The QR-code will be requested upon connecting again.
 

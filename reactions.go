@@ -262,10 +262,10 @@ func parse_react_command(text string) (bool, string, string) {
 		if len(parts) < 2 {
 			return true, "", ""
 		}
-		if len(parts) < 3 {
-			return true, parts[1], ""
-		}
-		return true, parts[1], parts[2]
+		// the reaction is the rest of the line, as typed: WhatsApp takes any text, words too
+		rest := strings.TrimLeft(strings.TrimPrefix(strings.TrimLeft(text, " \t"), "?react"), " \t")
+		rest = strings.TrimLeft(strings.TrimPrefix(rest, parts[1]), " \t")
+		return true, parts[1], strings.TrimRight(rest, " \t\r\n")
 	}
 	return false, "", ""
 }

@@ -38,6 +38,12 @@ void gowhatsapp_display_text_message(PurpleAccount *account, const gchar * sende
 // edit
 void gowhatsapp_show_edit(gowhatsapp_message_t *gwamsg);
 void gowhatsapp_show_reactions(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_show_deletion(gowhatsapp_message_t *gwamsg);
+// forward
+void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char *id);
+void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_forward_init(PurplePlugin *plugin);
+void gowhatsapp_forward_uninit(void);
 
 // message_filtering
 gboolean gowhatsapp_append_message_id_if_not_exists(PurpleAccount *account, char *message_id);
