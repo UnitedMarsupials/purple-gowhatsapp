@@ -8,6 +8,7 @@
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 #include <gtkconv.h>
 #include <gtkimhtml.h>
+#include <gtkutils.h>
 #include <gdk/gdkkeysyms.h>
 G_GNUC_END_IGNORE_DEPRECATIONS
 
@@ -49,10 +50,61 @@ static GSList *(*p_gtk_text_iter_get_tags)(const GtkTextIter *iter);
 static void (*p_gtk_widget_set_has_tooltip)(GtkWidget *widget, gboolean has_tooltip);
 static void (*p_gtk_imhtml_scroll_to_end)(GtkIMHtml *imhtml, gboolean smooth);
 static void (*p_gtk_tooltip_set_text)(GtkTooltip *tooltip, const gchar *text);
+static void (*p_gtk_text_buffer_apply_tag_by_name)(GtkTextBuffer *buffer, const gchar *name, const GtkTextIter *start, const GtkTextIter *end);
+static gint (*p_gtk_text_buffer_get_line_count)(GtkTextBuffer *buffer);
+static void (*p_gtk_text_buffer_get_iter_at_line)(GtkTextBuffer *buffer, GtkTextIter *iter, gint line_number);
+static void (*p_gtk_text_view_scroll_to_mark)(GtkTextView *text_view, GtkTextMark *mark, gdouble within_margin, gboolean use_align, gdouble xalign, gdouble yalign);
 static void (*p_gtk_imhtml_delete)(GtkIMHtml *imhtml, GtkTextIter *start, GtkTextIter *end);
 static void (*p_gtk_imhtml_insert_html_at_iter)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GtkTextIter *iter);
 static void (*p_gtk_imhtml_append_text_with_images)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GSList *unused);
 static gchar *(*p_gtk_imhtml_get_markup)(GtkIMHtml *imhtml);
+
+/*
+ * A list to pick from, as tdlib-purple's: a field above it narrows it to the items that have what
+ * is typed in their labels, Enter or a double click takes the one picked, and several can be
+ * ticked, those staying ticked while the list shows others. Its functions are looked up apart
+ * from the rest: without them, purple's own list of request fields is asked instead.
+ */
+static gboolean chooser_available = FALSE;
+static GtkWidget *(*p_gtk_dialog_new_with_buttons)(const gchar *title, GtkWindow *parent, GtkDialogFlags flags, const gchar *first_button_text, ...);
+static void (*p_gtk_dialog_set_default_response)(GtkDialog *dialog, gint response_id);
+static void (*p_gtk_dialog_response)(GtkDialog *dialog, gint response_id);
+static GtkWidget *(*p_gtk_dialog_get_content_area)(GtkDialog *dialog);
+static void (*p_gtk_window_set_default_size)(GtkWindow *window, gint width, gint height);
+static GtkListStore *(*p_gtk_list_store_new)(gint n_columns, ...);
+static void (*p_gtk_list_store_append)(GtkListStore *list_store, GtkTreeIter *iter);
+static void (*p_gtk_list_store_set)(GtkListStore *list_store, GtkTreeIter *iter, ...);
+static GtkTreeModel *(*p_gtk_tree_model_filter_new)(GtkTreeModel *child_model, GtkTreePath *root);
+static void (*p_gtk_tree_model_filter_set_visible_func)(GtkTreeModelFilter *filter, GtkTreeModelFilterVisibleFunc func, gpointer data, GDestroyNotify destroy);
+static void (*p_gtk_tree_model_filter_refilter)(GtkTreeModelFilter *filter);
+static gboolean (*p_gtk_tree_model_filter_convert_iter_to_child_iter)(GtkTreeModelFilter *filter, GtkTreeIter *child_iter, GtkTreeIter *filter_iter);
+static void (*p_gtk_tree_model_get)(GtkTreeModel *tree_model, GtkTreeIter *iter, ...);
+static gboolean (*p_gtk_tree_model_get_iter_first)(GtkTreeModel *tree_model, GtkTreeIter *iter);
+static gboolean (*p_gtk_tree_model_iter_next)(GtkTreeModel *tree_model, GtkTreeIter *iter);
+static gboolean (*p_gtk_tree_model_get_iter_from_string)(GtkTreeModel *tree_model, GtkTreeIter *iter, const gchar *path_string);
+static GtkWidget *(*p_gtk_tree_view_new_with_model)(GtkTreeModel *model);
+static void (*p_gtk_tree_view_set_headers_visible)(GtkTreeView *tree_view, gboolean headers_visible);
+static gint (*p_gtk_tree_view_append_column)(GtkTreeView *tree_view, GtkTreeViewColumn *column);
+static GtkTreeViewColumn *(*p_gtk_tree_view_column_new_with_attributes)(const gchar *title, GtkCellRenderer *cell, ...);
+static GtkTreeSelection *(*p_gtk_tree_view_get_selection)(GtkTreeView *tree_view);
+static void (*p_gtk_tree_selection_select_iter)(GtkTreeSelection *selection, GtkTreeIter *iter);
+static gboolean (*p_gtk_tree_selection_get_selected)(GtkTreeSelection *selection, GtkTreeModel **model, GtkTreeIter *iter);
+static GtkCellRenderer *(*p_gtk_cell_renderer_toggle_new)(void);
+static GtkCellRenderer *(*p_gtk_cell_renderer_text_new)(void);
+static GtkWidget *(*p_gtk_entry_new)(void);
+static void (*p_gtk_entry_set_activates_default)(GtkEntry *entry, gboolean setting);
+static const gchar *(*p_gtk_entry_get_text)(GtkEntry *entry);
+static GtkWidget *(*p_gtk_scrolled_window_new)(GtkAdjustment *hadjustment, GtkAdjustment *vadjustment);
+static void (*p_gtk_scrolled_window_set_policy)(GtkScrolledWindow *scrolled_window, GtkPolicyType hscrollbar_policy, GtkPolicyType vscrollbar_policy);
+static void (*p_gtk_container_add)(GtkContainer *container, GtkWidget *widget);
+static void (*p_gtk_box_pack_start)(GtkBox *box, GtkWidget *child, gboolean expand, gboolean fill, guint padding);
+static GtkWidget *(*p_gtk_label_new)(const gchar *str);
+static void (*p_gtk_widget_destroy)(GtkWidget *widget);
+// the protocols' icons in the list, if these are found too
+static gboolean chooser_icons = FALSE;
+static GdkPixbuf *(*p_pidgin_create_prpl_icon)(PurpleAccount *account, PidginPrplIconSize size);
+static GType (*p_gdk_pixbuf_get_type)(void);
+static GtkCellRenderer *(*p_gtk_cell_renderer_pixbuf_new)(void);
 
 #define LOOK_UP(module, name) g_module_symbol(module, #name, (gpointer *)&p_##name)
 
@@ -67,6 +119,8 @@ static gulong popup_hook = 0;
  * where it ends. Marks, not offsets, as Pidgin takes the oldest lines out of a long conversation.
  */
 #define MARK_START "gowhatsapp-start-"
+// where the first of a message's parts starts, as a picture and its caption are written apart
+#define MARK_FIRST "gowhatsapp-first-"
 #define MARK_BODY "gowhatsapp-body-"
 #define MARK_END "gowhatsapp-end-"
 // the end of the line of its reactions under it, if it has one
@@ -120,6 +174,9 @@ void gowhatsapp_pidgin_log_only(gboolean log_only) {
     writing_log_only = log_only;
 }
 
+// whether the part being written is a message's first
+static gboolean writing_first = FALSE;
+
 // libpurple's echo of an IM sent is written after the sending returns: the ID goes with the next message written only
 static gboolean echo_pending = FALSE;
 
@@ -132,19 +189,29 @@ void gowhatsapp_pidgin_echo_message(const char *id) {
  * Emitted by Pidgin as it is about to write into a conversation, with the message as it will be
  * written; TRUE writes nothing.
  */
+static gboolean history_hides(PurpleConversation *conv, PurpleMessageFlags flags);
+static void history_shown(PurpleConversation *conv);
+
 static gboolean displaying_message(PurpleAccount *account, const char *who, char **message, PurpleConversation *conv, PurpleMessageFlags flags) {
     if (!is_ours(conv)) {
         return FALSE;
     }
-    if (writing_log_only) {
+    if (writing_log_only || history_hides(conv, flags)) {
         // in the log by now
         return TRUE;
+    }
+    // which message it is, for the log only
+    char *marker = strstr(*message, GOWHATSAPP_LOG_MARKER_START);
+    char *marker_end = marker != NULL ? strstr(marker, GOWHATSAPP_LOG_MARKER_END) : NULL;
+    if (marker_end != NULL) {
+        memmove(marker, marker_end + strlen(GOWHATSAPP_LOG_MARKER_END), strlen(marker_end + strlen(GOWHATSAPP_LOG_MARKER_END)) + 1);
     }
     GtkIMHtml *imhtml = writing_id != NULL ? get_imhtml(conv) : NULL;
     if (imhtml != NULL) {
         GtkTextIter end;
         p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
         set_mark(imhtml->text_buffer, MARK_START, writing_id, &end);
+        writing_first = get_mark(imhtml->text_buffer, MARK_FIRST, writing_id) == NULL;
         char *marked = g_strconcat(BODY_MARKER, *message, NULL);
         g_free(*message);
         *message = marked;
@@ -153,7 +220,17 @@ static gboolean displaying_message(PurpleAccount *account, const char *who, char
 }
 
 // Emitted by Pidgin once it has written into a conversation
+static void mark_displayed(PurpleConversation *conv);
+
 static void displayed_message(PurpleAccount *account, const char *who, char *message, PurpleConversation *conv, PurpleMessageFlags flags) {
+    mark_displayed(conv);
+    if (is_ours(conv)) {
+        history_shown(conv);
+    }
+}
+
+// The message's marks, once it is written
+static void mark_displayed(PurpleConversation *conv) {
     GtkIMHtml *imhtml = writing_id != NULL && is_ours(conv) ? get_imhtml(conv) : NULL;
     GtkTextMark *start_mark = imhtml != NULL ? get_mark(imhtml->text_buffer, MARK_START, writing_id) : NULL;
     if (start_mark == NULL) {
@@ -166,6 +243,10 @@ static void displayed_message(PurpleAccount *account, const char *who, char *mes
     if (p_gtk_text_iter_get_char(&start) == '\n') {
         p_gtk_text_iter_forward_char(&start);
         set_mark(buffer, MARK_START, writing_id, &start);
+    }
+    if (writing_first) {
+        set_mark(buffer, MARK_FIRST, writing_id, &start);
+        writing_first = FALSE;
     }
     p_gtk_text_buffer_get_end_iter(buffer, &end);
     if (p_gtk_text_iter_forward_search(&start, BODY_MARKER, GTK_TEXT_SEARCH_TEXT_ONLY, &marker, &past_marker, &end)) {
@@ -387,6 +468,55 @@ gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, 
     return TRUE;
 }
 
+/*
+ * A message deleted for everyone: struck out where it stands, or taken out with the line break
+ * before it, which Pidgin put there for it, and anything under it (the line of its reactions).
+ */
+void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    GtkTextBuffer *buffer = imhtml != NULL ? imhtml->text_buffer : NULL;
+    GtkTextMark *start_mark = buffer != NULL ? get_mark(buffer, MARK_START, id) : NULL;
+    GtkTextMark *body_mark = buffer != NULL ? get_mark(buffer, MARK_BODY, id) : NULL;
+    GtkTextMark *end_mark = buffer != NULL ? get_mark(buffer, MARK_END, id) : NULL;
+    if (start_mark == NULL || body_mark == NULL || end_mark == NULL) {
+        return;
+    }
+    GtkTextIter from, body, to;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &body, body_mark);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &to, end_mark);
+    if (keep) {
+        // GtkIMHtml's own, as for <s>: a tag of ours would need a name, as GtkIMHtml compares the
+        // names of all tags when it draws, and crashes on one without (so tdlib-purple found)
+        p_gtk_text_buffer_apply_tag_by_name(buffer, "STRIKE", &body, &to);
+        return;
+    }
+    const char *after[] = {MARK_REACTIONS, NULL};
+    for (const char **kind = after; *kind != NULL; kind++) {
+        GtkTextMark *mark = get_mark(buffer, *kind, id);
+        GtkTextIter at;
+        if (mark != NULL) {
+            p_gtk_text_buffer_get_iter_at_mark(buffer, &at, mark);
+            if (p_gtk_text_iter_compare(&to, &at) < 0) {
+                to = at;
+            }
+        }
+    }
+    // all of its parts
+    GtkTextMark *first_mark = get_mark(buffer, MARK_FIRST, id);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &from, first_mark != NULL ? first_mark : start_mark);
+    if (p_gtk_text_iter_backward_char(&from) && p_gtk_text_iter_get_char(&from) != '\n') {
+        p_gtk_text_iter_forward_char(&from);
+    }
+    p_gtk_imhtml_delete(imhtml, &from, &to);
+    const char *kinds[] = {MARK_FIRST, MARK_START, MARK_BODY, MARK_END, MARK_REACTIONS, NULL};
+    for (const char **kind = kinds; *kind != NULL; kind++) {
+        GtkTextMark *mark = get_mark(buffer, *kind, id);
+        if (mark != NULL) {
+            p_gtk_text_buffer_delete_mark(buffer, mark);
+        }
+    }
+}
+
 // The chat a conversation is with, as Go knows it
 static const char *chat_of(PurpleConversation *conv) {
     if (purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT) {
@@ -543,6 +673,58 @@ static void edit_request_free(gpointer data, GClosure *closure) {
     g_free(request->id);
     g_free(request->text);
     g_free(request);
+}
+
+static void edit_request_free_later(gpointer data) {
+    edit_request *request = data;
+    g_free(request->id);
+    g_free(request->text);
+    g_free(request);
+}
+
+/*
+ * Asked first, as it cannot be undone. The request is freed by whichever button is picked; a
+ * dialog closed by its window, which calls neither, keeps its few bytes.
+ */
+static void deletion_confirmed(gpointer data, int action) {
+    edit_request *request = data;
+    if (g_list_find(purple_get_conversations(), request->conv) != NULL) {
+        char *command = g_strdup_printf("?delete %s", request->id);
+        purple_debug_info(GOWHATSAPP_NAME, "Deleting message %s.\n", request->id);
+        gowhatsapp_go_send_message(purple_conversation_get_account(request->conv), (char *)chat_of(request->conv), command, purple_conversation_get_type(request->conv) == PURPLE_CONV_TYPE_CHAT);
+        g_free(command);
+    }
+    edit_request_free_later(request);
+}
+
+static void deletion_cancelled(gpointer data, int action) {
+    edit_request_free_later(data);
+}
+
+static void delete_chosen(GtkWidget *item, gpointer data) {
+    edit_request *chosen = data;
+    if (g_list_find(purple_get_conversations(), chosen->conv) == NULL) {
+        return;
+    }
+    // the dialog outlives the menu: its own copy
+    edit_request *request = g_new0(edit_request, 1);
+    request->conv = chosen->conv;
+    request->id = g_strdup(chosen->id);
+    void *handle = purple_request_action(chosen->conv, "Delete Message", "Delete the message for everyone?",
+        "It is taken out of the chat on every member's device.", 1,
+        purple_conversation_get_account(chosen->conv), NULL, chosen->conv, request, 2,
+        "_Delete", PURPLE_CALLBACK(deletion_confirmed), "_Cancel", PURPLE_CALLBACK(deletion_cancelled));
+    if (handle == NULL) {
+        edit_request_free_later(request);
+    }
+}
+
+
+static void forward_chosen_from_menu(GtkWidget *item, gpointer data) {
+    edit_request *request = data;
+    if (g_list_find(purple_get_conversations(), request->conv) != NULL) {
+        gowhatsapp_ask_forward(purple_conversation_get_account(request->conv), chat_of(request->conv), request->id);
+    }
 }
 
 static void edit_chosen(GtkWidget *item, gpointer data) {
@@ -896,6 +1078,25 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
         add_reaction_items(conv, menu, id, own);
         g_free(own);
     }
+    if (id != NULL && gowhatsapp_go_forwardable(purple_conversation_get_account(conv), (char *)chat_of(conv), id)) {
+        edit_request *request = g_new0(edit_request, 1);
+        request->conv = conv;
+        request->id = g_strdup(id);
+        GtkWidget *item = p_gtk_menu_item_new_with_mnemonic("_Forward...");
+        g_signal_connect_data(item, "activate", G_CALLBACK(forward_chosen_from_menu), request, edit_request_free, 0);
+        p_gtk_menu_shell_append((GtkMenuShell *)(menu), item);
+        p_gtk_widget_show_all(menu);
+    }
+    if (id != NULL && gowhatsapp_go_deletable(purple_conversation_get_account(conv), (char *)chat_of(conv), id)) {
+        edit_request *request = g_new0(edit_request, 1);
+        request->conv = conv;
+        request->id = g_strdup(id);
+        GtkWidget *item = p_gtk_menu_item_new_with_mnemonic("_Delete Message...");
+        g_signal_connect_data(item, "activate", G_CALLBACK(delete_chosen), request, edit_request_free, 0);
+        p_gtk_menu_shell_append((GtkMenuShell *)(menu), p_gtk_separator_menu_item_new());
+        p_gtk_menu_shell_append((GtkMenuShell *)(menu), item);
+        p_gtk_widget_show_all(menu);
+    }
     if (text != NULL) {
         edit_request *request = g_new0(edit_request, 1);
         request->conv = conv;
@@ -913,6 +1114,792 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
     return TRUE;
 }
 
+/*
+ * A conversation opened is filled with its latest lines from its logs, as tdlib-purple fills one
+ * from Telegram and its log: as logged, pictures and all, not logged again; a message the log
+ * marks with its ID gets its marks, to be edited, reacted to and deleted as one shown since.
+ * Only logs in HTML are read.
+ */
+#define HISTORY_LINES 50
+#define LOG_TIME_START "<span style=\"font-size: smaller\">("
+#define LOG_TIME_END ")</span>"
+#define LOG_HEADER_END "</b></span> "
+
+// A log's lines of messages and notices, oldest first; its document's own lines left out, and
+// libpurple's notice of each time the account disconnected, which would crowd out the messages
+static GPtrArray *logged_lines(const char *content) {
+    GPtrArray *lines = g_ptr_array_new_with_free_func(g_free);
+    char *disconnected = g_markup_escape_text(g_dgettext("pidgin", "The account has disconnected and you are no longer in this chat. You will automatically rejoin the chat when the account reconnects."), -1);
+    char **all = g_strsplit(content, "\n", -1);
+    for (char **line = all; *line != NULL; line++) {
+        const char *time_start = strstr(*line, LOG_TIME_START);
+        const char *time_end = time_start != NULL ? strstr(time_start, LOG_TIME_END) : NULL;
+        if (time_start == NULL || time_start - *line > 40 || time_end == NULL) {
+            continue;
+        }
+        // as libpurple logs a notice: "(time)</span><b> notice</b>"
+        const char *notice = time_end + strlen(LOG_TIME_END);
+        if (time_start == *line && g_str_has_prefix(notice, "<b> ") && g_str_has_prefix(notice + strlen("<b> "), disconnected)) {
+            continue;
+        }
+        char *html = g_strdup(*line);
+        gsize length = strlen(html);
+        if (length >= 4 && g_ascii_strcasecmp(html + length - 4, "<br>") == 0) {
+            html[length - 4] = '\0';
+        }
+        g_ptr_array_add(lines, html);
+    }
+    g_strfreev(all);
+    g_free(disconnected);
+    return lines;
+}
+
+// "<img src='name'>": the file beside the log, put into the image store, by its id; the ids to unreference once written
+static char *load_logged_images(const char *html, const char *directory, GArray *image_ids) {
+    GString *out = g_string_new(NULL);
+    const char *p = html;
+    const char *img;
+    while ((img = strstr(p, "<img src=")) != NULL) {
+        const char *name_start = img + strlen("<img src=");
+        char quote = *name_start;
+        const char *name_end = (quote == '\'' || quote == '"') ? strchr(name_start + 1, quote) : NULL;
+        if (name_end == NULL) {
+            break;
+        }
+        char *name = g_strndup(name_start + 1, name_end - name_start - 1);
+        char *base = g_path_get_basename(name);
+        char *path = g_build_filename(directory, base, NULL);
+        gchar *data = NULL;
+        gsize size = 0;
+        g_string_append_len(out, p, img - p);
+        if (purple_strequal(base, name) && g_file_get_contents(path, &data, &size, NULL)) {
+            // the store takes the data
+            int id = purple_imgstore_add_with_id(data, size, base);
+            g_array_append_val(image_ids, id);
+            g_string_append_printf(out, "<img id=\"%d\"", id);
+        } else {
+            g_string_append(out, "<img alt=\"\"");
+        }
+        g_free(path);
+        g_free(base);
+        g_free(name);
+        p = name_end + 1;
+    }
+    g_string_append(out, p);
+    return g_string_free(out, FALSE);
+}
+
+// Inserts HTML at the mark, of right gravity, which stays after it
+static void insert_at(GtkIMHtml *imhtml, GtkTextMark *at, const char *html) {
+    GtkTextIter where;
+    p_gtk_text_buffer_get_iter_at_mark(imhtml->text_buffer, &where, at);
+    p_gtk_imhtml_insert_html_at_iter(imhtml, html, GTK_IMHTML_NO_SCROLL, &where);
+}
+
+/*
+ * A conversation's text, as tdlib-purple keeps a tab: filled from its logs, and going back as it
+ * is scrolled to its top; kept to half of the lines Pidgin keeps (its preference
+ * "scrollback_lines"), trimmed by whole messages: the newest taken off as earlier ones come above,
+ * written back from the logs as it is scrolled to its end, the earliest then taken off. While it
+ * stops short of the newest, what comes is logged and not shown, until it is scrolled there, or a
+ * message is sent.
+ *
+ * Each line read back has a mark where it starts, with its place in the logs: the log's path, and
+ * the line's number among those logged_lines() gives of it.
+ */
+#define HISTORY_KEY "gowhatsapp-history"
+#define SCROLLBACK_PREF "/pidgin/conversations/scrollback_lines"
+#define LATER_LINES 50
+
+typedef struct {
+    char *path; // NULL: before all logs
+    gint line;  // G_MAXINT: after the log's last line
+} log_place;
+
+typedef struct {
+    GtkTextMark *mark;
+    log_place place;
+} line_mark;
+
+typedef struct {
+    GtkTextBuffer *buffer;
+    GPtrArray *lines;       // of line_mark
+    log_place live;         // where what is shown as it comes starts in the logs
+    GtkTextMark *live_mark; // and in the text; NULL while it stops short of the newest
+    gboolean stops_short;
+    log_place end;          // the first line not shown, where it stops short
+    guint idle;
+} history_state;
+
+typedef struct {
+    char *html;
+    char *directory;
+    log_place place;
+} taken_line;
+
+static void line_mark_free(gpointer data) {
+    line_mark *line = data;
+    g_free(line->place.path);
+    g_free(line);
+}
+
+static void taken_line_free(gpointer data) {
+    taken_line *line = data;
+    g_free(line->html);
+    g_free(line->directory);
+    g_free(line->place.path);
+    g_free(line);
+}
+
+static void set_place(log_place *place, const char *path, gint line) {
+    char *copy = g_strdup(path);
+    g_free(place->path);
+    place->path = copy;
+    place->line = line;
+}
+
+// logs by their names, which start with the time they were opened
+static gint compare_paths(const char *a, const char *b) {
+    if (a == NULL || b == NULL) {
+        return a == NULL ? (b == NULL ? 0 : -1) : 1;
+    }
+    char *x = g_path_get_basename(a);
+    char *y = g_path_get_basename(b);
+    gint result = strcmp(x, y);
+    g_free(x);
+    g_free(y);
+    return result;
+}
+
+static gint compare_places(const log_place *a, const log_place *b) {
+    gint by_path = compare_paths(a->path, b->path);
+    return by_path != 0 ? by_path : (a->line > b->line) - (a->line < b->line);
+}
+
+static gint by_path(gconstpointer a, gconstpointer b) {
+    return compare_paths(*(const char *const *)a, *(const char *const *)b);
+}
+
+// The conversation's logs in HTML, oldest first: by their names, as places in them are compared
+static GPtrArray *list_logs(PurpleConversation *conv) {
+    PurpleLogType type = purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT ? PURPLE_LOG_CHAT : PURPLE_LOG_IM;
+    GList *logs = purple_log_get_logs(type, purple_conversation_get_name(conv), purple_conversation_get_account(conv));
+    GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
+    for (GList *l = logs; l != NULL; l = l->next) {
+        PurpleLogCommonLoggerData *data = ((PurpleLog *)l->data)->logger_data;
+        if (data != NULL && data->path != NULL && g_str_has_suffix(data->path, ".html")) {
+            g_ptr_array_add(paths, g_strdup(data->path));
+        }
+    }
+    g_list_free_full(logs, (GDestroyNotify)purple_log_free);
+    g_ptr_array_sort(paths, by_path);
+    return paths;
+}
+
+// NULL: not read, the lines from it on to be read another time
+static GPtrArray *read_log(const char *path) {
+    gchar *content = NULL;
+    GPtrArray *lines = g_file_get_contents(path, &content, NULL, NULL) ? logged_lines(content) : NULL;
+    g_free(content);
+    return lines;
+}
+
+static void take(GPtrArray *taken, GPtrArray *logged, const char *path, gint line) {
+    taken_line *one = g_new0(taken_line, 1);
+    one->html = g_strdup(g_ptr_array_index(logged, line));
+    one->directory = g_path_get_dirname(path);
+    set_place(&one->place, path, line);
+    g_ptr_array_add(taken, one);
+}
+
+// Up to so many lines of the logs before the place, newest first
+static GPtrArray *take_older(PurpleConversation *conv, const log_place *from, guint count) {
+    GPtrArray *taken = g_ptr_array_new_with_free_func(taken_line_free);
+    if (from->path == NULL) {
+        return taken;
+    }
+    GPtrArray *paths = list_logs(conv);
+    // the log it is in, or, gone, the last one before it
+    gint file = -1;
+    gint end = G_MAXINT;
+    for (guint i = 0; i < paths->len; i++) {
+        gint order = compare_paths(g_ptr_array_index(paths, i), from->path);
+        if (order < 0) {
+            file = i;
+        } else {
+            if (order == 0) {
+                file = i;
+                end = from->line;
+            }
+            break;
+        }
+    }
+    for (; file >= 0 && taken->len < count; file--, end = G_MAXINT) {
+        const char *path = g_ptr_array_index(paths, file);
+        GPtrArray *logged = read_log(path);
+        if (logged == NULL) {
+            break;
+        }
+        gint line = MIN(end, (gint)logged->len);
+        while (line > 0 && taken->len < count) {
+            line--;
+            take(taken, logged, path, line);
+        }
+        g_ptr_array_free(logged, TRUE);
+    }
+    g_ptr_array_free(paths, TRUE);
+    return taken;
+}
+
+// Up to so many lines of the logs from the place on, oldest first; where the next would be, and whether there are more
+static GPtrArray *take_newer(PurpleConversation *conv, const log_place *from, guint count, log_place *next, gboolean *more) {
+    GPtrArray *taken = g_ptr_array_new_with_free_func(taken_line_free);
+    GPtrArray *paths = list_logs(conv);
+    set_place(next, from->path, from->line);
+    *more = FALSE;
+    guint file = 0;
+    gint start = 0;
+    while (file < paths->len) {
+        gint order = compare_paths(g_ptr_array_index(paths, file), from->path);
+        if (order >= 0) {
+            start = order == 0 ? from->line : 0;
+            break;
+        }
+        file++;
+    }
+    for (; file < paths->len; file++, start = 0) {
+        const char *path = g_ptr_array_index(paths, file);
+        GPtrArray *logged = read_log(path);
+        if (logged == NULL) {
+            set_place(next, path, start);
+            *more = TRUE;
+            break;
+        }
+        gint line = start;
+        while (line < (gint)logged->len && taken->len < count) {
+            take(taken, logged, path, line);
+            line++;
+        }
+        // the log may grow: past its end is where its next line will be
+        set_place(next, path, line);
+        gboolean full = taken->len >= count;
+        *more = line < (gint)logged->len || (full && file + 1 < paths->len);
+        g_ptr_array_free(logged, TRUE);
+        if (full) {
+            break;
+        }
+    }
+    g_ptr_array_free(paths, TRUE);
+    return taken;
+}
+
+/*
+ * A line of the log written at the mark (of right gravity, so after what goes in), with a line
+ * break before it or after it, its marks set where the log says which message it is, and its
+ * place in the logs marked where it starts
+ */
+static void write_logged_line(GtkIMHtml *imhtml, history_state *state, const taken_line *line, GtkTextMark *at, const char *before, const char *after, GArray *image_ids) {
+    GtkTextBuffer *buffer = imhtml->text_buffer;
+    char *html = load_logged_images(line->html, line->directory, image_ids);
+    char *id = NULL;
+    char *marker = strstr(html, GOWHATSAPP_LOG_MARKER_START);
+    char *marker_end = marker != NULL ? strstr(marker, GOWHATSAPP_LOG_MARKER_END) : NULL;
+    if (marker_end != NULL) {
+        id = g_strndup(marker + strlen(GOWHATSAPP_LOG_MARKER_START), marker_end - marker - strlen(GOWHATSAPP_LOG_MARKER_START));
+        memmove(marker, marker_end + strlen(GOWHATSAPP_LOG_MARKER_END), strlen(marker_end + strlen(GOWHATSAPP_LOG_MARKER_END)) + 1);
+    }
+    if (before != NULL) {
+        insert_at(imhtml, at, before);
+    }
+    GtkTextIter where;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &where, at);
+    line_mark *placed = g_new0(line_mark, 1);
+    // left gravity: the line goes after it
+    placed->mark = p_gtk_text_buffer_create_mark(buffer, NULL, &where, TRUE);
+    set_place(&placed->place, line->place.path, line->place.line);
+    g_object_set_data(G_OBJECT(placed->mark), HISTORY_KEY, placed);
+    g_ptr_array_add(state->lines, placed);
+    char *header_end = strstr(html, LOG_HEADER_END);
+    // a message shown already, as one come since, keeps its marks there
+    if (id != NULL && header_end != NULL && get_mark(buffer, MARK_START, id) == NULL) {
+        set_mark(buffer, MARK_START, id, &where);
+        char *header = g_strndup(html, header_end + strlen(LOG_HEADER_END) - html);
+        insert_at(imhtml, at, header);
+        g_free(header);
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &where, at);
+        set_mark(buffer, MARK_BODY, id, &where);
+        insert_at(imhtml, at, header_end + strlen(LOG_HEADER_END));
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &where, at);
+        set_mark(buffer, MARK_END, id, &where);
+    } else {
+        insert_at(imhtml, at, html);
+    }
+    if (after != NULL) {
+        insert_at(imhtml, at, after);
+    }
+    g_free(id);
+    g_free(html);
+}
+
+// The lines, newest first, written at the mark, oldest first, line breaks between
+static void write_lines(GtkIMHtml *imhtml, history_state *state, GPtrArray *lines, gboolean newest_first_order, GtkTextMark *at, gboolean break_before_first, gboolean break_after_last) {
+    GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
+    for (guint n = 0; n < lines->len; n++) {
+        guint i = newest_first_order ? lines->len - 1 - n : n;
+        gboolean first = n == 0;
+        gboolean last = n == lines->len - 1;
+        write_logged_line(imhtml, state, g_ptr_array_index(lines, i), at, !first || break_before_first ? "<br>" : NULL, last && break_after_last ? "<br>" : NULL, image_ids);
+    }
+    // GtkIMHtml holds its own references by now
+    for (guint i = 0; i < image_ids->len; i++) {
+        purple_imgstore_unref_by_id(g_array_index(image_ids, int, i));
+    }
+    g_array_free(image_ids, TRUE);
+}
+
+static line_mark *line_mark_of(GtkTextMark *mark) {
+    return g_object_get_data(G_OBJECT(mark), HISTORY_KEY);
+}
+
+static gboolean is_message_start(history_state *state, const GtkTextIter *iter) {
+    gboolean found = FALSE;
+    GSList *marks = p_gtk_text_iter_get_marks(iter);
+    for (GSList *m = marks; m != NULL && !found; m = m->next) {
+        const char *name = p_gtk_text_mark_get_name(m->data);
+        found = m->data == state->live_mark || line_mark_of(m->data) != NULL || (name != NULL && g_str_has_prefix(name, MARK_START));
+    }
+    g_slist_free(marks);
+    return found;
+}
+
+// The first line from this one on that starts a message, or -1
+static gint find_start_line(history_state *state, gint line) {
+    gint lines = p_gtk_text_buffer_get_line_count(state->buffer);
+    for (; line < lines; line++) {
+        GtkTextIter iter;
+        p_gtk_text_buffer_get_iter_at_line(state->buffer, &iter, line);
+        if (line > 0 && is_message_start(state, &iter)) {
+            return line;
+        }
+    }
+    return -1;
+}
+
+static void delete_line_mark(history_state *state, line_mark *line) {
+    p_gtk_text_buffer_delete_mark(state->buffer, line->mark);
+    g_ptr_array_remove(state->lines, line);
+}
+
+// Text taken out, and the marks of ours in it with it, which would otherwise stay where it was
+static void take_out(GtkIMHtml *imhtml, history_state *state, GtkTextIter *from, GtkTextIter *to) {
+    GPtrArray *gone = g_ptr_array_new();
+    GtkTextIter iter = *from, end;
+    p_gtk_text_buffer_get_end_iter(state->buffer, &end);
+    // those where the text kept starts are its own
+    gboolean to_end = p_gtk_text_iter_compare(to, &end) >= 0;
+    while (p_gtk_text_iter_compare(&iter, to) < 0 || (to_end && p_gtk_text_iter_compare(&iter, to) == 0)) {
+        GSList *marks = p_gtk_text_iter_get_marks(&iter);
+        for (GSList *m = marks; m != NULL; m = m->next) {
+            const char *name = p_gtk_text_mark_get_name(m->data);
+            if (line_mark_of(m->data) != NULL || m->data == state->live_mark || (name != NULL && g_str_has_prefix(name, "gowhatsapp-") && !g_str_has_prefix(name, EDIT_NOTICE))) {
+                g_ptr_array_add(gone, m->data);
+            }
+        }
+        g_slist_free(marks);
+        if (p_gtk_text_iter_compare(&iter, &end) >= 0) {
+            break;
+        }
+        p_gtk_text_iter_forward_char(&iter);
+    }
+    p_gtk_imhtml_delete(imhtml, from, to);
+    for (guint i = 0; i < gone->len; i++) {
+        GtkTextMark *mark = g_ptr_array_index(gone, i);
+        line_mark *line = line_mark_of(mark);
+        if (mark == state->live_mark) {
+            state->live_mark = NULL;
+            p_gtk_text_buffer_delete_mark(state->buffer, mark);
+        } else if (line != NULL) {
+            delete_line_mark(state, line);
+        } else {
+            p_gtk_text_buffer_delete_mark(state->buffer, mark);
+        }
+    }
+    g_ptr_array_free(gone, TRUE);
+}
+
+// The lines a conversation is kept to; none if Pidgin keeps all
+static gint window_lines(void) {
+    gint lines = purple_prefs_exists(SCROLLBACK_PREF) ? purple_prefs_get_int(SCROLLBACK_PREF) : 0;
+    return lines > 0 ? MAX(lines / 2, 2 * HISTORY_LINES) : 0;
+}
+
+/*
+ * The first line read back, by its mark: of those where the text starts, as Pidgin trimming it
+ * leaves the marks of the lines it took out there, the latest, the others forgotten
+ */
+static line_mark *first_line(history_state *state) {
+    line_mark *first = NULL;
+    gint first_offset = 0;
+    for (guint i = 0; i < state->lines->len; i++) {
+        line_mark *line = g_ptr_array_index(state->lines, i);
+        GtkTextIter iter;
+        p_gtk_text_buffer_get_iter_at_mark(state->buffer, &iter, line->mark);
+        gint offset = p_gtk_text_iter_get_offset(&iter);
+        if (first == NULL || offset < first_offset || (offset == first_offset && compare_places(&line->place, &first->place) > 0)) {
+            first = line;
+            first_offset = offset;
+        }
+    }
+    for (guint i = 0; first != NULL && i < state->lines->len;) {
+        line_mark *line = g_ptr_array_index(state->lines, i);
+        GtkTextIter iter;
+        p_gtk_text_buffer_get_iter_at_mark(state->buffer, &iter, line->mark);
+        if (line != first && p_gtk_text_iter_get_offset(&iter) == first_offset) {
+            delete_line_mark(state, line);
+        } else {
+            i++;
+        }
+    }
+    return first;
+}
+
+// The newest lines taken off, down to the window's size, by whole messages: what came since the logs were read all of it
+static void trim_end(GtkIMHtml *imhtml, history_state *state, gint window) {
+    if (window <= 0 || p_gtk_text_buffer_get_line_count(state->buffer) <= window) {
+        return;
+    }
+    gint line = find_start_line(state, window);
+    if (line < 0) {
+        return;
+    }
+    GtkTextIter cut;
+    p_gtk_text_buffer_get_iter_at_line(state->buffer, &cut, line);
+    log_place end = {NULL, 0};
+    if (state->live_mark != NULL) {
+        GtkTextIter live;
+        p_gtk_text_buffer_get_iter_at_mark(state->buffer, &live, state->live_mark);
+        if (p_gtk_text_iter_compare(&cut, &live) >= 0) {
+            cut = live;
+            set_place(&end, state->live.path, state->live.line);
+        }
+    }
+    if (end.path == NULL && !(state->live_mark != NULL && state->live.path == NULL)) {
+        // the first line read back from the cut on
+        line_mark *next = NULL;
+        gint next_offset = 0;
+        gint cut_offset = p_gtk_text_iter_get_offset(&cut);
+        for (guint i = 0; i < state->lines->len; i++) {
+            line_mark *one = g_ptr_array_index(state->lines, i);
+            GtkTextIter iter;
+            p_gtk_text_buffer_get_iter_at_mark(state->buffer, &iter, one->mark);
+            gint offset = p_gtk_text_iter_get_offset(&iter);
+            if (offset >= cut_offset && (next == NULL || offset < next_offset)) {
+                next = one;
+                next_offset = offset;
+            }
+        }
+        if (next == NULL) {
+            return;
+        }
+        set_place(&end, next->place.path, next->place.line);
+    }
+    GtkTextIter from = cut, to;
+    // with the line break before it, not the last character of what stays
+    if (p_gtk_text_iter_backward_char(&from) && p_gtk_text_iter_get_char(&from) != '\n') {
+        p_gtk_text_iter_forward_char(&from);
+    }
+    p_gtk_text_buffer_get_end_iter(state->buffer, &to);
+    purple_debug_info(GOWHATSAPP_NAME, "Taking the lines from %d of %d off the conversation's end.\n", line, p_gtk_text_buffer_get_line_count(state->buffer));
+    take_out(imhtml, state, &from, &to);
+    state->stops_short = TRUE;
+    set_place(&state->end, end.path, end.line);
+    g_free(end.path);
+}
+
+// The earliest lines taken off, down to the window's size, by whole messages; with only_read, of those read back only
+static void trim_start(GtkIMHtml *imhtml, history_state *state, gint window, gboolean only_read) {
+    gint lines = p_gtk_text_buffer_get_line_count(state->buffer);
+    if (window <= 0 || lines <= window) {
+        return;
+    }
+    gint line = find_start_line(state, lines - window);
+    if (line < 0) {
+        return;
+    }
+    GtkTextIter from, to;
+    p_gtk_text_buffer_get_iter_at_offset(state->buffer, &from, 0);
+    p_gtk_text_buffer_get_iter_at_line(state->buffer, &to, line);
+    if (only_read) {
+        // what came since, without places in the logs, is Pidgin's to trim: up to the line it starts on
+        GtkTextIter live;
+        if (state->live_mark == NULL) {
+            return;
+        }
+        p_gtk_text_buffer_get_iter_at_mark(state->buffer, &live, state->live_mark);
+        if (p_gtk_text_iter_compare(&live, &to) < 0) {
+            if (p_gtk_text_iter_get_offset(&live) == 0 || p_gtk_text_iter_get_char(&live) != '\n') {
+                return;
+            }
+            p_gtk_text_iter_forward_char(&live);
+            to = live;
+        }
+    }
+    purple_debug_info(GOWHATSAPP_NAME, "Taking the lines up to %d of %d off the conversation's start.\n", line, lines);
+    take_out(imhtml, state, &from, &to);
+}
+
+static history_state *history_of(PurpleConversation *conv, GtkIMHtml **imhtml) {
+    *imhtml = g_list_find(purple_get_conversations(), conv) != NULL ? get_imhtml(conv) : NULL;
+    return *imhtml != NULL ? g_object_get_data(G_OBJECT(*imhtml), HISTORY_KEY) : NULL;
+}
+
+/*
+ * Scrolled to the top, the conversation gets the next older lines of its logs above, the view
+ * kept where it was; the newest go, beyond its window
+ */
+static gboolean load_earlier(gpointer data) {
+    PurpleConversation *conv = data;
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
+    if (state == NULL) {
+        return FALSE;
+    }
+    state->idle = 0;
+    GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
+    if (adjustment != NULL && adjustment->value > adjustment->lower) {
+        // scrolled away from the top meanwhile
+        return FALSE;
+    }
+    line_mark *first = first_line(state);
+    const log_place *from = first != NULL ? &first->place : state->live_mark != NULL ? &state->live : &state->end;
+    GPtrArray *lines = take_older(conv, from, HISTORY_LINES);
+    if (lines->len > 0) {
+        GtkTextBuffer *buffer = imhtml->text_buffer;
+        GtkTextIter top;
+        p_gtk_text_buffer_get_iter_at_offset(buffer, &top, 0);
+        // marks of left gravity at the top would stay before what goes in: moved after it
+        GSList *at_top = p_gtk_text_iter_get_marks(&top);
+        // where the view was: the line at the top, after what goes in above it
+        GtkTextMark *kept = p_gtk_text_buffer_create_mark(buffer, NULL, &top, FALSE);
+        GtkTextMark *at = p_gtk_text_buffer_create_mark(buffer, NULL, &top, FALSE);
+        write_lines(imhtml, state, lines, TRUE, at, FALSE, TRUE);
+        GtkTextIter old_top;
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &old_top, kept);
+        for (GSList *m = at_top; m != NULL; m = m->next) {
+            const char *name = p_gtk_text_mark_get_name(m->data);
+            if (line_mark_of(m->data) != NULL || m->data == state->live_mark || (name != NULL && g_str_has_prefix(name, "gowhatsapp-"))) {
+                p_gtk_text_buffer_move_mark(buffer, m->data, &old_top);
+            }
+        }
+        g_slist_free(at_top);
+        trim_end(imhtml, state, window_lines());
+        p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, kept, 0, TRUE, 0, 0);
+        p_gtk_text_buffer_delete_mark(buffer, at);
+        p_gtk_text_buffer_delete_mark(buffer, kept);
+        purple_debug_info(GOWHATSAPP_NAME, "Filled the conversation with %s with %u earlier lines of its log.\n", purple_conversation_get_name(conv), lines->len);
+    }
+    g_ptr_array_free(lines, TRUE);
+    return FALSE;
+}
+
+/*
+ * The next lines of the logs written at the end, where it stops short of the newest; the earliest
+ * go, beyond the window. Once at the newest, what comes is shown again. The view is kept with the
+ * line that was at the bottom, unless told to go to the end.
+ */
+static void write_later(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv, guint count, gboolean keep_view) {
+    log_place next = {NULL, 0};
+    gboolean more = FALSE;
+    GPtrArray *lines = take_newer(conv, &state->end, count, &next, &more);
+    GtkTextBuffer *buffer = imhtml->text_buffer;
+    GtkTextIter end;
+    p_gtk_text_buffer_get_end_iter(buffer, &end);
+    GtkTextMark *seen = p_gtk_text_buffer_create_mark(buffer, NULL, &end, TRUE);
+    GtkTextMark *at = p_gtk_text_buffer_create_mark(buffer, NULL, &end, FALSE);
+    write_lines(imhtml, state, lines, FALSE, at, p_gtk_text_iter_get_offset(&end) > 0, FALSE);
+    set_place(&state->end, next.path, next.line);
+    if (!more) {
+        state->stops_short = FALSE;
+        set_place(&state->live, next.path, next.line);
+        p_gtk_text_buffer_get_end_iter(buffer, &end);
+        state->live_mark = p_gtk_text_buffer_create_mark(buffer, NULL, &end, TRUE);
+    }
+    trim_start(imhtml, state, window_lines(), FALSE);
+    if (keep_view) {
+        p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, seen, 0, TRUE, 0, 1.0);
+    } else {
+        p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, at, 0, TRUE, 0, 1.0);
+    }
+    p_gtk_text_buffer_delete_mark(buffer, at);
+    p_gtk_text_buffer_delete_mark(buffer, seen);
+    purple_debug_info(GOWHATSAPP_NAME, "Filled the conversation with %s with %u later lines of its log%s.\n", purple_conversation_get_name(conv), lines->len, more ? "" : ", up to the newest");
+    g_ptr_array_free(lines, TRUE);
+    g_free(next.path);
+}
+
+static gboolean load_later(gpointer data) {
+    PurpleConversation *conv = data;
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
+    if (state == NULL) {
+        return FALSE;
+    }
+    state->idle = 0;
+    if (state->stops_short) {
+        write_later(imhtml, state, conv, LATER_LINES, TRUE);
+    }
+    return FALSE;
+}
+
+/*
+ * While it stops short of the newest, a message is logged and not shown; one sent takes the
+ * conversation to the newest, itself among them, as read from the log.
+ */
+static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv);
+
+static gboolean history_hides(PurpleConversation *conv, PurpleMessageFlags flags) {
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
+    if (state == NULL || !state->stops_short) {
+        return FALSE;
+    }
+    if (!purple_conversation_is_logging(conv) || !purple_strequal(purple_prefs_get_string("/purple/logging/format"), "html")) {
+        // not to be read back: shown as it comes
+        return FALSE;
+    }
+    // one sent from the phone leaves the tab where it is
+    if ((flags & PURPLE_MESSAGE_SEND) && !(flags & PURPLE_MESSAGE_REMOTE_SEND)) {
+        gint window = window_lines();
+        if (window > 0) {
+            // the newest only, as when the conversation opened, not all those in between
+            GtkTextIter from, to;
+            p_gtk_text_buffer_get_iter_at_offset(state->buffer, &from, 0);
+            p_gtk_text_buffer_get_end_iter(state->buffer, &to);
+            take_out(imhtml, state, &from, &to);
+            fill_newest(imhtml, state, conv);
+            p_gtk_text_buffer_get_end_iter(state->buffer, &to);
+            GtkTextMark *end = p_gtk_text_buffer_create_mark(state->buffer, NULL, &to, FALSE);
+            p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, end, 0, TRUE, 0, 1.0);
+            p_gtk_text_buffer_delete_mark(state->buffer, end);
+        } else {
+            write_later(imhtml, state, conv, G_MAXUINT, FALSE);
+        }
+    }
+    return TRUE;
+}
+
+// Caught up, the lines read back go as messages come, beyond the window
+static void history_shown(PurpleConversation *conv) {
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
+    if (state != NULL && !state->stops_short) {
+        trim_start(imhtml, state, window_lines(), TRUE);
+    }
+}
+
+static void load_later_idle(PurpleConversation *conv, history_state *state, GSourceFunc load) {
+    if (state->idle == 0) {
+        state->idle = g_idle_add(load, conv);
+    }
+}
+
+// the scrollbar at its top or its end
+static void scrolled(GtkAdjustment *adjustment, gpointer data) {
+    PurpleConversation *conv = data;
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
+    if (state == NULL || adjustment->upper <= adjustment->page_size) {
+        return;
+    }
+    if (adjustment->value <= adjustment->lower) {
+        load_later_idle(conv, state, load_earlier);
+    } else if (state->stops_short && adjustment->value + adjustment->page_size >= adjustment->upper) {
+        load_later_idle(conv, state, load_later);
+    }
+}
+
+// the mouse wheel turned at the top or the end, where the scrollbar moves no further
+static gboolean wheel_turned(GtkWidget *view, GdkEventScroll *event, gpointer data) {
+    PurpleConversation *conv = data;
+    GtkIMHtml *imhtml;
+    history_state *state = history_of(conv, &imhtml);
+    GtkAdjustment *adjustment = ((GtkTextView *)view)->vadjustment;
+    if (state == NULL || adjustment == NULL) {
+        return FALSE;
+    }
+    if (event->direction == GDK_SCROLL_UP && adjustment->value <= adjustment->lower) {
+        load_later_idle(conv, state, load_earlier);
+    } else if (event->direction == GDK_SCROLL_DOWN && state->stops_short && adjustment->value + adjustment->page_size >= adjustment->upper) {
+        load_later_idle(conv, state, load_later);
+    }
+    return FALSE;
+}
+
+static void history_state_free(gpointer data) {
+    history_state *state = data;
+    if (state->idle) {
+        g_source_remove(state->idle);
+    }
+    g_ptr_array_free(state->lines, TRUE);
+    g_free(state->live.path);
+    g_free(state->end.path);
+    g_free(state);
+}
+
+// The newest lines of the logs written at the end, what comes shown after them
+static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv) {
+    log_place after = {NULL, 0};
+    GPtrArray *paths = list_logs(conv);
+    if (paths->len > 0) {
+        set_place(&after, g_ptr_array_index(paths, paths->len - 1), G_MAXINT);
+    }
+    g_ptr_array_free(paths, TRUE);
+    GPtrArray *lines = take_older(conv, &after, HISTORY_LINES);
+    // what comes from now on: after the newest line read, as the log it is in may grow
+    if (lines->len > 0) {
+        const taken_line *newest = g_ptr_array_index(lines, 0);
+        set_place(&state->live, newest->place.path, newest->place.line + 1);
+    } else {
+        set_place(&state->live, after.path, after.line);
+    }
+    g_free(after.path);
+    GtkTextIter end;
+    p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
+    GtkTextMark *at = p_gtk_text_buffer_create_mark(imhtml->text_buffer, NULL, &end, FALSE);
+    write_lines(imhtml, state, lines, TRUE, at, p_gtk_text_iter_get_offset(&end) > 0, FALSE);
+    p_gtk_text_buffer_delete_mark(imhtml->text_buffer, at);
+    p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
+    state->live_mark = p_gtk_text_buffer_create_mark(imhtml->text_buffer, NULL, &end, TRUE);
+    state->stops_short = FALSE;
+    if (lines->len > 0) {
+        purple_debug_info(GOWHATSAPP_NAME, "Filled the conversation with %s with %u lines of its log.\n", purple_conversation_get_name(conv), lines->len);
+    }
+    g_ptr_array_free(lines, TRUE);
+}
+
+static void fill_history(PurpleConversation *conv) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    if (imhtml == NULL) {
+        return;
+    }
+    history_state *state = g_new0(history_state, 1);
+    state->buffer = imhtml->text_buffer;
+    state->lines = g_ptr_array_new_with_free_func(line_mark_free);
+    fill_newest(imhtml, state, conv);
+    g_object_set_data_full(G_OBJECT(imhtml), HISTORY_KEY, state, history_state_free);
+    GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
+    if (adjustment != NULL) {
+        g_signal_connect(adjustment, "value-changed", G_CALLBACK(scrolled), conv);
+    }
+    g_signal_connect(imhtml, "scroll-event", G_CALLBACK(wheel_turned), conv);
+}
+
+static void conversation_created(PurpleConversation *conv, gpointer data) {
+    if (is_ours(conv)) {
+        fill_history(conv);
+    }
+}
+
 // Pidgin registers its conversation window's signals after protocol plug-ins are loaded
 static gboolean connect_signals(gpointer plugin) {
     connect_source = 0;
@@ -921,6 +1908,7 @@ static gboolean connect_signals(gpointer plugin) {
     purple_signal_connect(handle, "displaying-chat-msg", plugin, PURPLE_CALLBACK(displaying_message), NULL);
     purple_signal_connect(handle, "displayed-im-msg", plugin, PURPLE_CALLBACK(displayed_message), NULL);
     purple_signal_connect(handle, "displayed-chat-msg", plugin, PURPLE_CALLBACK(displayed_message), NULL);
+    purple_signal_connect(purple_conversations_get_handle(), "conversation-created", plugin, PURPLE_CALLBACK(conversation_created), NULL);
     popup_signal = g_signal_lookup("populate-popup", p_gtk_text_view_get_type());
     popup_hook = popup_signal ? g_signal_add_emission_hook(popup_signal, 0, populating_popup, NULL, NULL) : 0;
     return FALSE;
@@ -976,7 +1964,50 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_text_iter_get_tags) &&
         LOOK_UP(self, gtk_widget_set_has_tooltip) &&
         LOOK_UP(self, gtk_imhtml_scroll_to_end) &&
-        LOOK_UP(self, gtk_tooltip_set_text);
+        LOOK_UP(self, gtk_tooltip_set_text) &&
+        LOOK_UP(self, gtk_text_buffer_apply_tag_by_name) &&
+        LOOK_UP(self, gtk_text_buffer_get_line_count) &&
+        LOOK_UP(self, gtk_text_buffer_get_iter_at_line) &&
+        LOOK_UP(self, gtk_text_view_scroll_to_mark);
+    chooser_available = ui_available &&
+        LOOK_UP(self, gtk_dialog_new_with_buttons) &&
+        LOOK_UP(self, gtk_dialog_set_default_response) &&
+        LOOK_UP(self, gtk_dialog_response) &&
+        LOOK_UP(self, gtk_dialog_get_content_area) &&
+        LOOK_UP(self, gtk_window_set_default_size) &&
+        LOOK_UP(self, gtk_list_store_new) &&
+        LOOK_UP(self, gtk_list_store_append) &&
+        LOOK_UP(self, gtk_list_store_set) &&
+        LOOK_UP(self, gtk_tree_model_filter_new) &&
+        LOOK_UP(self, gtk_tree_model_filter_set_visible_func) &&
+        LOOK_UP(self, gtk_tree_model_filter_refilter) &&
+        LOOK_UP(self, gtk_tree_model_filter_convert_iter_to_child_iter) &&
+        LOOK_UP(self, gtk_tree_model_get) &&
+        LOOK_UP(self, gtk_tree_model_get_iter_first) &&
+        LOOK_UP(self, gtk_tree_model_iter_next) &&
+        LOOK_UP(self, gtk_tree_model_get_iter_from_string) &&
+        LOOK_UP(self, gtk_tree_view_new_with_model) &&
+        LOOK_UP(self, gtk_tree_view_set_headers_visible) &&
+        LOOK_UP(self, gtk_tree_view_append_column) &&
+        LOOK_UP(self, gtk_tree_view_column_new_with_attributes) &&
+        LOOK_UP(self, gtk_tree_view_get_selection) &&
+        LOOK_UP(self, gtk_tree_selection_select_iter) &&
+        LOOK_UP(self, gtk_tree_selection_get_selected) &&
+        LOOK_UP(self, gtk_cell_renderer_toggle_new) &&
+        LOOK_UP(self, gtk_cell_renderer_text_new) &&
+        LOOK_UP(self, gtk_entry_new) &&
+        LOOK_UP(self, gtk_entry_set_activates_default) &&
+        LOOK_UP(self, gtk_entry_get_text) &&
+        LOOK_UP(self, gtk_scrolled_window_new) &&
+        LOOK_UP(self, gtk_scrolled_window_set_policy) &&
+        LOOK_UP(self, gtk_container_add) &&
+        LOOK_UP(self, gtk_box_pack_start) &&
+        LOOK_UP(self, gtk_label_new) &&
+        LOOK_UP(self, gtk_widget_destroy);
+    chooser_icons = chooser_available &&
+        LOOK_UP(self, pidgin_create_prpl_icon) &&
+        LOOK_UP(self, gdk_pixbuf_get_type) &&
+        LOOK_UP(self, gtk_cell_renderer_pixbuf_new);
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
@@ -997,6 +2028,173 @@ void gowhatsapp_pidgin_edit_uninit(void) {
     }
     gowhatsapp_pidgin_writing_message(NULL);
     ui_available = FALSE;
+}
+
+// the label as shown is its markup, with any details on a line of their own, in grey
+enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON };
+
+typedef struct {
+    GtkListStore *store;
+    GtkTreeModel *filter;
+    GtkWidget *view;
+    GtkWidget *entry;
+    gchar *needle;
+    gowhatsapp_chosen_func chosen;
+    gpointer data;
+    GDestroyNotify destroy;
+} list_chooser;
+
+static gboolean list_item_visible(GtkTreeModel *model, GtkTreeIter *iter, gpointer data) {
+    list_chooser *chooser = data;
+    if (chooser->needle == NULL || *chooser->needle == '\0') {
+        return TRUE;
+    }
+    gchar *label = NULL;
+    // the details too: a group is found by a member's name
+    p_gtk_tree_model_get(model, iter, COLUMN_MARKUP, &label, -1);
+    gchar *folded = label != NULL ? g_utf8_casefold(label, -1) : NULL;
+    gboolean visible = folded != NULL && strstr(folded, chooser->needle) != NULL;
+    g_free(folded);
+    g_free(label);
+    return visible;
+}
+
+static void list_search_changed(GtkEditable *editable, gpointer data) {
+    list_chooser *chooser = data;
+    g_free(chooser->needle);
+    chooser->needle = g_utf8_casefold(p_gtk_entry_get_text((GtkEntry *)chooser->entry), -1);
+    p_gtk_tree_model_filter_refilter((GtkTreeModelFilter *)chooser->filter);
+    // the first of what is left is what Enter takes
+    GtkTreeIter first;
+    if (p_gtk_tree_model_get_iter_first(chooser->filter, &first)) {
+        p_gtk_tree_selection_select_iter(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &first);
+    }
+}
+
+static void list_item_activated(GtkTreeView *view, GtkTreePath *path, GtkTreeViewColumn *column, gpointer dialog) {
+    p_gtk_dialog_response((GtkDialog *)dialog, GTK_RESPONSE_OK);
+}
+
+// the path is of the list as narrowed down; the tick goes into the whole one
+static void list_item_toggled(GtkCellRendererToggle *cell, gchar *path, gpointer data) {
+    list_chooser *chooser = data;
+    GtkTreeIter shown, item;
+    gboolean ticked = FALSE;
+    if (!p_gtk_tree_model_get_iter_from_string(chooser->filter, &shown, path)) {
+        return;
+    }
+    p_gtk_tree_model_filter_convert_iter_to_child_iter((GtkTreeModelFilter *)chooser->filter, &item, &shown);
+    p_gtk_tree_model_get((GtkTreeModel *)chooser->store, &item, COLUMN_TICKED, &ticked, -1);
+    p_gtk_list_store_set(chooser->store, &item, COLUMN_TICKED, !ticked, -1);
+}
+
+static void list_chooser_response(GtkDialog *dialog, gint response, gpointer data) {
+    list_chooser *chooser = data;
+    GArray *indices = g_array_new(FALSE, FALSE, sizeof(int));
+    GtkTreeModel *store = (GtkTreeModel *)chooser->store;
+    GtkTreeIter iter;
+    for (gboolean more = response == GTK_RESPONSE_OK && p_gtk_tree_model_get_iter_first(store, &iter); more; more = p_gtk_tree_model_iter_next(store, &iter)) {
+        gboolean ticked = FALSE;
+        int index = -1;
+        p_gtk_tree_model_get(store, &iter, COLUMN_TICKED, &ticked, COLUMN_INDEX, &index, -1);
+        if (ticked) {
+            g_array_append_val(indices, index);
+        }
+    }
+    // none ticked: the one picked
+    GtkTreeModel *model = NULL;
+    if (response == GTK_RESPONSE_OK && indices->len == 0 &&
+        p_gtk_tree_selection_get_selected(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &model, &iter)) {
+        int index = -1;
+        p_gtk_tree_model_get(model, &iter, COLUMN_INDEX, &index, -1);
+        if (index >= 0) {
+            g_array_append_val(indices, index);
+        }
+    }
+    gowhatsapp_chosen_func chosen = chooser->chosen;
+    gpointer chosen_data = chooser->data;
+    GDestroyNotify destroy = chooser->destroy;
+    chooser->destroy = NULL;
+    p_gtk_widget_destroy((GtkWidget *)dialog);
+    if (indices->len > 0) {
+        chosen(indices, chosen_data);
+    }
+    g_array_free(indices, TRUE);
+    if (destroy != NULL) {
+        destroy(chosen_data);
+    }
+}
+
+static void list_chooser_free(gpointer data) {
+    list_chooser *chooser = data;
+    if (chooser->destroy != NULL) {
+        // closed by its window: nothing chosen
+        chooser->destroy(chooser->data);
+    }
+    if (chooser->store != NULL) {
+        g_object_unref(chooser->store);
+    }
+    g_free(chooser->needle);
+    g_free(chooser);
+}
+
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
+    if (!chooser_available) {
+        return FALSE;
+    }
+    list_chooser *chooser = g_new0(list_chooser, 1);
+    chooser->chosen = chosen;
+    chooser->data = data;
+    chooser->destroy = destroy;
+    GtkWidget *dialog = p_gtk_dialog_new_with_buttons(title, NULL, 0, GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL, GTK_STOCK_OK, GTK_RESPONSE_OK, NULL);
+    p_gtk_dialog_set_default_response((GtkDialog *)dialog, GTK_RESPONSE_OK);
+    p_gtk_window_set_default_size((GtkWindow *)dialog, 500, 500);
+    // let go with the dialog
+    g_object_set_data_full(G_OBJECT(dialog), "gowhatsapp-chooser", chooser, list_chooser_free);
+    // kept with the chooser, for the ticks of the items not shown
+    chooser->store = p_gtk_list_store_new(5, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING, chooser_icons ? p_gdk_pixbuf_get_type() : G_TYPE_OBJECT);
+    for (guint i = 0; i < count; i++) {
+        GtkTreeIter iter;
+        char *label = g_markup_escape_text(labels[i], -1);
+        char *more = details != NULL && details[i] != NULL ? g_markup_escape_text(details[i], -1) : NULL;
+        char *markup = more != NULL ? g_strdup_printf("%s\n<small><span foreground=\"#888888\">%s</span></small>", label, more) : g_strdup(label);
+        p_gtk_list_store_append(chooser->store, &iter);
+        GdkPixbuf *icon = chooser_icons && accounts != NULL && accounts[i] != NULL ? p_pidgin_create_prpl_icon(accounts[i], PIDGIN_PRPL_ICON_SMALL) : NULL;
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, COLUMN_ICON, icon, -1);
+        if (icon != NULL) {
+            g_object_unref(icon);
+        }
+        g_free(markup);
+        g_free(more);
+        g_free(label);
+    }
+    chooser->filter = p_gtk_tree_model_filter_new((GtkTreeModel *)chooser->store, NULL);
+    p_gtk_tree_model_filter_set_visible_func((GtkTreeModelFilter *)chooser->filter, list_item_visible, chooser, NULL);
+    chooser->view = p_gtk_tree_view_new_with_model(chooser->filter);
+    g_object_unref(chooser->filter);
+    p_gtk_tree_view_set_headers_visible((GtkTreeView *)chooser->view, FALSE);
+    GtkCellRenderer *toggle = p_gtk_cell_renderer_toggle_new();
+    g_signal_connect(toggle, "toggled", G_CALLBACK(list_item_toggled), chooser);
+    p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", toggle, "active", COLUMN_TICKED, NULL));
+    if (chooser_icons) {
+        p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_pixbuf_new(), "pixbuf", COLUMN_ICON, NULL));
+    }
+    p_gtk_tree_view_append_column((GtkTreeView *)chooser->view, p_gtk_tree_view_column_new_with_attributes("", p_gtk_cell_renderer_text_new(), "markup", COLUMN_MARKUP, NULL));
+    g_signal_connect(chooser->view, "row-activated", G_CALLBACK(list_item_activated), dialog);
+    chooser->entry = p_gtk_entry_new();
+    p_gtk_entry_set_activates_default((GtkEntry *)chooser->entry, TRUE);
+    g_signal_connect(chooser->entry, "changed", G_CALLBACK(list_search_changed), chooser);
+    GtkWidget *scrolled = p_gtk_scrolled_window_new(NULL, NULL);
+    p_gtk_scrolled_window_set_policy((GtkScrolledWindow *)scrolled, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    p_gtk_container_add((GtkContainer *)scrolled, chooser->view);
+    GtkWidget *content = p_gtk_dialog_get_content_area((GtkDialog *)dialog);
+    p_gtk_box_pack_start((GtkBox *)content, p_gtk_label_new(prompt), FALSE, FALSE, 4);
+    p_gtk_box_pack_start((GtkBox *)content, chooser->entry, FALSE, FALSE, 4);
+    p_gtk_box_pack_start((GtkBox *)content, scrolled, TRUE, TRUE, 4);
+    g_signal_connect(dialog, "response", G_CALLBACK(list_chooser_response), chooser);
+    list_search_changed(NULL, chooser);
+    p_gtk_widget_show_all(dialog);
+    return TRUE;
 }
 
 #else
@@ -1026,6 +2224,13 @@ char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv) {
 }
 
 void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text) {
+}
+
+void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep) {
+}
+
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
+    return FALSE;
 }
 
 #endif

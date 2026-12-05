@@ -10,6 +10,10 @@
  * Without Pidgin (or built without its headers), all of this does nothing.
  */
 
+// The comment after a message logged, saying which message it is: <!--gowhatsapp-message ID-->
+#define GOWHATSAPP_LOG_MARKER_START "<!--gowhatsapp-message "
+#define GOWHATSAPP_LOG_MARKER_END "-->"
+
 // Looks Pidgin up, and follows what its conversation window writes once it can
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin);
 void gowhatsapp_pidgin_edit_uninit(void);
@@ -29,5 +33,17 @@ gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, 
 // Writes the line of a message's reactions under it anew; see show_reactions in reactions.go for the text
 void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text);
 
+// A message deleted for everyone: struck out where it stands if kept, else taken out
+void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep);
+
 // The ID of the message being edited in the conversation's input field, if any, ending the edit
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);
+
+/*
+ * Asks to pick from the labels, several to be ticked, in a dialog of Pidgin's whose list is
+ * searched by typing; each label's details, if any (details or an item of it NULL for none), are
+ * shown under it, in grey, and searched too; each account's protocol icon, if any, before it; then calls chosen with the indices picked, if any, and destroy with data.
+ * FALSE, without Pidgin's window, and nothing asked.
+ */
+typedef void (*gowhatsapp_chosen_func)(GArray *indices, gpointer data);
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy);

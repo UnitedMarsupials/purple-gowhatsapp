@@ -174,3 +174,125 @@ React to a message (as in R2), have the other account react to it too, and resta
 
 Since: reactions were kept only while connected; after a restart a message's line had only those
 come since.
+
+## Deletions
+
+### D1. A message deleted for everyone
+
+Have the second account send the test group a message, and delete it for everyone (from the phone
+of that account, or `?delete <a word of it>` from its client).
+
+* The message is struck out where it stands; the notice "deleted message ..." follows, as before.
+* With "Keep messages deleted for everyone, struck out" unticked in the account's settings, it is
+  taken out of the conversation instead, with the line of its reactions, if any.
+* The log has the message as it was, and the notice.
+
+### D2. Deleting a message of ours
+
+Send the test group a message from Pidgin, right-click it, and pick "Delete Message...".
+
+* A dialog asks first; "Cancel" leaves it as it was.
+* "Delete" takes it off every member's device; in Pidgin it is struck out (or taken out), and a
+  notice says we deleted it. Log: `Deleting message <id>`.
+* A message of someone else's has no "Delete Message..." in its menu.
+
+## History
+
+### H1. A conversation opened
+
+Close the test group's conversation, or restart Pidgin, and have a message come to it (or open it
+from the buddy list).
+
+* The conversation opens with its latest 50 lines from its logs, as logged, pictures and all, and
+  then the message that came; the debug log says `Filled the conversation with <chat> with <n>
+  lines of its log`. Nothing is logged twice: the log has the new message only.
+* A message from those lines that the plug-in wrote, with its ID in the log (a comment the
+  conversation does not show), has its menu: it can be reacted to, and, if ours and recent, edited
+  and deleted, as one shown since.
+* With Pidgin's own History plugin loaded, its lines come too: leave it off.
+
+### H2. Going back
+
+Scroll the test group's conversation, filled as in H1, to its top; then turn the mouse wheel up
+there.
+
+* The next 50 older lines of its logs come above, the line read before staying where it was in
+  the window; the debug log says `Filled the conversation with <chat> with <n> earlier lines of its
+  log`. Again, at the top, until the logs have no more.
+* Lines from more than one log, across days and restarts, come in their order, each picture with
+  its own log's.
+
+### H3. Kept to a window
+
+With Pidgin's scrollback (`/pidgin/conversations/scrollback_lines` in `prefs.xml`) set low for the
+test, say 120 lines, so that the window is 100, go back as in H2 past 100 lines.
+
+* The newest lines go off the end, whole messages, as earlier ones come above (debug log: `Taking
+  the lines from <n> of <m> off the conversation's end`); a message coming meanwhile is logged, not
+  shown.
+* Scrolled to the end, the next 50 lines come from the logs, the earliest going off the top, until
+  the newest, the message that came among them (`... later lines of its log, up to the newest`);
+  what comes after that is shown at once again.
+* Sending a message while it stops short takes the conversation to the newest, the message sent
+  last, once.
+* A message read back is reacted to, edited and deleted from its menu as any other.
+
+Put the scrollback back afterwards.
+
+## Forwarding
+
+### F1. Forwarding within WhatsApp
+
+Right-click a message of the test group, one with text, then a photo; pick "Forward...". In the
+dialog, type part of the test group's name, and check the full label of what is left: another
+chat may have the same name. Tick it; type part of the name of the buddy that is the second
+account, in this WhatsApp account's buddy list (not a buddy of another account in Pidgin), tick
+that too, and press OK.
+
+* Typing narrows the list to the labels with what is typed; the one ticked first stays ticked
+  while the list shows only the second. With none ticked, Enter forwards to the one picked.
+
+* Each arrives at both, marked "Forwarded" on the phone and in the second account; the photo as a
+  photo, with its caption.
+* The test group shows ours once sent, "Forwarded" over it, with any echo setting but "never":
+  "internal" too, as nothing typed is echoed by libpurple.
+* A message of ours forwards as well; one cached no more has no "Forward..." item.
+* With a community joined, look for it in the list: its own group, which takes no messages, is
+  not there; its announcements group is, "— announcements" after the community's name. Chats of
+  one name, as two groups called alike, are each labelled with their JIDs, not only the later.
+* Under each group of this account, in grey, are its members by name, as on the phone: five at
+  most, "and N more" after them, "You" last. Typing a member's name finds the groups with them.
+* Each entry has its protocol's icon before it, as in the buddy list; other accounts' buddies
+  and chats have the protocol and the account after their names, "(Telegram: +1...)".
+
+Since: a community and its announcements group were both listed by the community's name, one of
+them with its JID and the other without; groups called alike could be told apart only by JID.
+
+### F2. Forwarding to another account
+
+Forward a message with text, then a photo, to a buddy of another account (an XMPP or Telegram
+one, say), and to a chat of another account that is open.
+
+* The buddy gets "Forwarded from <sender>:" and the text, in bold over it; the photo follows as a
+  file sent, where the protocol takes files from a buddy, under its own name.
+* To a chat whose protocol takes files there (a Telegram group, say), the text goes, then the
+  photo as a file sent to the chat (tdlib-purple sends it as a document, a link without a
+  preview, unless its account option "Send a file as a picture, video or voice message when it
+  is one" is on). To one of a protocol that does not, the conversation the
+  message is in says the file was not forwarded there: files cannot be sent there.
+* A chat of another account in the buddy list, but closed (a Telegram group, say), is offered
+  too: forwarded to, it opens, and the text is sent there once it is entered. Log: `Entering
+  <chat> of <account>, to forward message <id> there`, then `Forwarding message <id> to ...`.
+  One that cannot be entered within a minute is told as such in the conversation the message is
+  in. Another chat of that account joined by hand meanwhile gets nothing: the forward waits for
+  its own chat, by name. Two forwards to one closed chat both arrive. A closed chat of IRC or
+  XMPP says under it "Not joined: forwarding joins the room"; forwarded to, the room is joined,
+  and stays so. A closed group of Telegram, WhatsApp or Google Chat says nothing so: entering it
+  only opens its window.
+* A location or a contact goes as the text it is shown with.
+* The file is downloaded into `whatsapp-forwarded/<its SHA-256>/` in purple's directory, or, built
+  with the media of PR #318, into its cache (`whatsapp-media/<its SHA-256>/`), and stays there:
+  forwarded again, to any destination, it is not downloaded again (no download in the debug
+  log), nor is one downloaded already for its message (shown, or clicked). Only the cache is
+  pruned (see P15 there). A transfer cancelled, or failed, is told in the conversation the
+  message is in.
