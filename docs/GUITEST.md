@@ -133,7 +133,7 @@ desktop's language and English.
 
 * Each row is an emoji and its name (in the desktop's language where CLDR has it), no keywords.
   Typing a word ("серце", "heart", "чудово") narrows the list to the emoji whose name or keywords
-  have it, best first (names starting with it, then a word of the name, then names having it,
+  have it, best first (a word of the name being it, then starting with it, then names having it,
   then keywords likewise: "heart" lists the hearts before 😉, whose keyword is "heartbreaker"),
   the first of them picked: Enter reacts with it; the row of what was typed stays in sight above. Up and Down in the field move in the
   list; a double-click reacts too.

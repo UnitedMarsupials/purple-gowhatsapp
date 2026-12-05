@@ -2207,7 +2207,7 @@ static void list_resized(GtkWidget *scrolled, GtkAllocation *allocation, gpointe
 }
 
 /*
- * How well a row matches what is searched: its label (an emoji's name) starting with it, then a
+ * How well a row matches what is searched: a word of its label (an emoji's name) being it, then a
  * word of the label starting with it, then the label having it, then its details (keywords) the
  * same way; what was typed first of all
  */
@@ -2233,7 +2233,11 @@ static int list_rank(const char *searched, const char *needle) {
     for (const char *at = strstr(searched, needle); at != NULL && rank > 0; at = strstr(at + 1, needle)) {
         gboolean in_details = newline != NULL && at > newline;
         const char *text = in_details ? newline + 1 : name;
-        int here = (in_details ? 3 : 0) + (at == text ? 0 : word_starts(text, at) ? 1 : 2);
+        // a word of its own, a word's start, inside a word
+        gboolean starts = at == text || word_starts(text, at);
+        const char *after = at + strlen(needle);
+        gboolean ends = *after == '\0' || !g_unichar_isalnum(g_utf8_get_char(after));
+        int here = (in_details ? 3 : 0) + (starts && ends ? 0 : starts ? 1 : 2);
         rank = MIN(rank, here);
     }
     return rank;
