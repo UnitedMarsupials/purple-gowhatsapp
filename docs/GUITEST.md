@@ -148,6 +148,14 @@ desktop's language and English.
   six, ticked, and "Other Emoji…" opens with it in the field, selected, to change. Cancelling sends
   nothing.
 * Without either file, or Pidgin's window, a field asks for it, as before, taking any text too.
+* Each source alone: start Pidgin with `XDG_DATA_DIRS` naming a copy of the data directory (say
+  `/usr/local/share`) made of symbolic links to all but its `unicode`, in which only `cldr`, or
+  only `emoji`, or nothing is linked. With CLDR alone, the names are in the desktop's language,
+  in CLDR's order (skin tones first); with emoji-test.txt alone, in English, in Unicode's groups;
+  with neither, the field. With both, every emoji has its CLDR name, none listed twice (CLDR
+  names "❣" what emoji-test.txt has as "❣️"), in Unicode's groups.
+* Typing keeps up: the list, at most 600 rows (a last one says how many more there are), is
+  filled anew at each change.
 * `?react <a word of the message> <any text>` reacts with the rest of the line, spaces and all.
 * Log: `Reaction <emoji> to message <id> typed`.
 
