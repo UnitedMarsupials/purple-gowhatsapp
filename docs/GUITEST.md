@@ -141,8 +141,8 @@ desktop's language and English.
 * The window can be made narrower than its longest name: names and the question above wrap to
   it (a horizontal scroll bar may show for a moment as it is being sized), and widened again,
   they unwrap.
-* The first row says «what was typed», as typed: picked (Up to it, or with no emoji found), the
-  text itself is the reaction, as WhatsApp takes any: 🎉 pasted, a flag, one with a skin tone, a
+* The first row says «what was typed», as typed: picked (Up to it, or with no emoji found), or with
+  "As Typed" (or Ctrl+Enter in the field) whatever is picked, the text itself is the reaction, as WhatsApp takes any: 🎉 pasted, a flag, one with a skin tone, a
   letter, a word, words with spaces. Too long (over 64 bytes), a grey line says so.
 * The reaction is given as ours, as the six are, on the phone too; "React" now lists it after the
   six, ticked, and "Other Emoji…" opens with it in the field, selected, to change. Cancelling sends

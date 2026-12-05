@@ -54,6 +54,7 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
  * The details are searched, not shown; each row's tooltip, if any, is its markup in tooltips.
  * What is found comes best first: the label starting with what is searched, then a word of it.
  * typed, if any, is in the field at first, selected, to be changed.
+ * With typed_format, a button "As Typed" (and Ctrl+Enter in the field) takes what was typed, whatever is picked.
  * With typed_format (a "%s" in it, for the text typed, as markup), a row first says what was
  * typed, to be taken as it is. Calls chosen with the index picked, or -1 and the text typed, then
  * destroy with data. FALSE, without Pidgin's window, and nothing asked.

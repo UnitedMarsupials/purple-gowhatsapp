@@ -2140,11 +2140,14 @@ enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON, CO
 
 // the row of what was typed, picking one: its index
 #define TYPED_INDEX -2
+// the button taking what was typed as it is, whatever is picked in the list
+#define RESPONSE_TYPED 1
 
 typedef struct {
     GtkListStore *store;
     GtkTreeModel *filter;
     GtkTreeModel *shown;                   // what the view shows: the filter, or, picking one, it sorted (see list_rank)
+    GtkWidget *dialog;
     GtkWidget *view;
     GtkWidget *entry;
     gchar *needle;
@@ -2309,9 +2312,13 @@ static void list_search_changed(GtkEditable *editable, gpointer data) {
     }
 }
 
-// Up and Down in the field of the search move in the list, as Enter there takes what is picked
+// Up and Down in the field of the search move in the list, as Enter there takes what is picked; Ctrl+Enter takes what was typed
 static gboolean list_search_key(GtkWidget *widget, GdkEventKey *event, gpointer data) {
     list_chooser *chooser = data;
+    if (chooser->typed_format != NULL && (event->keyval == GDK_Return || event->keyval == GDK_KP_Enter) && (event->state & GDK_CONTROL_MASK)) {
+        p_gtk_dialog_response((GtkDialog *)chooser->dialog, RESPONSE_TYPED);
+        return TRUE;
+    }
     if (!picker_available || (event->keyval != GDK_Up && event->keyval != GDK_Down)) {
         return FALSE;
     }
@@ -2366,6 +2373,10 @@ static void list_picker_response(GtkDialog *dialog, gint response, gpointer data
     if (response == GTK_RESPONSE_OK &&
         p_gtk_tree_selection_get_selected(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &model, &iter)) {
         p_gtk_tree_model_get(model, &iter, COLUMN_INDEX, &index, COLUMN_LABEL, &label, -1);
+    } else if (response == RESPONSE_TYPED) {
+        // as typed, whatever is picked
+        index = TYPED_INDEX;
+        label = g_strstrip(g_strdup(p_gtk_entry_get_text((GtkEntry *)chooser->entry)));
     }
     gowhatsapp_chosen_one_func chosen = chooser->chosen_one;
     gpointer chosen_data = chooser->data;
@@ -2470,7 +2481,10 @@ gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, con
 }
 
 static void open_chooser(list_chooser *chooser, const char *title, const char *prompt, const char *const *labels, const char *const *details, const char *const *tooltips, PurpleAccount *const *accounts, guint count) {
-    GtkWidget *dialog = p_gtk_dialog_new_with_buttons(title, NULL, 0, GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL, GTK_STOCK_OK, GTK_RESPONSE_OK, NULL);
+    GtkWidget *dialog = chooser->typed_format != NULL
+        ? p_gtk_dialog_new_with_buttons(title, NULL, 0, GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL, "As _Typed", RESPONSE_TYPED, GTK_STOCK_OK, GTK_RESPONSE_OK, NULL)
+        : p_gtk_dialog_new_with_buttons(title, NULL, 0, GTK_STOCK_CANCEL, GTK_RESPONSE_CANCEL, GTK_STOCK_OK, GTK_RESPONSE_OK, NULL);
+    chooser->dialog = dialog;
     p_gtk_dialog_set_default_response((GtkDialog *)dialog, GTK_RESPONSE_OK);
     p_gtk_window_set_default_size((GtkWindow *)dialog, 500, 500);
     // let go with the dialog
