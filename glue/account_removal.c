@@ -40,7 +40,7 @@ static PurpleAccount *new_standin(PurpleAccount *account) {
 
 static void keep_conversations(PurpleAccount *account, const char *name) {
     char *escaped = g_markup_escape_text(name, -1);
-    char *notice = g_strdup_printf("Your account %s was removed from Pidgin and logged out of WhatsApp: no more messages come here. This conversation stays open until you close it.", escaped);
+    char *notice = g_strdup_printf("Your account %s was removed from Pidgin: no more messages come here. This conversation stays open until you close it.", escaped);
     PurpleAccount *standin = NULL;
     for (GList *c = purple_get_conversations(); c != NULL; c = c->next) {
         PurpleConversation *conv = c->data;

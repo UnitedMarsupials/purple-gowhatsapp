@@ -223,7 +223,7 @@ func gowhatsapp_go_wipe_account(token C.int, logs C.int, media C.int, documents 
 	}
 	done := []string{}
 	failed := 0
-	remove_files := func(files map[string]uint64, what string) {
+	remove_files := func(files map[string]uint64, one string, many string) {
 		count := 0
 		for path := range files {
 			if err := os.Remove(path); err == nil || os.IsNotExist(err) {
@@ -231,6 +231,10 @@ func gowhatsapp_go_wipe_account(token C.int, logs C.int, media C.int, documents 
 			} else {
 				failed++
 			}
+		}
+		what := many
+		if count == 1 {
+			what = one
 		}
 		done = append(done, fmt.Sprintf("%d %s deleted.", count, what))
 	}
@@ -250,10 +254,10 @@ func gowhatsapp_go_wipe_account(token C.int, logs C.int, media C.int, documents 
 		os.Remove(filepath.Join(plan.user_dir, plan.username+"-reactions.json"))
 	}
 	if media != 0 {
-		remove_files(plan.media, "pictures, videos and voice messages")
+		remove_files(plan.media, "picture, video or voice message", "pictures, videos and voice messages")
 	}
 	if documents != 0 {
-		remove_files(plan.documents, "documents and other files")
+		remove_files(plan.documents, "document or other file", "documents and other files")
 	}
 	if failed > 0 {
 		done = append(done, fmt.Sprintf("%d could not be deleted.", failed))
