@@ -469,6 +469,20 @@ func purple_show_reactions(account *PurpleAccount, remoteJid string, isGroup boo
 }
 
 /*
+ * This will strike out, or take out, a message deleted for everyone, where Pidgin's window shows it.
+ */
+func purple_show_deletion(account *PurpleAccount, remoteJid string, isGroup bool, id string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_deletion),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
+		isGroup:   bool_to_Cchar(isGroup),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
  * This will display a system message.
  * For soft errors regarding a specific conversation.
  * Single participants and group chats.
