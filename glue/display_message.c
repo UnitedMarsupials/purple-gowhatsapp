@@ -54,6 +54,16 @@ void gowhatsapp_display_text_message(
         text_with_id = g_strdup(text); // MEMCHECK: released here (see below)
     }
     
+    // In Pidgin, the log keeps which message a line is, as a comment after it, which the conversation
+    // takes out again, so that the line read back from the log can be edited and reacted to too.
+    // Not where the message may go on to others, as through a bridge.
+    if (messageId != NULL && !(flags & PURPLE_MESSAGE_SYSTEM) && purple_strequal(purple_core_get_ui(), "gtk-gaim") &&
+        !purple_account_get_bool(account, GOWHATSAPP_BRIDGE_COMPATIBILITY_OPTION, FALSE)) {
+        char *marked = g_strdup_printf("%s" GOWHATSAPP_LOG_MARKER_START "%s" GOWHATSAPP_LOG_MARKER_END, text_with_id, messageId);
+        g_free(text_with_id);
+        text_with_id = marked;
+    }
+
     // Pidgin's window marks where the message is, so that an edit can be written over it; not a notice about it
     gowhatsapp_pidgin_writing_message(flags & PURPLE_MESSAGE_SYSTEM ? NULL : messageId);
     if (isGroup) {
