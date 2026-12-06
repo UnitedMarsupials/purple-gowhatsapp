@@ -80,6 +80,10 @@ char * gowhatsapp_attachment_fill_template(const char *template, time_t timestam
 
 // media (shown at once in Pidgin, fetched in the background)
 void gowhatsapp_media_init(PurplePlugin *plugin);
+
+// account removal: its conversations kept, logged out, its data here offered for deletion
+void gowhatsapp_account_removal_init(PurplePlugin *plugin);
+void gowhatsapp_account_logout_done(char *text);
 void gowhatsapp_media_uninit(void);
 void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg);
 void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg);

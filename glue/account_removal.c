@@ -1,0 +1,129 @@
+#include "gowhatsapp.h"
+#include "libwhatsmeow.h"
+
+/*
+ * An account deleted by the user (Pidgin's "Delete" in the list of accounts, which asks first):
+ * told on "account-removed", while the account is still there. libpurple then closes the
+ * account's conversations and frees the account. Its conversations are kept open instead, with
+ * their history, and told; the account is logged out of WhatsApp, so that the phone lists the
+ * device no more; and the user is offered to delete what is kept of the account here: its logs,
+ * the pictures, videos and voice messages of its chats, and their other files.
+ */
+
+static char *account_name(PurpleAccount *account) {
+    const char *username = purple_account_get_username(account);
+    const char *alias = purple_account_get_alias(account);
+    if (alias != NULL && *alias != '\0' && !purple_strequal(alias, username)) {
+        return g_strdup_printf("%s (%s)", alias, username);
+    }
+    return g_strdup(username);
+}
+
+/*
+ * Kept open, told so: taken from the account, so that libpurple does not close them, and their
+ * logs closed first, as a log keeps the account, which is freed. The notice is the last line of
+ * their logs.
+ */
+static void keep_conversations(PurpleAccount *account, const char *name) {
+    char *escaped = g_markup_escape_text(name, -1);
+    char *notice = g_strdup_printf("Your account %s was removed from Pidgin and logged out of WhatsApp: no more messages come here. This conversation stays open until you close it.", escaped);
+    for (GList *c = purple_get_conversations(); c != NULL; c = c->next) {
+        PurpleConversation *conv = c->data;
+        if (purple_conversation_get_account(conv) != account) {
+            continue;
+        }
+        purple_conversation_write(conv, NULL, notice, PURPLE_MESSAGE_SYSTEM | PURPLE_MESSAGE_NO_LINKIFY, time(NULL));
+        purple_conversation_set_logging(conv, FALSE);
+        g_list_free_full(conv->logs, (GDestroyNotify)purple_log_free);
+        conv->logs = NULL;
+        purple_conversation_set_account(conv, NULL);
+    }
+    g_free(notice);
+    g_free(escaped);
+}
+
+static void show_done(const char *title, char *text) {
+    if (text != NULL && *text != '\0') {
+        purple_notify_info(NULL, "WhatsApp account removed", title, text);
+    }
+    free(text); // from Go's C.CString
+}
+
+static void wipe_chosen(gpointer data, PurpleRequestFields *fields) {
+    int token = GPOINTER_TO_INT(data);
+    show_done("Local data deleted", gowhatsapp_go_wipe_account(token,
+        purple_request_fields_get_bool(fields, "logs"),
+        purple_request_fields_get_bool(fields, "media"),
+        purple_request_fields_get_bool(fields, "documents")));
+}
+
+static void wipe_declined(gpointer data, PurpleRequestFields *fields) {
+    free(gowhatsapp_go_wipe_account(GPOINTER_TO_INT(data), FALSE, FALSE, FALSE));
+}
+
+static void add_choice(PurpleRequestFieldGroup *group, const char *id, const char *what, int count, long long bytes) {
+    char *size = g_format_size(bytes);
+    char *label = count > 0 ? g_strdup_printf("%s: %d, %s", what, count, size) : g_strdup_printf("%s: none", what);
+    PurpleRequestField *field = purple_request_field_bool_new(id, label, FALSE);
+    purple_request_field_set_visible(field, TRUE);
+    purple_request_field_group_add_field(group, field);
+    g_free(label);
+    g_free(size);
+}
+
+static void account_removed(PurpleAccount *account, gpointer data) {
+    if (!purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID)) {
+        return;
+    }
+    char *name = account_name(account);
+    keep_conversations(account, name);
+    // the folder of the account's logs: of its chats' folders, and the system log's
+    char *chat_logs = purple_log_get_log_dir(PURPLE_LOG_IM, "-", account);
+    char *logs = chat_logs != NULL ? g_path_get_dirname(chat_logs) : g_strdup("");
+    char *all_logs = g_path_get_dirname(logs); // all accounts' of the protocol, for the files they share
+    int log_count = 0, media_count = 0, document_count = 0;
+    long long log_bytes = 0, media_bytes = 0, document_bytes = 0;
+    int token = gowhatsapp_go_account_removed(
+        (char *)purple_user_dir(), // cgo does not support const
+        (char *)purple_account_get_username(account),
+        (char *)purple_account_get_password(account),
+        (char *)purple_account_get_string(account, GOWHATSAPP_DATABASE_ADDRESS_OPTION, GOWHATSAPP_DATABASE_ADDRESS_DEFAULT),
+        chat_logs != NULL ? logs : "", all_logs,
+        &log_count, &log_bytes, &media_count, &media_bytes, &document_count, &document_bytes);
+    g_free(all_logs);
+    g_free(logs);
+    g_free(chat_logs);
+    if (log_count + media_count + document_count == 0) {
+        free(gowhatsapp_go_wipe_account(token, FALSE, FALSE, FALSE));
+        g_free(name);
+        return;
+    }
+    PurpleRequestFields *fields = purple_request_fields_new();
+    PurpleRequestFieldGroup *group = purple_request_field_group_new(NULL);
+    purple_request_fields_add_group(fields, group);
+    add_choice(group, "logs", "Its message logs", log_count, log_bytes);
+    add_choice(group, "media", "Pictures, videos and voice messages of its chats", media_count, media_bytes);
+    add_choice(group, "documents", "Documents and other files of its chats", document_count, document_bytes);
+    char *primary = g_strdup_printf("Delete what is kept here of %s?", name);
+    // the account is freed when this is answered: not given
+    purple_request_fields(purple_get_core(), "WhatsApp account removed", primary,
+        "Only files in the plug-in's own folder of downloads are deleted, and none that another account's logs still show. Files saved elsewhere, by the account's attachment path template, are left alone.",
+        fields, "_Delete Selected", G_CALLBACK(wipe_chosen), "_Keep All", G_CALLBACK(wipe_declined),
+        NULL, NULL, NULL, GINT_TO_POINTER(token));
+    g_free(primary);
+    g_free(name);
+}
+
+static gboolean show_logout(gpointer data) {
+    show_done("Logged out", data);
+    return G_SOURCE_REMOVE;
+}
+
+// the logout's outcome, from Go's goroutine: shown from the main loop
+void gowhatsapp_account_logout_done(char *text) {
+    g_idle_add(show_logout, text);
+}
+
+void gowhatsapp_account_removal_init(PurplePlugin *plugin) {
+    purple_signal_connect(purple_accounts_get_handle(), "account-removed", plugin, PURPLE_CALLBACK(account_removed), NULL);
+}

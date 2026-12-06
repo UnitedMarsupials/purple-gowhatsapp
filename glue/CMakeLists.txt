@@ -21,6 +21,7 @@ add_library(${TARGET_NAME} SHARED
     "pixbuf.h"
     "commands.c"
     "media.c"
+    "account_removal.c"
     "pidgin_ui.c"
     "pidgin_ui.h"
 )
