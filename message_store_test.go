@@ -1,10 +1,26 @@
 package main
 
 import (
+	"database/sql"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
+	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
 )
+
+// as the C part tells where a line is logged (gowhatsapp_go_message_logged), without cgo
+func gowhatsapp_store_logged_go(handler *Handler, id string, path string, end int64) {
+	store := handler.message_db()
+	store.db.Exec(`INSERT INTO gowhatsapp_messages (account, message_id, log_path, log_end, log_edit) VALUES ($1, $2, $3, $4, 0)
+		ON CONFLICT (account, message_id) DO UPDATE SET log_path = excluded.log_path, log_end = excluded.log_end, log_edit = 0`, store.owner, id, path, end)
+	handler.strip_logged_text(store, id)
+}
 
 // a log as libpurple's HTML logger writes it, each line's end where the store keeps it
 func test_log(t *testing.T, lines ...string) (string, []int64) {
@@ -45,5 +61,90 @@ func TestLoggedText(t *testing.T) {
 	}
 	if got := logged_text(filepath.Join(t.TempDir(), "gone.html"), 10, false, "ID1"); got != "" {
 		t.Errorf("a log gone: got %q", got)
+	}
+}
+
+func test_store(t *testing.T) (*Handler, *message_db) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1) // one connection: one in-memory database
+	handler := &Handler{account: new(PurpleAccount), username: "16170000000@s.whatsapp.net", log: waLog.Noop}
+	handler.open_message_store(db, filepath.Join(t.TempDir(), "none.json"))
+	store := handler.message_db()
+	if store == nil {
+		t.Fatal("no store")
+	}
+	return handler, store
+}
+
+func stored_text(t *testing.T, store *message_db, id string) string {
+	var parts string
+	if err := store.db.QueryRow(`SELECT parts FROM gowhatsapp_messages WHERE account = $1 AND message_id = $2`, store.owner, id).Scan(&parts); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := base64.StdEncoding.DecodeString(parts)
+	var message waE2E.Message
+	proto.Unmarshal(data, &message)
+	return message_text(&message)
+}
+
+func TestStoredTextDroppedOnlyWhenLogged(t *testing.T) {
+	handler, store := test_store(t)
+	chat, _ := types.ParseJID("120363000000000000@g.us")
+	path, ends := test_log(t,
+		`<span style="color: #A82F2F"><span style="font-size: smaller">(10:00:00)</span> <b>A Z:</b></span> привіт &amp; бувай<!--gowhatsapp-message PLAIN-->`,
+		`<span style="color: #A82F2F"><span style="font-size: smaller">(10:00:01)</span> <b>A Z:</b></span> &gt; питання<br>відповідь<!--gowhatsapp-message REPLY-->`,
+	)
+	for _, c := range []struct{ id, text string }{{"PLAIN", "привіт & бувай"}, {"REPLY", "відповідь"}, {"NOLOG", "без журналу"}} {
+		if !handler.store_message(&waE2E.Message{Conversation: proto.String(c.text)}, c.id, chat, chat, types.MessageSource{Chat: chat}, time.Now()) {
+			t.Fatalf("%s not kept", c.id)
+		}
+		if got := stored_text(t, store, c.id); got != c.text {
+			t.Errorf("%s: kept %q before it is logged, want %q", c.id, got, c.text)
+		}
+	}
+	gowhatsapp_store_logged_go(handler, "PLAIN", path, ends[0])
+	gowhatsapp_store_logged_go(handler, "REPLY", path, ends[1])
+	// the log gives it back as it is: dropped, and read back from there
+	if got := stored_text(t, store, "PLAIN"); got != "" {
+		t.Errorf("PLAIN: text %q kept, the log having it", got)
+	}
+	if m := handler.stored_message("PLAIN"); m == nil || message_text(&m.Message) != "привіт & бувай" {
+		t.Errorf("PLAIN: read back %+v", m)
+	}
+	// the line has the quote too: the text kept, and given as kept
+	if got := stored_text(t, store, "REPLY"); got != "відповідь" {
+		t.Errorf("REPLY: kept %q, want the text", got)
+	}
+	if m := handler.stored_message("REPLY"); m == nil || message_text(&m.Message) != "відповідь" {
+		t.Errorf("REPLY: read back %+v", m)
+	}
+	if got := stored_text(t, store, "NOLOG"); got != "без журналу" {
+		t.Errorf("NOLOG: kept %q, want the text", got)
+	}
+}
+
+func TestDeletionKept(t *testing.T) {
+	handler, store := test_store(t)
+	deleted := func(id string) int {
+		var d int
+		store.db.QueryRow(`SELECT deleted FROM gowhatsapp_messages WHERE account = $1 AND message_id = $2`, store.owner, id).Scan(&d)
+		return d
+	}
+	// a message never kept: its deletion is
+	handler.store_deletion("GONE", deleted_for_me_only)
+	if deleted("GONE") != deleted_for_me_only {
+		t.Errorf("a deletion of a message not kept was not kept")
+	}
+	// deleted for us, then for everyone by its sender: stays taken out
+	handler.store_deleted("GONE")
+	if deleted("GONE") != deleted_for_me_only {
+		t.Errorf("deleted for us became deleted for everyone")
+	}
+	handler.store_deleted("ALL")
+	if deleted("ALL") != deleted_for_all {
+		t.Errorf("deleted for everyone not kept")
 	}
 }

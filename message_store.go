@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"io"
 	"os"
 	"strings"
@@ -23,14 +24,15 @@ import (
 /*
  * The messages heard, kept in the plug-in's database (as the reactions are), for what is done with
  * them later: replies, reactions, edits, deletions, forwards, poll votes. Kept is only what Pidgin's
- * logs lack: the message's parts with their text taken out (media keys and paths, quoted context,
- * poll options), where it came from, and where in Pidgin's log its line is, the text read back
- * from there when wanted. One row per message:
+ * logs lack: the message's parts (media keys and paths, quoted context, poll options), where it
+ * came from, and where in Pidgin's log its line is; its text too, until that line is known to give
+ * it back as it is (see strip_logged_text), then read back from there when wanted. One row per
+ * message:
  *
  *   gowhatsapp_messages(account, message_id, chat, sender, source, sent, parts, log_path, log_end,
  *                       log_edit, deleted)
  *
- * source the whatsmeow MessageSource (JSON), parts the message without its text (protobuf, in
+ * source the whatsmeow MessageSource (JSON), parts the message, its text dropped once logged (protobuf, in
  * base64, as SQLite and PostgreSQL name binary columns differently), log_end where the line ends
  * in the log, log_edit whether it is an edit's notice, which has the new text, deleted whether
  * deleted, for everyone (1) or for us (2): no more to be acted on.
@@ -83,12 +85,22 @@ func (handler *Handler) open_message_store(db *sql.DB, old_file string) {
 	message_dbs.Unlock()
 	if _, err := os.Stat(old_file); err == nil {
 		handler.LoadCachedMessages(old_file)
+		failed := 0
 		for i := range handler.cachedMessages {
 			cached := &handler.cachedMessages[i]
-			handler.store_message(&cached.Message, cached.ID, cached.Chat, cached.Sender, cached.Source, cached.Timestamp)
+			// with their text, as they have no line in the log known yet
+			if !handler.store_message(&cached.Message, cached.ID, cached.Chat, cached.Sender, cached.Source, cached.Timestamp) {
+				failed++
+			}
 		}
-		os.Rename(old_file, old_file+".imported")
-		handler.log.Infof("Read %d cached messages from %s into the database.", len(handler.cachedMessages), old_file)
+		if failed > 0 {
+			// the file kept, read in again next time; those read in already are not doubled
+			handler.log.Errorf("Failed to read %d of the %d cached messages from %s into the database: it is kept for another try.", failed, len(handler.cachedMessages), old_file)
+		} else if err := os.Rename(old_file, old_file+".imported"); err != nil {
+			handler.log.Errorf("Failed to rename %s once read: %v", old_file, err)
+		} else {
+			handler.log.Infof("Read %d cached messages from %s into the database.", len(handler.cachedMessages), old_file)
+		}
 	}
 }
 
@@ -129,15 +141,20 @@ func with_text(parts *waE2E.Message, text string) {
 	}
 }
 
-// keeps a message heard or sent, its log pointer, if already set, left as it is
-func (handler *Handler) store_message(message *waE2E.Message, id types.MessageID, chat types.JID, sender types.JID, source types.MessageSource, timestamp time.Time) {
+/*
+ * Keeps a message heard or sent, its log pointer, if already set, left as it is: with its text, until
+ * its line in the log is known and gives that text back as it is (see strip_logged_text); where it
+ * does not (a log of plain text, which loses the marks; no log at all; a reply, whose line has the
+ * quote too), the text stays here. Whether it was kept.
+ */
+func (handler *Handler) store_message(message *waE2E.Message, id types.MessageID, chat types.JID, sender types.JID, source types.MessageSource, timestamp time.Time) bool {
 	store := handler.message_db()
 	if store == nil || message == nil {
-		return
+		return false
 	}
-	data, err := proto.Marshal(without_text(message))
+	data, err := proto.Marshal(message)
 	if err != nil {
-		return
+		return false
 	}
 	source_json, _ := json.Marshal(source)
 	_, err = store.db.Exec(`INSERT INTO gowhatsapp_messages (account, message_id, chat, sender, source, sent, parts) VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -145,7 +162,44 @@ func (handler *Handler) store_message(message *waE2E.Message, id types.MessageID
 		store.owner, id, chat.String(), sender.String(), string(source_json), timestamp.Unix(), base64.StdEncoding.EncodeToString(data))
 	if err != nil {
 		handler.log.Errorf("Failed to keep message %s: %v", id, err)
+		return false
 	}
+	// logged already (our own echo, say): its text dropped here now, if the log gives it back
+	handler.strip_logged_text(store, id)
+	return true
+}
+
+/*
+ * The text dropped from a message kept, Pidgin's log having it: only where the line of the log
+ * gives back the very text the message has, not altered (a reply's quote, a link's preview, the ID
+ * shown, Pidgin's plain-text logger dropping the marks), else kept.
+ */
+func (handler *Handler) strip_logged_text(store *message_db, id types.MessageID) {
+	var parts, log_path string
+	var log_end int64
+	var log_edit int
+	err := store.db.QueryRow(`SELECT parts, log_path, log_end, log_edit FROM gowhatsapp_messages WHERE account = $1 AND message_id = $2`,
+		store.owner, id).Scan(&parts, &log_path, &log_end, &log_edit)
+	if err != nil || parts == "" || log_path == "" || log_edit != 0 {
+		return
+	}
+	data, err := base64.StdEncoding.DecodeString(parts)
+	if err != nil {
+		return
+	}
+	var message waE2E.Message
+	if proto.Unmarshal(data, &message) != nil {
+		return
+	}
+	text := message_text(&message)
+	if text == "" || logged_text(log_path, log_end, false, id) != text {
+		return
+	}
+	stripped, err := proto.Marshal(without_text(&message))
+	if err != nil {
+		return
+	}
+	store.db.Exec(`UPDATE gowhatsapp_messages SET parts = $3 WHERE account = $1 AND message_id = $2`, store.owner, id, base64.StdEncoding.EncodeToString(stripped))
 }
 
 // how a message was deleted, as the store keeps it
@@ -160,9 +214,16 @@ func (handler *Handler) store_deleted(id types.MessageID) {
 	handler.store_deletion(id, deleted_for_all)
 }
 
+/*
+ * Kept even for a message not kept (logged before the store was), its parts gone; deleted for us
+ * stays so, a later deletion for everyone (by its sender) not making it be struck out again.
+ */
 func (handler *Handler) store_deletion(id types.MessageID, how int) {
 	if store := handler.message_db(); store != nil {
-		store.db.Exec(`UPDATE gowhatsapp_messages SET deleted = $3, parts = '' WHERE account = $1 AND message_id = $2`, store.owner, id, how)
+		store.db.Exec(`INSERT INTO gowhatsapp_messages (account, message_id, deleted) VALUES ($1, $2, $3)
+			ON CONFLICT (account, message_id) DO UPDATE SET parts = '',
+			deleted = CASE WHEN gowhatsapp_messages.deleted = $4 THEN gowhatsapp_messages.deleted ELSE excluded.deleted END`,
+			store.owner, id, how, deleted_for_me_only)
 	}
 }
 
@@ -212,7 +273,9 @@ func gowhatsapp_go_message_logged(account *PurpleAccount, id *C.char, path *C.ch
 		store.owner, C.GoString(id), C.GoString(path), int64(end), int(edit))
 	if err != nil {
 		handler.log.Errorf("Failed to keep where message %s is logged: %v", C.GoString(id), err)
+		return
 	}
+	handler.strip_logged_text(store, C.GoString(id))
 }
 
 const log_marker_start = "<!--gowhatsapp-message "
@@ -266,6 +329,35 @@ func logged_text(path string, end int64, edit bool, id string) string {
 	return text
 }
 
+/*
+ * The text of a message as last edited, from its edit's notice in the log, for the conversation
+ * filled from the logs to show the edit where the message is (NULL if not edited, or not known).
+ * The caller frees it.
+ */
+//export gowhatsapp_go_edited_text
+func gowhatsapp_go_edited_text(account *PurpleAccount, id *C.char) *C.char {
+	handler, ok := handlers[account]
+	if !ok {
+		return nil
+	}
+	store := handler.message_db()
+	if store == nil {
+		return nil
+	}
+	var log_path string
+	var log_end int64
+	var log_edit int
+	if store.db.QueryRow(`SELECT log_path, log_end, log_edit FROM gowhatsapp_messages WHERE account = $1 AND message_id = $2`,
+		store.owner, C.GoString(id)).Scan(&log_path, &log_end, &log_edit) != nil || log_edit == 0 || log_path == "" {
+		return nil
+	}
+	text := logged_text(log_path, log_end, true, C.GoString(id))
+	if text == "" {
+		return nil
+	}
+	return C.CString(html.EscapeString(text))
+}
+
 // a message not in memory, from the store: with its text from the log; nil if not kept, or deleted
 func (handler *Handler) stored_message(id string) *CachedMessage {
 	store := handler.message_db()
@@ -292,7 +384,8 @@ func (handler *Handler) stored_message(id string) *CachedMessage {
 	cached.Chat, _ = types.ParseJID(chat)
 	cached.Sender, _ = types.ParseJID(sender)
 	json.Unmarshal([]byte(source), &cached.Source)
-	if log_path != "" {
+	// its text as kept, else (dropped, the log having it) from the log; an edit's from its notice
+	if log_path != "" && (log_edit != 0 || message_text(&cached.Message) == "") {
 		if text := logged_text(log_path, log_end, log_edit != 0, id); text != "" {
 			with_text(&cached.Message, text)
 		}
@@ -314,6 +407,12 @@ func (handler *Handler) handle_delete_for_me(chat types.JID, id types.MessageID)
 func (handler *Handler) handle_clear_chat(chat types.JID, deleted bool) {
 	chat = handler.lidToPn(chat, "cleared").ToNonAD()
 	handler.store_cleared(chat)
+	// nor found in memory any more
+	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
+		if handler.cachedMessages[i].Chat.ToNonAD() == chat {
+			handler.cachedMessages = append(handler.cachedMessages[:i], handler.cachedMessages[i+1:]...)
+		}
+	}
 	var action C.int = C.gowhatsapp_chat_action_clear
 	if deleted {
 		action = C.gowhatsapp_chat_action_delete

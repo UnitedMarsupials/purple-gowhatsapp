@@ -18,7 +18,8 @@ void gowhatsapp_store_logged(PurpleLog *log, PurpleAccount *account, const char 
          * The writer (purple_log_common_writer) keeps the file open, but not its name: made again
          * as it makes it, kept where the logger's finalize frees it with the log.
          */
-        if (!purple_strequal(log->logger->id, "html") && !purple_strequal(log->logger->id, "txt")) {
+        // only Pidgin's HTML logger keeps the marks a line is found by; its plain-text one drops them
+        if (!purple_strequal(log->logger->id, "html")) {
             return;
         }
         char *dir = purple_log_get_log_dir(log->type, log->name, log->account);
@@ -59,9 +60,15 @@ void gowhatsapp_chat_action(gowhatsapp_message_t *gwamsg) {
     PurpleAccount *account = gwamsg->account;
     PurpleConversation *conv = purple_find_conversation_with_account(gwamsg->isGroup ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, account);
     if (gwamsg->subtype == gowhatsapp_chat_action_delete_for_me) {
+        const char *deleted_notice = "A message was deleted for you on another device.";
         if (conv != NULL && gwamsg->messageId != NULL) {
             gowhatsapp_pidgin_delete_message(conv, gwamsg->messageId, FALSE);
-            purple_conversation_write(conv, NULL, "A message was deleted for you on another device.", PURPLE_MESSAGE_SYSTEM, time(NULL));
+            purple_conversation_write(conv, NULL, deleted_notice, PURPLE_MESSAGE_SYSTEM, time(NULL));
+        } else if (conv == NULL) {
+            // in a log of its own, where the chat's logs are
+            PurpleLog *log = purple_log_new(gwamsg->isGroup ? PURPLE_LOG_CHAT : PURPLE_LOG_IM, gwamsg->remoteJid, account, NULL, time(NULL), NULL);
+            purple_log_write(log, PURPLE_MESSAGE_SYSTEM, "", time(NULL), deleted_notice);
+            purple_log_free(log);
         }
         return;
     }
@@ -70,8 +77,15 @@ void gowhatsapp_chat_action(gowhatsapp_message_t *gwamsg) {
     char *marked = purple_strequal(purple_core_get_ui(), "gtk-gaim") ? g_strconcat(notice, GOWHATSAPP_CLEARED_MARKER, NULL) : g_strdup(notice);
     if (conv != NULL) {
         purple_conversation_clear_message_history(conv);
-        purple_conversation_write(conv, NULL, marked, PURPLE_MESSAGE_SYSTEM, time(NULL));
-        gowhatsapp_pidgin_history_cleared(conv);
+        if (purple_conversation_is_logging(conv)) {
+            // logged, marked: the conversation is filled anew from the logs, after it only
+            purple_conversation_write(conv, NULL, marked, PURPLE_MESSAGE_SYSTEM, time(NULL));
+            gowhatsapp_pidgin_history_cleared(conv);
+        } else {
+            // not logged, it would not stop the older logs being shown again: emptied, then said
+            gowhatsapp_pidgin_history_cleared(conv);
+            purple_conversation_write(conv, NULL, marked, PURPLE_MESSAGE_SYSTEM, time(NULL));
+        }
         if (deleted) {
             purple_conversation_destroy(conv);
         }
