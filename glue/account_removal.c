@@ -6,8 +6,9 @@
  * told on "account-removed", while the account is still there. libpurple then closes the
  * account's conversations and frees the account. Its conversations are kept open instead, with
  * their history, and told; the account is logged out of WhatsApp, so that the phone lists the
- * device no more; and the user is offered to delete what is kept of the account here: its logs,
- * the pictures, videos and voice messages of its chats, and their other files.
+ * device no more; and the user is offered to delete what is kept of the account here, nothing
+ * deleted unasked: its logs, the pictures, videos and voice messages of its chats, and their
+ * other files.
  */
 
 static char *account_name(PurpleAccount *account) {
@@ -22,8 +23,17 @@ static char *account_name(PurpleAccount *account) {
 /*
  * Kept open, told so: taken from the account, so that libpurple does not close them, and their
  * logs closed first, as a log keeps the account, which is freed. The notice is the last line of
- * their logs.
+ * their logs. Logging is not turned on again in them (Pidgin's menu would): a log with no account
+ * makes libpurple's loggers crash.
  */
+#define KEPT_KEY "gowhatsapp-account-removed"
+
+static void conversation_updated(PurpleConversation *conv, PurpleConvUpdateType type, gpointer data) {
+    if (type == PURPLE_CONV_UPDATE_LOGGING && purple_conversation_get_data(conv, KEPT_KEY) != NULL && purple_conversation_is_logging(conv)) {
+        purple_conversation_set_logging(conv, FALSE);
+    }
+}
+
 static void keep_conversations(PurpleAccount *account, const char *name) {
     char *escaped = g_markup_escape_text(name, -1);
     char *notice = g_strdup_printf("Your account %s was removed from Pidgin and logged out of WhatsApp: no more messages come here. This conversation stays open until you close it.", escaped);
@@ -36,6 +46,7 @@ static void keep_conversations(PurpleAccount *account, const char *name) {
         purple_conversation_set_logging(conv, FALSE);
         g_list_free_full(conv->logs, (GDestroyNotify)purple_log_free);
         conv->logs = NULL;
+        purple_conversation_set_data(conv, KEPT_KEY, GINT_TO_POINTER(TRUE));
         purple_conversation_set_account(conv, NULL);
     }
     g_free(notice);
@@ -101,7 +112,7 @@ static void account_removed(PurpleAccount *account, gpointer data) {
     PurpleRequestFields *fields = purple_request_fields_new();
     PurpleRequestFieldGroup *group = purple_request_field_group_new(NULL);
     purple_request_fields_add_group(fields, group);
-    add_choice(group, "logs", "Its message logs", log_count, log_bytes);
+    add_choice(group, "logs", "Its message logs, and the messages and reactions stored with them", log_count, log_bytes);
     add_choice(group, "media", "Pictures, videos and voice messages of its chats", media_count, media_bytes);
     add_choice(group, "documents", "Documents and other files of its chats", document_count, document_bytes);
     char *primary = g_strdup_printf("Delete what is kept here of %s?", name);
@@ -126,4 +137,5 @@ void gowhatsapp_account_logout_done(char *text) {
 
 void gowhatsapp_account_removal_init(PurplePlugin *plugin) {
     purple_signal_connect(purple_accounts_get_handle(), "account-removed", plugin, PURPLE_CALLBACK(account_removed), NULL);
+    purple_signal_connect(purple_conversations_get_handle(), "conversation-updated", plugin, PURPLE_CALLBACK(conversation_updated), NULL);
 }

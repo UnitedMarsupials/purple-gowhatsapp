@@ -25,13 +25,16 @@ import (
 )
 
 /*
- * An account deleted in Pidgin (see glue/account_removal.c): logged out of WhatsApp, its rows of
- * the plug-in's tables dropped, and what else is kept of it here found, for the user to delete or
- * keep: its logs, and the files of its chats in the folder of downloads, found by their links in
- * its logs (by their hash, as the index of downloads has them, or by their path), unless another
- * account's logs link them too.
+ * An account deleted in Pidgin (see glue/account_removal.c): logged out of WhatsApp, and what is
+ * kept of it here found, for the user to delete or keep, nothing deleted unasked: its logs, with
+ * the rows of the plug-in's tables that point into them, and the files of its chats in the folder
+ * of downloads, found by their links in its logs (by their hash, as the index of downloads has
+ * them, or by their path), unless another account's logs link them too.
  */
 type removed_account struct {
+	user_dir  string
+	username  string
+	address   string            // of the database, for the rows of the plug-in's tables
 	logs      string            // the folder of the account's logs, "" if none
 	media     map[string]uint64 // pictures, videos and voice messages: their sizes, by path
 	documents map[string]uint64 // the other files
@@ -175,7 +178,7 @@ func gowhatsapp_go_account_removed(purple_user_dir *C.char, username *C.char, cr
 	name := C.GoString(username)
 	go log_out_removed(user_dir, name, C.GoString(credentials), C.GoString(address))
 
-	plan := &removed_account{logs: C.GoString(logs)}
+	plan := &removed_account{user_dir: user_dir, username: name, address: C.GoString(address), logs: C.GoString(logs)}
 	downloaded_media.set_paths(user_dir)
 	media, documents := new_log_links(), new_log_links()
 	if plan.logs != "" {
@@ -237,6 +240,14 @@ func gowhatsapp_go_wipe_account(token C.int, logs C.int, media C.int, documents 
 		} else {
 			done = append(done, "The logs deleted.")
 		}
+		// the messages and reactions stored with them, which point into them
+		if db, _, err := open_database(plan.address, plan.user_dir, plan.username, waLog.Noop); err == nil {
+			db.Exec(`DELETE FROM gowhatsapp_reactions WHERE account = $1`, plan.username)
+			db.Exec(`DELETE FROM gowhatsapp_messages WHERE account = $1`, plan.username)
+			db.Close()
+		}
+		os.Remove(filepath.Join(plan.user_dir, plan.username+".json"))
+		os.Remove(filepath.Join(plan.user_dir, plan.username+"-reactions.json"))
 	}
 	if media != 0 {
 		remove_files(plan.media, "pictures, videos and voice messages")
@@ -255,9 +266,9 @@ const logout_wait = 30 * time.Second
 
 /*
  * Logged out of WhatsApp, as the account's "Logout" does, but with a connection of its own, the
- * account's being closed: the device is no longer linked, and whatsmeow takes its session out of
- * the database. Its rows of the plug-in's own tables, and its older files, go too. Not reached,
- * the session is deleted here only, and the phone still lists the device, for the user to unlink.
+ * account's being closed: the device is no longer linked, and whatsmeow takes its session, of no
+ * more use, out of the database. Not reached, the session is left, and the phone still lists the
+ * device, for the user to unlink.
  */
 func log_out_removed(user_dir string, username string, credentials string, address string) {
 	tell := func(text string) {
@@ -269,11 +280,6 @@ func log_out_removed(user_dir string, username string, credentials string, addre
 		return
 	}
 	defer db.Close()
-	// the plug-in's tables, if it has them yet
-	db.Exec(`DELETE FROM gowhatsapp_reactions WHERE account = $1`, username)
-	db.Exec(`DELETE FROM gowhatsapp_messages WHERE account = $1`, username)
-	os.Remove(filepath.Join(user_dir, username+".json"))
-	os.Remove(filepath.Join(user_dir, username+"-reactions.json"))
 
 	creds := strings.Split(credentials, "|")
 	if len(creds) != 2 {
@@ -301,8 +307,7 @@ func log_out_removed(user_dir string, username string, credentials string, addre
 	})
 	not_logged_out := func(reason string) {
 		client.Disconnect()
-		device.Delete(context.Background())
-		tell(fmt.Sprintf("%s could not be logged out of WhatsApp (%s). Its session is deleted here; to unlink the device, remove it in the phone app's \"Linked devices\".", username, reason))
+		tell(fmt.Sprintf("%s could not be logged out of WhatsApp (%s). To unlink the device, remove it in the phone app's \"Linked devices\".", username, reason))
 	}
 	if err := client.Connect(); err != nil {
 		not_logged_out(err.Error())
