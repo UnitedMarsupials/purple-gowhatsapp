@@ -206,7 +206,10 @@ func (handler *Handler) person_info(jid types.JID) (info_lines, []byte) {
 	} else {
 		info.text("WhatsApp", "not on WhatsApp")
 	}
-	info.add("Chat", fmt.Sprintf("<a href=\"https://wa.me/%s\">wa.me/%s</a>", jid.User, jid.User))
+	// by the number only: a hidden ID (LID) not mapped to one is no number to link to
+	if jid.Server == types.DefaultUserServer {
+		info.add("Chat", fmt.Sprintf("<a href=\"https://wa.me/%s\">wa.me/%s</a>", jid.User, jid.User))
+	}
 	return info, handler.info_picture(jid, false)
 }
 
