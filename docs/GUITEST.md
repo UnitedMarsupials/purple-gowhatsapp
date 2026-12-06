@@ -156,6 +156,25 @@ React to a message, then have it edited (as in E1).
 
 * The edit is written over the text; the line of reactions stays under it.
 
+### R6. Reactions across a restart
+
+React to a message (as in R2), have the other account react to it too, and restart Pidgin.
+
+* The reactions, all those ever heard, are kept in the plug-in's database (`whatsmeow.db` in
+  purple's directory, or the PostgreSQL one `database-address` names), table
+  `gowhatsapp_reactions`, each as it comes: `sqlite3 ~/.purple/whatsmeow.db "SELECT * FROM
+  gowhatsapp_reactions"` shows it at once. Read back as the account comes on: log `Loaded the
+  reactions to <n> messages.` Killed with `kill -9` right after a reaction, Pidgin still has it.
+* A file `<account>-reactions.json` an earlier version wrote is read in once, then renamed
+  `.imported`: log `Read the reactions to <n> messages from ...`.
+* A reaction coming after the restart joins those before: the line shows them all, counts
+  included, and ours stays bold, not taken for a new one.
+* (With the branch "history", which fills a conversation from its logs, its H1: the message
+  written from them has its line of reactions under it as it opens. Not on this branch alone.)
+
+Since: reactions were kept only while connected; after a restart a message's line had only those
+come since.
+
 ## Deletions
 
 ### D1. A message deleted for everyone
@@ -187,9 +206,12 @@ from the buddy list).
 * The conversation opens with its latest 50 lines from its logs, as logged, pictures and all, and
   then the message that came; the debug log says `Filled the conversation with <chat> with <n>
   lines of its log`. Nothing is logged twice: the log has the new message only.
+* It opens at its end, the newest line at the bottom, not at the top of the lines written.
 * A message from those lines that the plug-in wrote, with its ID in the log (a comment the
   conversation does not show), has its menu: it can be reacted to, and, if ours and recent, edited
   and deleted, as one shown since.
+* A message from those lines with reactions kept by the plug-in (R6) has its line of reactions
+  under it, as one shown since; going back (H2) writes those of earlier messages too.
 * With Pidgin's own History plugin loaded, its lines come too: leave it off.
 
 ### H2. Going back
