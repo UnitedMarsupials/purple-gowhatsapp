@@ -90,8 +90,68 @@ func (handler *Handler) handle_group_info(evt *events.GroupInfo) {
 			lines = append(lines, fmt.Sprintf("%s changed the group's description to: %s", by, evt.Topic.Topic))
 		}
 	}
+	if evt.Locked != nil {
+		if evt.Locked.IsLocked {
+			lines = append(lines, fmt.Sprintf("%s allowed only admins to edit the group's info.", by))
+		} else {
+			lines = append(lines, fmt.Sprintf("%s allowed all members to edit the group's info.", by))
+		}
+	}
+	if evt.Announce != nil {
+		if evt.Announce.IsAnnounce {
+			lines = append(lines, fmt.Sprintf("%s allowed only admins to send messages.", by))
+		} else {
+			lines = append(lines, fmt.Sprintf("%s allowed all members to send messages.", by))
+		}
+	}
+	if evt.Ephemeral != nil {
+		if evt.Ephemeral.IsEphemeral && evt.Ephemeral.DisappearingTimer > 0 {
+			lines = append(lines, fmt.Sprintf("%s turned on disappearing messages: new messages disappear after %s.", by, timer_text(evt.Ephemeral.DisappearingTimer)))
+		} else {
+			lines = append(lines, fmt.Sprintf("%s turned off disappearing messages.", by))
+		}
+	}
+	if evt.MembershipApprovalMode != nil {
+		if evt.MembershipApprovalMode.IsJoinApprovalRequired {
+			lines = append(lines, fmt.Sprintf("%s required admins to approve new members.", by))
+		} else {
+			lines = append(lines, fmt.Sprintf("%s let new members join without admins' approval.", by))
+		}
+	}
+	if evt.NewInviteLink != nil {
+		lines = append(lines, fmt.Sprintf("%s reset the group's invite link, now %s", by, *evt.NewInviteLink))
+	}
+	if evt.Link != nil {
+		lines = append(lines, link_text(by, "linked", evt.Link))
+	}
+	if evt.Unlink != nil {
+		if evt.Unlink.UnlinkReason == types.GroupUnlinkReasonDelete {
+			lines = append(lines, fmt.Sprintf("The community „%s“ was deleted.", evt.Unlink.Group.Name))
+		} else {
+			lines = append(lines, link_text(by, "unlinked", evt.Unlink))
+		}
+	}
+	if evt.Suspended {
+		lines = append(lines, "WhatsApp suspended the group.")
+	}
+	if evt.Unsuspended {
+		lines = append(lines, "WhatsApp lifted the group's suspension.")
+	}
 	if evt.Delete != nil {
-		lines = append(lines, "The group was deleted.")
+		deleted := "The group was deleted"
+		if sender != nil {
+			deleted = fmt.Sprintf("%s deleted the group", by)
+		}
+		if evt.Delete.DeleteReason != "" {
+			deleted += fmt.Sprintf(" (reason: %s)", evt.Delete.DeleteReason)
+		}
+		lines = append(lines, deleted+".")
+	}
+	// told as they come, whatever WhatsApp sends that whatsmeow does not understand
+	for _, node := range evt.UnknownChanges {
+		if node != nil {
+			lines = append(lines, fmt.Sprintf("%s changed the group in a way not understood here (%s).", by, node.Tag))
+		}
 	}
 	for i := range lines {
 		lines[i] = escape_text(lines[i])
@@ -102,6 +162,46 @@ func (handler *Handler) handle_group_info(evt *events.GroupInfo) {
 	if len(evt.Join) > 0 || len(evt.Leave) > 0 || evt.Name != nil {
 		go handler.refresh_group(evt.JID)
 	}
+}
+
+// a group linked to or unlinked from a community, or another of its groups
+func link_text(by string, done string, change *types.GroupLinkChange) string {
+	name := change.Group.Name
+	if name == "" {
+		name = change.Group.JID.String()
+	}
+	switch change.Type {
+	case types.GroupLinkChangeTypeParent:
+		if done == "linked" {
+			return fmt.Sprintf("%s added the group to the community „%s“.", by, name)
+		}
+		return fmt.Sprintf("%s removed the group from the community „%s“.", by, name)
+	case types.GroupLinkChangeTypeSub:
+		if done == "linked" {
+			return fmt.Sprintf("%s added the group „%s“ to the community.", by, name)
+		}
+		return fmt.Sprintf("%s removed the group „%s“ from the community.", by, name)
+	}
+	return fmt.Sprintf("%s %s the group „%s“ (%s).", by, done, name, change.Type)
+}
+
+// how long a disappearing message lasts, as the phone app offers it: in days, else in hours
+func timer_text(seconds uint32) string {
+	plural := func(n uint32, unit string) string {
+		if n == 1 {
+			return "1 " + unit
+		}
+		return fmt.Sprintf("%d %ss", n, unit)
+	}
+	switch {
+	case seconds%86400 == 0:
+		return plural(seconds/86400, "day")
+	case seconds%3600 == 0:
+		return plural(seconds/3600, "hour")
+	case seconds%60 == 0:
+		return plural(seconds/60, "minute")
+	}
+	return plural(seconds, "second")
 }
 
 // starting a sentence: "you" capitalized, names as they are
@@ -166,4 +266,20 @@ func (handler *Handler) refresh_group(jid types.JID) {
 	}
 	group_refreshes.published[jid] = query
 	purple_update_group_info(handler.account, group, true)
+}
+
+// a group's picture changed or removed: its conversation, if open, says by whom, as for the rest
+func (handler *Handler) handle_group_picture(evt *events.Picture) {
+	if evt.JID.Server != types.GroupServer {
+		return
+	}
+	by := "Someone"
+	if !evt.Author.IsEmpty() {
+		by = capitalized(handler.member_name(evt.Author))
+	}
+	text := fmt.Sprintf("%s changed the group's picture.", by)
+	if evt.Remove {
+		text = fmt.Sprintf("%s removed the group's picture.", by)
+	}
+	purple_display_group_update(handler.account, evt.JID.ToNonAD().String(), evt.Timestamp, html.EscapeString(text))
 }

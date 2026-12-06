@@ -106,6 +106,7 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 		handler.handle_joined_group(evt)
 	case *events.Picture:
 		handler.request_profile_picture(evt.JID, "", evt.PictureID)
+		handler.handle_group_picture(evt)
 	case *events.HistorySync:
 		// this happens after initial logon via QR code (after AppStateSyncComplete)
 		if purple_get_bool(handler.account, C.GOWHATSAPP_FETCH_CONTACTS_AFTER_LINKING_OPTION, true) {
