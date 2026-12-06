@@ -90,7 +90,9 @@ static char *writing_id = NULL; // the message being written
 static gboolean writing_log_only = FALSE;
 
 static gboolean is_ours(PurpleConversation *conv) {
-    return conv != NULL && purple_strequal(purple_account_get_protocol_id(purple_conversation_get_account(conv)), GOWHATSAPP_PRPL_ID);
+    // a deleted account's conversations stay open, with no account
+    PurpleAccount *account = conv != NULL ? purple_conversation_get_account(conv) : NULL;
+    return account != NULL && purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID);
 }
 
 static GtkIMHtml *get_imhtml(PurpleConversation *conv) {
@@ -2181,13 +2183,24 @@ static void conversation_media_chosen(PurpleConversation *conv, gpointer data) {
 }
 
 static void conversation_media_menu(PurpleConversation *conv, GList **menu, gpointer data) {
-    if (purple_strequal(purple_account_get_protocol_id(purple_conversation_get_account(conv)), GOWHATSAPP_PRPL_ID)) {
+    if (is_ours(conv)) {
         *menu = g_list_append(*menu, purple_menu_action_new("Media, Files and Links...", PURPLE_CALLBACK(conversation_media_chosen), NULL, NULL));
     }
 }
 
-// an account's windows closed as it is deleted, as they keep it
+/*
+ * An account deleted: its windows closed, as they keep it; its conversations left open, their logs
+ * still there, and told so (libpurple leaves them with no account).
+ */
 static void account_destroying(PurpleAccount *account, gpointer data) {
+    if (purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID)) {
+        for (GList *c = purple_get_conversations(); c != NULL; c = c->next) {
+            PurpleConversation *conv = c->data;
+            if (purple_conversation_get_account(conv) == account) {
+                purple_conversation_write(conv, NULL, "The account was deleted. The conversation's logs are kept.", PURPLE_MESSAGE_SYSTEM, time(NULL));
+            }
+        }
+    }
     if (info_windows == NULL) {
         return;
     }
