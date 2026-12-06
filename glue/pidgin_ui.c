@@ -52,6 +52,8 @@ static gint (*p_gtk_text_iter_compare)(const GtkTextIter *lhs, const GtkTextIter
 static void (*p_gtk_text_buffer_get_end_iter)(GtkTextBuffer *buffer, GtkTextIter *iter);
 static void (*p_gtk_text_buffer_delete_mark)(GtkTextBuffer *buffer, GtkTextMark *mark);
 static void (*p_gtk_text_buffer_move_mark)(GtkTextBuffer *buffer, GtkTextMark *mark, const GtkTextIter *where);
+static GSList *(*p_gtk_text_iter_get_marks)(const GtkTextIter *iter);
+static gboolean (*p_gtk_text_mark_get_deleted)(GtkTextMark *mark);
 static void (*p_gtk_imhtml_delete)(GtkIMHtml *imhtml, GtkTextIter *start, GtkTextIter *end);
 static GtkTextMark *(*p_gtk_text_buffer_create_mark)(GtkTextBuffer *buffer, const gchar *mark_name, const GtkTextIter *where, gboolean left_gravity);
 static GtkTextMark *(*p_gtk_text_buffer_get_mark)(GtkTextBuffer *buffer, const gchar *name);
@@ -104,6 +106,8 @@ gboolean gowhatsapp_pidgin_ui_init(gowhatsapp_link_clicked_cb link_clicked) {
         LOOK_UP(self, gtk_text_buffer_get_end_iter) &&
         LOOK_UP(self, gtk_text_buffer_delete_mark) &&
         LOOK_UP(self, gtk_text_buffer_move_mark) &&
+        LOOK_UP(self, gtk_text_iter_get_marks) &&
+        LOOK_UP(self, gtk_text_mark_get_deleted) &&
         LOOK_UP(self, gtk_imhtml_delete) &&
         LOOK_UP(self, gtk_text_buffer_create_mark) &&
         LOOK_UP(self, gtk_text_buffer_get_mark);
@@ -289,6 +293,14 @@ gboolean gowhatsapp_pidgin_replace_message(PurpleConversation *conv, const char 
         // gone, as when Pidgin trimmed the conversation's oldest lines
         return FALSE;
     }
+    /*
+     * Other marks at its end, as the end of the whole message other code keeps, stay at its end:
+     * left where the text is deleted, they would be before what is inserted.
+     */
+    GSList *at_end = p_gtk_text_iter_get_marks(&end);
+    for (GSList *m = at_end; m != NULL; m = m->next) {
+        g_object_ref(m->data);
+    }
     p_gtk_imhtml_delete(imhtml, &start, &end);
     p_gtk_text_buffer_get_iter_at_mark(buffer, &start, start_mark);
     // what is inserted goes after the start, and the end after it
@@ -296,6 +308,14 @@ gboolean gowhatsapp_pidgin_replace_message(PurpleConversation *conv, const char 
     p_gtk_imhtml_insert_html_at_iter(imhtml, html, GTK_IMHTML_NO_SCROLL, &start);
     p_gtk_text_buffer_get_iter_at_mark(buffer, &end, after);
     p_gtk_text_buffer_move_mark(buffer, end_mark, &end);
+    for (GSList *m = at_end; m != NULL; m = m->next) {
+        GtkTextMark *mark = m->data;
+        if (mark != end_mark && mark != start_mark && !p_gtk_text_mark_get_deleted(mark)) {
+            p_gtk_text_buffer_move_mark(buffer, mark, &end);
+        }
+        g_object_unref(mark);
+    }
+    g_slist_free(at_end);
     p_gtk_text_buffer_delete_mark(buffer, after);
     return TRUE;
 }
