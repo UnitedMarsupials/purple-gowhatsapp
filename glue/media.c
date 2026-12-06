@@ -673,6 +673,15 @@ static int add_picture(const char *path, const void *data, size_t size) {
  * Logs a message that was shown without being logged, with its picture,
  * or with the stand-in if the picture did not come (image_id 0).
  */
+/*
+ * The message's ID at the end of its logged line, in a comment, as the plug-in's other messages
+ * have it: a conversation filled from its logs knows the message again by it.
+ */
+#ifndef GOWHATSAPP_LOG_MARKER_START
+#define GOWHATSAPP_LOG_MARKER_START "<!--gowhatsapp-message "
+#define GOWHATSAPP_LOG_MARKER_END "-->"
+#endif
+
 static void log_message(media_item *item, int image_id, PurpleConversation *conv) {
     item->log_pending = FALSE;
     if (conv == NULL) {
@@ -687,7 +696,9 @@ static void log_message(media_item *item, int image_id, PurpleConversation *conv
             conv->logs = g_list_append(NULL, purple_log_new(type, purple_conversation_get_name(conv), item->account, conv, time(NULL), NULL));
         }
         char *alias = log_alias(conv, item->account, item->log_who, item->log_flags);
-        char *html = render(item, logged_id);
+        char *rendered = render(item, logged_id);
+        char *html = item->id != NULL && *item->id != '\0' ? g_strconcat(rendered, GOWHATSAPP_LOG_MARKER_START, item->id, GOWHATSAPP_LOG_MARKER_END, NULL) : g_strdup(rendered);
+        g_free(rendered);
         for (GList *log = conv->logs; log != NULL; log = log->next) {
             purple_log_write(log->data, item->log_flags, alias, item->timestamp, html);
         }
