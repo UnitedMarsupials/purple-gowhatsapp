@@ -59,7 +59,10 @@ static void keep_conversations(PurpleAccount *account, const char *name) {
     g_free(escaped);
 }
 
+static guint destroy_source = 0;
+
 static gboolean destroy_unused_standins(gpointer data) {
+    destroy_source = 0;
     for (GList *s = standins; s != NULL;) {
         GList *next = s->next;
         gboolean used = FALSE;
@@ -77,8 +80,8 @@ static gboolean destroy_unused_standins(gpointer data) {
 
 // a stand-in's conversation closed: the stand-in destroyed once that conversation is gone
 static void deleting_conversation(PurpleConversation *conv, gpointer data) {
-    if (g_list_find(standins, purple_conversation_get_account(conv)) != NULL) {
-        g_idle_add(destroy_unused_standins, NULL);
+    if (destroy_source == 0 && g_list_find(standins, purple_conversation_get_account(conv)) != NULL) {
+        destroy_source = g_idle_add(destroy_unused_standins, NULL);
     }
 }
 
@@ -187,5 +190,10 @@ void gowhatsapp_account_removal_uninit(void) {
     if (connect_source) {
         g_source_remove(connect_source);
         connect_source = 0;
+    }
+    // at quit, after purple's accounts are gone: the stand-ins left as they are
+    if (destroy_source) {
+        g_source_remove(destroy_source);
+        destroy_source = 0;
     }
 }
