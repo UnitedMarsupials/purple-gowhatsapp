@@ -47,3 +47,19 @@ func TestScaledPicture(t *testing.T) {
 		t.Error("not a picture, yet something came back")
 	}
 }
+
+func TestInfoLines(t *testing.T) {
+	var info info_lines
+	info.text("Address", "Floor 1\nBuilding B\t<2>")
+	info.text("Empty", "")
+	info.add("Link", "<a href=\"x\">x</a>")
+	want := []string{"Address\tFloor 1<br>Building B &lt;2&gt;", "Link\t<a href=\"x\">x</a>"}
+	if len(info.lines) != len(want) {
+		t.Fatalf("got %q", info.lines)
+	}
+	for i := range want {
+		if info.lines[i] != want[i] {
+			t.Errorf("line %d: got %q, want %q", i, info.lines[i], want[i])
+		}
+	}
+}

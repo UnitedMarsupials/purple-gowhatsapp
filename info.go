@@ -34,9 +34,13 @@ type info_lines struct {
 	lines []string
 }
 
+// a line each: no tab nor newline in the label or the value, a newline in the value a line break
+var info_label_replacer = strings.NewReplacer("\t", " ", "\r", "", "\n", " ")
+var info_value_replacer = strings.NewReplacer("\t", " ", "\r", "", "\n", "<br>")
+
 func (info *info_lines) add(label string, value string) {
 	if value != "" {
-		info.lines = append(info.lines, strings.ReplaceAll(label, "\t", " ")+"\t"+strings.ReplaceAll(value, "\t", " "))
+		info.lines = append(info.lines, info_label_replacer.Replace(label)+"\t"+info_value_replacer.Replace(value))
 	}
 }
 
@@ -218,7 +222,7 @@ func (handler *Handler) group_info(jid types.JID) (info_lines, []byte) {
 		info.text("Named by", handler.info_name(group.NameSetBy))
 	}
 	if group.Topic != "" && !group.TopicDeleted {
-		info.add("Description", strings.ReplaceAll(html.EscapeString(group.Topic), "\n", "<br>"))
+		info.text("Description", group.Topic)
 		if !group.TopicSetBy.IsEmpty() {
 			info.text("Described by", handler.info_name(group.TopicSetBy))
 		}
