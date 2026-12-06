@@ -21,36 +21,65 @@ static char *account_name(PurpleAccount *account) {
 }
 
 /*
- * Kept open, told so: taken from the account, so that libpurple does not close them, and their
- * logs closed first, as a log keeps the account, which is freed. The notice is the last line of
- * their logs. Logging is not turned on again in them (Pidgin's menu would): a log with no account
- * makes libpurple's loggers crash.
+ * Kept open, told so. libpurple closes the conversations of an account deleted, and Pidgin's
+ * conversation window does not take one with no account (gray_stuff_out() checks its privacy):
+ * they are given a stand-in, an account of the same name, never added to purple's accounts, never
+ * connected, as an offline account's are. Their logs are closed first, as a log keeps the account,
+ * which is freed; the notice is the last line of their old logs. A stand-in is destroyed with the
+ * last of its conversations.
  */
-#define KEPT_KEY "gowhatsapp-account-removed"
+static GList *standins = NULL;
 
-static void conversation_updated(PurpleConversation *conv, PurpleConvUpdateType type, gpointer data) {
-    if (type == PURPLE_CONV_UPDATE_LOGGING && purple_conversation_get_data(conv, KEPT_KEY) != NULL && purple_conversation_is_logging(conv)) {
-        purple_conversation_set_logging(conv, FALSE);
-    }
+static PurpleAccount *new_standin(PurpleAccount *account) {
+    // not found among purple's accounts, which the deleted one has left: made anew
+    PurpleAccount *standin = purple_account_new(purple_account_get_username(account), purple_account_get_protocol_id(account));
+    purple_account_set_alias(standin, purple_account_get_alias(account));
+    standins = g_list_prepend(standins, standin);
+    return standin;
 }
 
 static void keep_conversations(PurpleAccount *account, const char *name) {
     char *escaped = g_markup_escape_text(name, -1);
     char *notice = g_strdup_printf("Your account %s was removed from Pidgin and logged out of WhatsApp: no more messages come here. This conversation stays open until you close it.", escaped);
+    PurpleAccount *standin = NULL;
     for (GList *c = purple_get_conversations(); c != NULL; c = c->next) {
         PurpleConversation *conv = c->data;
         if (purple_conversation_get_account(conv) != account) {
             continue;
         }
         purple_conversation_write(conv, NULL, notice, PURPLE_MESSAGE_SYSTEM | PURPLE_MESSAGE_NO_LINKIFY, time(NULL));
-        purple_conversation_set_logging(conv, FALSE);
         g_list_free_full(conv->logs, (GDestroyNotify)purple_log_free);
         conv->logs = NULL;
-        purple_conversation_set_data(conv, KEPT_KEY, GINT_TO_POINTER(TRUE));
-        purple_conversation_set_account(conv, NULL);
+        if (standin == NULL) {
+            standin = new_standin(account);
+        }
+        purple_conversation_set_account(conv, standin);
     }
     g_free(notice);
     g_free(escaped);
+}
+
+static gboolean destroy_unused_standins(gpointer data) {
+    for (GList *s = standins; s != NULL;) {
+        GList *next = s->next;
+        gboolean used = FALSE;
+        for (GList *c = purple_get_conversations(); c != NULL && !used; c = c->next) {
+            used = purple_conversation_get_account(c->data) == s->data;
+        }
+        if (!used) {
+            purple_account_destroy(s->data);
+            standins = g_list_delete_link(standins, s);
+        }
+        s = next;
+    }
+    return G_SOURCE_REMOVE;
+}
+
+// a stand-in's conversation closed: the stand-in destroyed once that conversation is gone
+static void deleting_conversation(PurpleConversation *conv, gpointer data) {
+    if (g_list_find(standins, purple_conversation_get_account(conv)) != NULL) {
+        g_idle_add(destroy_unused_standins, NULL);
+    }
 }
 
 static void show_done(const char *title, char *text) {
@@ -144,7 +173,7 @@ static guint connect_source = 0;
 static gboolean connect_signals(gpointer plugin) {
     connect_source = 0;
     purple_signal_connect(purple_accounts_get_handle(), "account-removed", plugin, PURPLE_CALLBACK(account_removed), NULL);
-    purple_signal_connect(purple_conversations_get_handle(), "conversation-updated", plugin, PURPLE_CALLBACK(conversation_updated), NULL);
+    purple_signal_connect(purple_conversations_get_handle(), "deleting-conversation", plugin, PURPLE_CALLBACK(deleting_conversation), NULL);
     return G_SOURCE_REMOVE;
 }
 
