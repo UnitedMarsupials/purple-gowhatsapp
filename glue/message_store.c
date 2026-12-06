@@ -52,9 +52,10 @@ void gowhatsapp_store_logged_conv(PurpleConversation *conv, const char *id, gboo
 
 /*
  * Done to a chat on another device (the phone): a message deleted for us is taken out of the
- * conversation; a chat cleared is emptied, a chat deleted closed too. Each with a notice in the
- * log, which the log's own lines are never taken out of: a cleared chat's notice is marked, so
- * that the conversation is filled from the logs after it only (see take_older).
+ * conversation; a chat cleared or deleted is emptied, but left open: its logs are still here. Each
+ * with a notice in the log, which the log's own lines are never taken out of: a cleared chat's
+ * notice is marked, so that the conversation is filled from the logs after it only (see
+ * take_older).
  */
 void gowhatsapp_chat_action(gowhatsapp_message_t *gwamsg) {
     PurpleAccount *account = gwamsg->account;
@@ -85,9 +86,6 @@ void gowhatsapp_chat_action(gowhatsapp_message_t *gwamsg) {
             // not logged, it would not stop the older logs being shown again: emptied, then said
             gowhatsapp_pidgin_history_cleared(conv);
             purple_conversation_write(conv, NULL, marked, PURPLE_MESSAGE_SYSTEM, time(NULL));
-        }
-        if (deleted) {
-            purple_conversation_destroy(conv);
         }
     } else {
         // in a log of its own, where the chat's logs are
