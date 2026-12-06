@@ -222,6 +222,12 @@ Send the test group a message from Pidgin, right-click it, and pick "Delete Mess
 
 ## History
 
+Before these: the conversations logged, as HTML (Preferences, Logging: "HTML", conversations
+logged), as only those logs are read back; the account's "Number of messages to cache" above zero
+(say 100), so that a message shown can be reacted to, edited and deleted; and the test group with
+well over 100 lines logged (send or receive them, or keep its logs from earlier tests), so that H2
+and H3 reach past one page and past the window.
+
 ### H1. A conversation opened
 
 Close the test group's conversation, or restart Pidgin, and have a message come to it (or open it
