@@ -2188,28 +2188,8 @@ static void conversation_media_menu(PurpleConversation *conv, GList **menu, gpoi
     }
 }
 
-/*
- * An account deleted: its windows closed, as they keep it; its conversations left open, their logs
- * still there, and told so (libpurple leaves them with no account).
- */
+// an account's windows closed as it is deleted, as they keep it
 static void account_destroying(PurpleAccount *account, gpointer data) {
-    if (purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID)) {
-        // named, so as not to be taken for another's, or the WhatsApp account itself deleted
-        const char *username = purple_account_get_username(account);
-        const char *alias = purple_account_get_alias(account);
-        char *name = alias != NULL && *alias != '\0' && !purple_strequal(alias, username) ? g_strdup_printf("%s (%s)", alias, username) : g_strdup(username);
-        char *escaped = g_markup_escape_text(name, -1);
-        char *notice = g_strdup_printf("Your account %s was removed from Pidgin (not from WhatsApp): no more messages come here. The conversation's logs are kept.", escaped);
-        for (GList *c = purple_get_conversations(); c != NULL; c = c->next) {
-            PurpleConversation *conv = c->data;
-            if (purple_conversation_get_account(conv) == account) {
-                purple_conversation_write(conv, NULL, notice, PURPLE_MESSAGE_SYSTEM, time(NULL));
-            }
-        }
-        g_free(notice);
-        g_free(escaped);
-        g_free(name);
-    }
     if (info_windows == NULL) {
         return;
     }
