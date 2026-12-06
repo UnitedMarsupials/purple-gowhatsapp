@@ -1,0 +1,47 @@
+# This fork's own (not for upstream, as .coderabbit.yaml): every pull request's Go code vetted and
+# tested with the race detector, as the plug-in shares state between whatsmeow's goroutines and
+# purple's main loop. Run from the default branch (pull_request_target), so that the feature
+# branches carry no workflow of their own; the pull request's head is checked out. No secrets are
+# used, and the token can only read.
+name: Race
+on:
+  pull_request_target:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  race:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install libpurple's headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpurple-dev libglib2.0-dev pkg-config
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      # Go 1.26, as the plug-in is built with; no toolchain fetched for go.mod's newer "go" line
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+
+      - name: go vet, go test -race
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          work=$RUNNER_TEMP/race
+          mkdir -p $work
+          # the C part's entry points the Go code calls, stubbed: the tests do not reach purple
+          printf '%s\n' \
+            'int process_message_bridge(void *data) { return 0; }' \
+            'const char *gowhatsapp_blist_get_alias(void *account, const char *who) { return 0; }' \
+            > $work/stub.c
+          cc -shared -fPIC -o $work/libgwstub.so $work/stub.c
+          sed -e 's/^go 1\.2[7-9].*/go 1.26.0/' -e '/^toolchain /d' go.mod > $work/go.mod
+          cp go.sum $work/go.sum
+          export CGO_CFLAGS="$(pkg-config --cflags purple glib-2.0) -I$PWD -I$PWD/glue"
+          export CGO_LDFLAGS="$(pkg-config --libs purple glib-2.0) -L$work -Wl,-rpath,$work -lgwstub -Wl,--unresolved-symbols=ignore-all"
+          go vet -mod=mod -modfile=$work/go.mod ./...
+          go test -race -mod=mod -modfile=$work/go.mod ./...
