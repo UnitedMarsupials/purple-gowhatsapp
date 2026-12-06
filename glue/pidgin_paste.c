@@ -58,7 +58,9 @@ static gulong paste_hook = 0, drop_hook = 0, backspace_hook = 0;
 static char *picture_directory = NULL; // pictures of the clipboard's, saved to be sent
 
 static gboolean is_ours(PurpleConversation *conv) {
-    return conv != NULL && purple_strequal(purple_account_get_protocol_id(purple_conversation_get_account(conv)), GOWHATSAPP_PRPL_ID);
+    // a deleted account's conversations stay open, with no account
+    PurpleAccount *account = conv != NULL ? purple_conversation_get_account(conv) : NULL;
+    return account != NULL && purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID);
 }
 
 // The conversation whose input field the widget is
