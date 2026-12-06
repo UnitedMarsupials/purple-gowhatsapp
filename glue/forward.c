@@ -481,13 +481,23 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
     PurpleRequestFieldGroup *group = purple_request_field_group_new(NULL);
     PurpleRequestField *field = purple_request_field_list_new("to", "To");
     purple_request_field_list_set_multi_select(field, TRUE);
+    // libpurple tells the items by their strings: each made unique
+    GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     for (guint i = 0; i < list->len; i++) {
         destination *to = g_ptr_array_index(list, i);
         // one line each: the members after the label
         char *label = to->details != NULL ? g_strdup_printf("%s: %s", to->label, to->details) : g_strdup(to->label);
+        for (int n = 2; g_hash_table_contains(seen, label); n++) {
+            char *numbered = g_strdup_printf("%s (%d)", to->label, n);
+            char *full = to->details != NULL ? g_strdup_printf("%s: %s", numbered, to->details) : g_strdup(numbered);
+            g_free(numbered);
+            g_free(label);
+            label = full;
+        }
         purple_request_field_list_add(field, label, to);
-        g_free(label);
+        g_hash_table_add(seen, label);
     }
+    g_hash_table_destroy(seen);
     purple_request_field_group_add_field(group, field);
     purple_request_fields_add_group(fields, group);
     purple_request_fields(purple_connections_get_handle(), "Forward the message", "To whom, or to which chats?",
