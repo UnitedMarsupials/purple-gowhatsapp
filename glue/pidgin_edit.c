@@ -664,8 +664,10 @@ static char *find_message_at(GtkTextBuffer *buffer, const GtkTextIter *where) {
         GSList *marks = p_gtk_text_iter_get_marks(&iter);
         for (GSList *mark = marks; mark != NULL; mark = mark->next) {
             const char *name = p_gtk_text_mark_get_name(mark->data);
-            if (name != NULL && g_str_has_prefix(name, MARK_START)) {
-                const char *id = name + strlen(MARK_START);
+            // its first part's start too: a picture's, before its caption, where MARK_START is
+            gboolean first = name != NULL && g_str_has_prefix(name, MARK_FIRST);
+            if (name != NULL && (first || g_str_has_prefix(name, MARK_START))) {
+                const char *id = name + strlen(first ? MARK_FIRST : MARK_START);
                 GtkTextMark *end_mark = get_mark(buffer, MARK_END, id);
                 GtkTextIter end;
                 if (end_mark != NULL) {
