@@ -315,15 +315,25 @@ func (handler *Handler) forwarded_file(directory string, file whatsmeow.Download
 	sub := filepath.Join(directory, sha256_hex)
 	path := filepath.Join(sub, name)
 	if !forwarded_file_matches(path, sha256_hex, length) {
-		// downloaded beside, and put in place only once whole
+		// downloaded beside, and put in place only once whole: a file of its own for each download,
+		// as two forwards of one file may fetch it at once
 		os.MkdirAll(sub, 0o700)
-		partial := path + ".part"
+		temporary, err := os.CreateTemp(sub, name+".*.part")
+		if err != nil {
+			return "", err
+		}
+		partial := temporary.Name()
+		temporary.Close()
 		if err := handler.download_attachment(partial, file); err != nil {
 			os.Remove(partial)
 			return "", err
 		}
 		if err := os.Rename(partial, path); err != nil {
 			os.Remove(partial)
+			// the other download put it in place meanwhile
+			if forwarded_file_matches(path, sha256_hex, length) {
+				return path, nil
+			}
 			return "", err
 		}
 		note_downloaded(sha256_hex, length, path)
@@ -428,8 +438,10 @@ func (handler *Handler) learn_groups() {
 	}
 	group_kinds_mutex.Lock()
 	defer group_kinds_mutex.Unlock()
+	// those of the account's earlier connections, now replaced: not looked up in handlers, which
+	// purple's main loop writes as accounts log in and out, while this runs in the background
 	for handler_of := range group_kinds {
-		if handlers[handler_of.account] != handler_of {
+		if handler_of != handler && handler_of.account == handler.account {
 			delete(group_kinds, handler_of)
 			delete(group_members, handler_of)
 		}
