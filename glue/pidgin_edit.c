@@ -1922,6 +1922,30 @@ static int line_kinds(const char *html) {
             kinds |= 1 << INFO_FILES;
         }
     }
+    // as upstream logs them, without the media links: a picture shown inline, a file's link
+    if (strstr(html, "<img ") != NULL || strstr(html, "<IMG ") != NULL) {
+        kinds |= 1 << INFO_MEDIA;
+    }
+    for (const char *link = strstr(html, "href=\"file:"); link != NULL; link = strstr(link + 1, "href=\"file:")) {
+        const char *end = strchr(link + 6, '"');
+        const char *dot = NULL;
+        for (const char *c = link + 6; end != NULL && c < end; c++) {
+            if (*c == '.') {
+                dot = c + 1;
+            }
+        }
+        char *extension = dot != NULL ? g_ascii_strdown(dot, end - dot) : g_strdup("");
+        static const char *const pictured[] = {"jpg", "jpeg", "png", "gif", "webp", "heic", "mp4", "webm", "mov", "3gp", "mkv", NULL};
+        static const char *const heard[] = {"ogg", "oga", "opus", "m4a", "mp3", "aac", "wav", "flac", NULL};
+        if (g_strv_contains(pictured, extension)) {
+            kinds |= 1 << INFO_MEDIA;
+        } else if (g_strv_contains(heard, extension)) {
+            kinds |= 1 << INFO_AUDIO;
+        } else {
+            kinds |= 1 << INFO_FILES;
+        }
+        g_free(extension);
+    }
     if (strstr(html, "href=\"http://") != NULL || strstr(html, "href=\"https://") != NULL) {
         kinds |= 1 << INFO_LINKS;
     }
@@ -1934,10 +1958,17 @@ static void fill_info_tab(info_window *window, int tab) {
     }
     window->filled[tab] = TRUE;
     GtkIMHtml *imhtml = (GtkIMHtml *)window->texts[tab];
+    if (tab == INFO_ABOUT && !purple_account_is_connected(window->account)) {
+        // no answer would come: said here, and asked again when chosen once connected
+        window->filled[tab] = FALSE;
+        p_gtk_imhtml_delete(imhtml, NULL, NULL);
+        p_gtk_imhtml_append_text_with_images(imhtml, "<i>The account is not connected: chosen again once it is, this asks WhatsApp.</i>", GTK_IMHTML_NO_SCROLL, NULL);
+        return;
+    }
     if (tab == INFO_ABOUT) {
         // the answer comes later, see gowhatsapp_pidgin_info_answer
         p_gtk_imhtml_delete(imhtml, NULL, NULL);
-        p_gtk_imhtml_append_text_with_images(imhtml, "<i>Asking WhatsApp\xe2\x80\xa6</i>", 0, NULL);
+        p_gtk_imhtml_append_text_with_images(imhtml, "<i>Asking WhatsApp\xe2\x80\xa6</i>", GTK_IMHTML_NO_SCROLL, NULL);
         gowhatsapp_go_get_info(window->account, window->name);
         return;
     }
@@ -1955,7 +1986,9 @@ static void fill_info_tab(info_window *window, int tab) {
     GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
     guint found = 0;
     // the newest log first, its newest line first
-    for (guint p = paths->len; p > 0 && found < INFO_LINES_MAX; p--) {
+    // one more than shown looked for, to tell whether there are more
+    gboolean more = FALSE;
+    for (guint p = paths->len; p > 0 && !more; p--) {
         const char *path = g_ptr_array_index(paths, p - 1);
         GPtrArray *lines = read_log(path);
         if (lines == NULL) {
@@ -1966,9 +1999,11 @@ static void fill_info_tab(info_window *window, int tab) {
         if (strlen(base) > 10) {
             base[10] = '\0'; // the date the log's name starts with
         }
-        for (guint i = lines->len; i > 0 && found < INFO_LINES_MAX; i--) {
+        for (guint i = lines->len; i > 0 && !more; i--) {
             const char *line = g_ptr_array_index(lines, i - 1);
-            if (line_kinds(line) & (1 << tab)) {
+            if ((line_kinds(line) & (1 << tab)) && found == INFO_LINES_MAX) {
+                more = TRUE;
+            } else if (line_kinds(line) & (1 << tab)) {
                 char *shown = load_logged_images(line, directory, image_ids);
                 g_string_append_printf(html, "%s<font size=\"2\">%s</font> %s", found > 0 ? "<br>" : "", base, shown);
                 g_free(shown);
@@ -1982,11 +2017,12 @@ static void fill_info_tab(info_window *window, int tab) {
     g_ptr_array_free(paths, TRUE);
     if (found == 0) {
         g_string_append(html, "<i>Nothing of this kind in the logs of this conversation.</i>");
-    } else if (found == INFO_LINES_MAX) {
+    } else if (more) {
         g_string_append_printf(html, "<br><i>The newest %d only; the logs have more.</i>", INFO_LINES_MAX);
     }
     p_gtk_imhtml_delete(imhtml, NULL, NULL);
-    p_gtk_imhtml_append_text_with_images(imhtml, html->str, 0, NULL);
+    // at its top, the newest: not scrolled to the end, as GtkIMHtml does an empty one written to
+    p_gtk_imhtml_append_text_with_images(imhtml, html->str, GTK_IMHTML_NO_SCROLL, NULL);
     g_string_free(html, TRUE);
     // GtkIMHtml holds its own references by now
     for (guint i = 0; i < image_ids->len; i++) {
@@ -2114,7 +2150,7 @@ gboolean gowhatsapp_pidgin_info_answer(PurpleAccount *account, const char *name,
     }
     GtkIMHtml *imhtml = (GtkIMHtml *)window->texts[INFO_ABOUT];
     p_gtk_imhtml_delete(imhtml, NULL, NULL);
-    p_gtk_imhtml_append_text_with_images(imhtml, html, 0, NULL);
+    p_gtk_imhtml_append_text_with_images(imhtml, html, GTK_IMHTML_NO_SCROLL, NULL);
     return TRUE;
 }
 
@@ -2148,6 +2184,22 @@ static void conversation_media_menu(PurpleConversation *conv, GList **menu, gpoi
     if (purple_strequal(purple_account_get_protocol_id(purple_conversation_get_account(conv)), GOWHATSAPP_PRPL_ID)) {
         *menu = g_list_append(*menu, purple_menu_action_new("Media, Files and Links...", PURPLE_CALLBACK(conversation_media_chosen), NULL, NULL));
     }
+}
+
+// an account's windows closed as it is deleted, as they keep it
+static void account_destroying(PurpleAccount *account, gpointer data) {
+    if (info_windows == NULL) {
+        return;
+    }
+    GList *windows = g_hash_table_get_values(info_windows);
+    for (GList *w = windows; w != NULL; w = w->next) {
+        info_window *window = w->data;
+        if (window->account == account) {
+            // its handler takes it out of the table and frees it
+            p_gtk_widget_destroy(window->window);
+        }
+    }
+    g_list_free(windows);
 }
 
 static void close_info_windows(void) {
@@ -2186,7 +2238,9 @@ static gboolean connect_signals(gpointer plugin) {
     purple_signal_connect(purple_conversations_get_handle(), "conversation-created", plugin, PURPLE_CALLBACK(conversation_created), NULL);
     if (info_windows_available) {
         purple_signal_connect(purple_blist_get_handle(), "blist-node-extended-menu", plugin, PURPLE_CALLBACK(blist_media_menu), NULL);
-        purple_signal_connect(p_pidgin_conversations_get_handle(), "conversation-extended-menu", plugin, PURPLE_CALLBACK(conversation_media_menu), NULL);
+        // libpurple's, as it emits it (purple_conversation_get_extended_menu), not Pidgin's
+        purple_signal_connect(purple_conversations_get_handle(), "conversation-extended-menu", plugin, PURPLE_CALLBACK(conversation_media_menu), NULL);
+        purple_signal_connect(purple_accounts_get_handle(), "account-destroying", plugin, PURPLE_CALLBACK(account_destroying), NULL);
     }
     popup_signal = g_signal_lookup("populate-popup", p_gtk_text_view_get_type());
     popup_hook = popup_signal ? g_signal_add_emission_hook(popup_signal, 0, populating_popup, NULL, NULL) : 0;
