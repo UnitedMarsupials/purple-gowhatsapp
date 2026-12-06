@@ -135,7 +135,28 @@ void gowhatsapp_account_logout_done(char *text) {
     g_idle_add(show_logout, text);
 }
 
-void gowhatsapp_account_removal_init(PurplePlugin *plugin) {
+static guint connect_source = 0;
+
+/*
+ * Connected once the core is up: a protocol plug-in is loaded before purple's accounts and
+ * conversations are, and connecting to their signals then fails.
+ */
+static gboolean connect_signals(gpointer plugin) {
+    connect_source = 0;
     purple_signal_connect(purple_accounts_get_handle(), "account-removed", plugin, PURPLE_CALLBACK(account_removed), NULL);
     purple_signal_connect(purple_conversations_get_handle(), "conversation-updated", plugin, PURPLE_CALLBACK(conversation_updated), NULL);
+    return G_SOURCE_REMOVE;
+}
+
+void gowhatsapp_account_removal_init(PurplePlugin *plugin) {
+    if (connect_source == 0) {
+        connect_source = g_idle_add(connect_signals, plugin);
+    }
+}
+
+void gowhatsapp_account_removal_uninit(void) {
+    if (connect_source) {
+        g_source_remove(connect_source);
+        connect_source = 0;
+    }
 }
