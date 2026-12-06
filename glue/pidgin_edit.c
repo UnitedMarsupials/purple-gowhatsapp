@@ -1717,14 +1717,26 @@ static gboolean load_later(gpointer data) {
  */
 static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv);
 
+// whether the newest log can be read back, the one a message just written is in
+static gboolean newest_log_readable(PurpleConversation *conv) {
+    GPtrArray *paths = list_logs(conv);
+    GPtrArray *lines = paths->len > 0 ? read_log(g_ptr_array_index(paths, paths->len - 1)) : NULL;
+    gboolean readable = lines != NULL;
+    if (lines != NULL) {
+        g_ptr_array_free(lines, TRUE);
+    }
+    g_ptr_array_free(paths, TRUE);
+    return readable;
+}
+
 static gboolean history_hides(PurpleConversation *conv, PurpleMessageFlags flags) {
     GtkIMHtml *imhtml;
     history_state *state = history_of(conv, &imhtml);
     if (state == NULL || !state->stops_short) {
         return FALSE;
     }
-    if (!purple_conversation_is_logging(conv) || !purple_strequal(purple_prefs_get_string("/purple/logging/format"), "html")) {
-        // not to be read back: shown as it comes
+    if (!purple_conversation_is_logging(conv) || !purple_strequal(purple_prefs_get_string("/purple/logging/format"), "html") || !newest_log_readable(conv)) {
+        // not to be read back (the newest log not to be read, say): shown as it comes, the view kept
         return FALSE;
     }
     // one sent from the phone leaves the tab where it is
