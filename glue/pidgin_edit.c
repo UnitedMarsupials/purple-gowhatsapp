@@ -2227,12 +2227,10 @@ static void list_resized(GtkWidget *scrolled, GtkAllocation *allocation, gpointe
  * word of the label starting with it, then the label having it, then its details (keywords) the
  * same way; what was typed first of all
  */
+// the character before at, not before the start of the text, is none of a word's
 static gboolean word_starts(const char *text, const char *at) {
-    if (at == text) {
-        return TRUE;
-    }
-    gunichar before = g_utf8_get_char(g_utf8_prev_char(at));
-    return !g_unichar_isalnum(before);
+    const char *before = at > text ? g_utf8_find_prev_char(text, at) : NULL;
+    return before == NULL || !g_unichar_isalnum(g_utf8_get_char(before));
 }
 
 static int list_rank(const char *searched, const char *needle) {
@@ -2248,6 +2246,11 @@ static int list_rank(const char *searched, const char *needle) {
     }
     for (const char *at = strstr(searched, needle); at != NULL && rank > 0; at = strstr(at + 1, needle)) {
         gboolean in_details = newline != NULL && at > newline;
+        if (!in_details && at < name) {
+            // in the emoji itself, before its name: as good as it gets
+            rank = 0;
+            break;
+        }
         const char *text = in_details ? newline + 1 : name;
         // a word of its own, a word's start, inside a word
         gboolean starts = at == text || word_starts(text, at);
