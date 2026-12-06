@@ -4,6 +4,8 @@
 
 #ifdef GOWHATSAPP_PIDGIN_UI
 #include <gmodule.h>
+#include <glib/gstdio.h>
+#include <unistd.h>
 // Pidgin 2 is built on GTK 2, whose headers use what GLib has deprecated since
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 #include <gtkconv.h>
@@ -149,7 +151,11 @@ static gboolean displaying_message(PurpleAccount *account, const char *who, char
         return FALSE;
     }
     if (writing_log_only || history_hides(conv, flags)) {
-        // in the log by now
+        // in the log by now; an echo hidden so is done with, as one shown is (see mark_displayed)
+        if (echo_pending) {
+            echo_pending = FALSE;
+            gowhatsapp_pidgin_writing_message(NULL);
+        }
         return TRUE;
     }
     // which message it is, for the log only
@@ -1459,8 +1465,13 @@ static void take_out(GtkIMHtml *imhtml, history_state *state, GtkTextIter *from,
     gboolean to_end = p_gtk_text_iter_compare(to, &end) >= 0;
     while (p_gtk_text_iter_compare(&iter, to) < 0 || (to_end && p_gtk_text_iter_compare(&iter, to) == 0)) {
         GSList *marks = p_gtk_text_iter_get_marks(&iter);
+        gboolean at_cut = p_gtk_text_iter_compare(&iter, from) == 0 && p_gtk_text_iter_get_offset(from) > 0;
         for (GSList *m = marks; m != NULL; m = m->next) {
             const char *name = p_gtk_text_mark_get_name(m->data);
+            // where the cut starts, the end of the message kept before it, and its reactions', are its own
+            if (at_cut && name != NULL && (g_str_has_prefix(name, MARK_END) || g_str_has_prefix(name, MARK_REACTIONS))) {
+                continue;
+            }
             if (line_mark_of(m->data) != NULL || m->data == state->live_mark || (name != NULL && g_str_has_prefix(name, "gowhatsapp-") && !g_str_has_prefix(name, EDIT_NOTICE))) {
                 g_ptr_array_add(gone, m->data);
             }
@@ -1491,6 +1502,12 @@ static void take_out(GtkIMHtml *imhtml, history_state *state, GtkTextIter *from,
 static gint window_lines(void) {
     gint lines = purple_prefs_exists(SCROLLBACK_PREF) ? purple_prefs_get_int(SCROLLBACK_PREF) : 0;
     return lines > 0 ? MAX(lines / 2, 2 * HISTORY_LINES) : 0;
+}
+
+// the window kept to, where what is taken out can be read back from the logs: none if not
+static gint trim_window(PurpleConversation *conv) {
+    gboolean replayable = purple_conversation_is_logging(conv) && purple_strequal(purple_prefs_get_string("/purple/logging/format"), "html");
+    return replayable ? window_lines() : 0;
 }
 
 /*
@@ -1617,6 +1634,8 @@ static history_state *history_of(PurpleConversation *conv, GtkIMHtml **imhtml) {
  * Scrolled to the top, the conversation gets the next older lines of its logs above, the view
  * kept where it was; the newest go, beyond its window
  */
+static gboolean load_later(gpointer data);
+
 static gboolean load_earlier(gpointer data) {
     PurpleConversation *conv = data;
     GtkIMHtml *imhtml;
@@ -1627,7 +1646,10 @@ static gboolean load_earlier(gpointer data) {
     state->idle = 0;
     GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
     if (adjustment != NULL && adjustment->value > adjustment->lower) {
-        // scrolled away from the top meanwhile
+        // scrolled away from the top meanwhile: to the end, stopping short, the later lines asked for instead
+        if (state->stops_short && adjustment->value + adjustment->page_size >= adjustment->upper) {
+            state->idle = g_idle_add(load_later, conv);
+        }
         return FALSE;
     }
     line_mark *first = first_line(state);
@@ -1652,7 +1674,7 @@ static gboolean load_earlier(gpointer data) {
             }
         }
         g_slist_free(at_top);
-        trim_end(imhtml, state, window_lines());
+        trim_end(imhtml, state, trim_window(conv));
         p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, kept, 0, TRUE, 0, 0);
         p_gtk_text_buffer_delete_mark(buffer, at);
         p_gtk_text_buffer_delete_mark(buffer, kept);
@@ -1684,7 +1706,7 @@ static void write_later(GtkIMHtml *imhtml, history_state *state, PurpleConversat
         p_gtk_text_buffer_get_end_iter(buffer, &end);
         state->live_mark = p_gtk_text_buffer_create_mark(buffer, NULL, &end, TRUE);
     }
-    trim_start(imhtml, state, window_lines(), FALSE);
+    trim_start(imhtml, state, trim_window(conv), FALSE);
     if (keep_view) {
         p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, seen, 0, TRUE, 0, 1.0);
     } else {
@@ -1719,12 +1741,9 @@ static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversat
 
 // whether the newest log can be read back, the one a message just written is in
 static gboolean newest_log_readable(PurpleConversation *conv) {
+    // whether it can be opened, not read through: this is asked of each message while behind
     GPtrArray *paths = list_logs(conv);
-    GPtrArray *lines = paths->len > 0 ? read_log(g_ptr_array_index(paths, paths->len - 1)) : NULL;
-    gboolean readable = lines != NULL;
-    if (lines != NULL) {
-        g_ptr_array_free(lines, TRUE);
-    }
+    gboolean readable = paths->len > 0 && g_access(g_ptr_array_index(paths, paths->len - 1), R_OK) == 0;
     g_ptr_array_free(paths, TRUE);
     return readable;
 }
@@ -1765,7 +1784,7 @@ static void history_shown(PurpleConversation *conv) {
     GtkIMHtml *imhtml;
     history_state *state = history_of(conv, &imhtml);
     if (state != NULL && !state->stops_short) {
-        trim_start(imhtml, state, window_lines(), TRUE);
+        trim_start(imhtml, state, trim_window(conv), TRUE);
     }
 }
 
