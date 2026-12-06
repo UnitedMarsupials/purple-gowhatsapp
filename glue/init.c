@@ -103,6 +103,7 @@ static gboolean
 libpurple2_plugin_unload(PurplePlugin *plugin)
 {
     purple_signals_disconnect_by_handle(plugin);
+    gowhatsapp_info_uninit();
     return TRUE;
 }
 

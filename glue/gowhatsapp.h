@@ -82,6 +82,7 @@ void gowhatsapp_chat_send_file(PurpleConnection *pc, int id, const char *filenam
 void gowhatsapp_get_info(PurpleConnection *pc, const char *who);
 void gowhatsapp_show_info(gowhatsapp_message_t *gwamsg);
 void gowhatsapp_info_init(PurplePlugin *plugin);
+void gowhatsapp_info_uninit(void);
 
 // presence
 void gowhatsapp_handle_presence(PurpleAccount *account, char *remoteJid, char available, time_t last_seen);

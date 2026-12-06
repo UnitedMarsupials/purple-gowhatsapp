@@ -88,6 +88,27 @@ static void extended_menu(PurpleBlistNode *node, GList **menu, gpointer data) {
     *menu = g_list_append(*menu, purple_menu_action_new("Get Info", PURPLE_CALLBACK(chat_get_info), NULL, NULL));
 }
 
-void gowhatsapp_info_init(PurplePlugin *plugin) {
+static guint connect_source = 0;
+
+/*
+ * Connected once the core is up: a protocol plug-in is loaded before purple's buddy list is, and
+ * connecting to its signals then fails.
+ */
+static gboolean connect_signals(gpointer plugin) {
+    connect_source = 0;
     purple_signal_connect(purple_blist_get_handle(), "blist-node-extended-menu", plugin, PURPLE_CALLBACK(extended_menu), NULL);
+    return G_SOURCE_REMOVE;
+}
+
+void gowhatsapp_info_init(PurplePlugin *plugin) {
+    if (connect_source == 0) {
+        connect_source = g_idle_add(connect_signals, plugin);
+    }
+}
+
+void gowhatsapp_info_uninit(void) {
+    if (connect_source) {
+        g_source_remove(connect_source);
+        connect_source = 0;
+    }
 }
