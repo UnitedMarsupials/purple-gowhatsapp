@@ -190,6 +190,32 @@ func (handler *Handler) split_at_placeholders(chat string, text string) []messag
 }
 
 /*
+ * A message with files pasted is shown by the plug-in, part by part, as each is sent, with the
+ * echo setting "internal" too: Pidgin's echo would show what was typed, placeholders and all, and
+ * with no message's ID. The sending, waited for with "internal", is then told to Pidgin as done
+ * without an echo (see gowhatsapp_go_send_message).
+ */
+var shown_parts = struct {
+	sync.Mutex
+	accounts map[*PurpleAccount]bool
+}{accounts: map[*PurpleAccount]bool{}}
+
+// whether the plug-in shows what it sends itself, as the echo setting says
+func (handler *Handler) shows_sent() bool {
+	setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
+	return setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) || setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_INTERNAL)
+}
+
+// whether the message just sent was shown part by part, so that Pidgin's echo is not wanted
+func took_echo(account *PurpleAccount) bool {
+	shown_parts.Lock()
+	defer shown_parts.Unlock()
+	shown := shown_parts.accounts[account]
+	delete(shown_parts.accounts, account)
+	return shown
+}
+
+/*
  * Sends a message with files pasted into it: its text before the first, if any, then each file
  * with the text after it as its caption. Returns true if all went.
  */
@@ -221,8 +247,7 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
 			return fail(fmt.Sprintf("%s: %v", part.name, err))
 		}
 		// this device gets no echo of what it sends: told as the file's name, with the caption
-		setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
-		if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) {
+		if handler.shows_sent() {
 			shown := "<i>" + html_escape(part.name) + "</i>"
 			if part.text != "" {
 				shown += "<br>" + escape_text(part.text)
@@ -231,12 +256,18 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
 			purple_display_text_message(handler.account, chat, isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, response.Timestamp, shown, &id)
 		}
 	}
+	// all sent and shown: with "internal", the sending waited for is told to Pidgin without an echo
+	if purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_INTERNAL) {
+		shown_parts.Lock()
+		shown_parts.accounts[handler.account] = true
+		shown_parts.Unlock()
+	}
 	return true
 }
 
 /*
  * Text sent as it is, without a look for commands or placeholders in it: the part of a message
- * before its first file. Shown as sent, as other text, with the echo setting "on success".
+ * before its first file. Shown as sent, as the files after it are.
  */
 func (handler *Handler) send_literal_text(recipient types.JID, isGroup bool, text string) bool {
 	msg := &waE2E.Message{Conversation: &text}
@@ -248,8 +279,7 @@ func (handler *Handler) send_literal_text(recipient types.JID, isGroup bool, tex
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, html_escape(fmt.Sprintf("Error sending message: %v", err)))
 		return false
 	}
-	setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
-	if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) {
+	if handler.shows_sent() {
 		id := response.ID
 		purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, response.Timestamp, escape_text(text), &id)
 	}
