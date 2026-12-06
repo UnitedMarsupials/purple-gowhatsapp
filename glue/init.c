@@ -104,6 +104,7 @@ static gboolean
 libpurple2_plugin_load(PurplePlugin *plugin)
 {
     gowhatsapp_media_init(plugin);
+    gowhatsapp_account_removal_init(plugin);
     return TRUE;
 }
 
@@ -112,6 +113,7 @@ libpurple2_plugin_unload(PurplePlugin *plugin)
 {
     purple_signals_disconnect_by_handle(plugin);
     gowhatsapp_media_uninit();
+    gowhatsapp_account_removal_uninit();
     return TRUE;
 }
 

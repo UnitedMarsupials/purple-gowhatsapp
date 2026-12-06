@@ -286,6 +286,29 @@ func (index *media_index) set_directory(purple_user_dir string, account *PurpleA
 	})
 }
 
+// set_paths sets where the index and the cache are, with no account logged in yet
+func (index *media_index) set_paths(purple_user_dir string) {
+	index.mutex.Lock()
+	defer index.mutex.Unlock()
+	if index.path == "" {
+		index.path = filepath.Join(purple_user_dir, "whatsmeow-media.index")
+		index.cache = filepath.Join(purple_user_dir, "whatsapp-media")
+	}
+}
+
+// path_of gives where the file with this hash was downloaded, "" if it was not, unchecked
+func (index *media_index) path_of(sha256_hex string) string {
+	index.mutex.Lock()
+	defer index.mutex.Unlock()
+	if index.path == "" {
+		return ""
+	}
+	if !index.loaded {
+		index.load()
+	}
+	return index.files[sha256_hex].path
+}
+
 // in_cache tells whether a path is in the plug-in's own directory
 func (index *media_index) in_cache(path string) bool {
 	relative, err := filepath.Rel(index.cache, filepath.Clean(path))
