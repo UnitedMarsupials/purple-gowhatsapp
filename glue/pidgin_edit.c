@@ -147,9 +147,27 @@ void gowhatsapp_pidgin_echo_message(const char *id) {
 static gboolean history_hides(PurpleConversation *conv, PurpleMessageFlags flags);
 static void history_shown(PurpleConversation *conv);
 
+/*
+ * Emitted by libpurple before a message is logged, with its text: one of ours being written, an
+ * echo of what was sent among them, gets its ID as the comment after it, as display_message gives
+ * those received, so that its line can be found again in the log.
+ */
+static gboolean writing_message(PurpleAccount *account, const char *who, char **message, PurpleConversation *conv, PurpleMessageFlags flags) {
+    if (is_ours(conv) && writing_id != NULL && *message != NULL && strstr(*message, GOWHATSAPP_LOG_MARKER_START) == NULL) {
+        char *marked = g_strdup_printf("%s" GOWHATSAPP_LOG_MARKER_START "%s" GOWHATSAPP_LOG_MARKER_END, *message, writing_id);
+        g_free(*message);
+        *message = marked;
+    }
+    return FALSE;
+}
+
 static gboolean displaying_message(PurpleAccount *account, const char *who, char **message, PurpleConversation *conv, PurpleMessageFlags flags) {
     if (!is_ours(conv)) {
         return FALSE;
+    }
+    if (writing_id != NULL && !writing_log_only) {
+        // in the log by now: where its line ends, for the store of messages
+        gowhatsapp_store_logged_conv(conv, writing_id, FALSE);
     }
     if (writing_log_only || history_hides(conv, flags)) {
         // in the log by now; an echo hidden so is done with, as one shown is (see mark_displayed)
@@ -1286,16 +1304,24 @@ static GPtrArray *take_older(PurpleConversation *conv, const log_place *from, gu
             break;
         }
     }
-    for (; file >= 0 && taken->len < count; file--, end = G_MAXINT) {
+    gboolean cleared = FALSE;
+    for (; file >= 0 && taken->len < count && !cleared; file--, end = G_MAXINT) {
         const char *path = g_ptr_array_index(paths, file);
         GPtrArray *logged = read_log(path);
         if (logged == NULL) {
             break;
         }
+        // taken from a cleared chat's notice, the first line shown: nothing before it
+        if (end != G_MAXINT && end < (gint)logged->len && strstr(g_ptr_array_index(logged, end), GOWHATSAPP_CLEARED_MARKER) != NULL) {
+            g_ptr_array_free(logged, TRUE);
+            break;
+        }
         gint line = MIN(end, (gint)logged->len);
-        while (line > 0 && taken->len < count) {
+        while (line > 0 && taken->len < count && !cleared) {
             line--;
             take(taken, logged, path, line);
+            // cleared on another device: what came before is not shown again
+            cleared = strstr(g_ptr_array_index(logged, line), GOWHATSAPP_CLEARED_MARKER) != NULL;
         }
         g_ptr_array_free(logged, TRUE);
     }
@@ -1351,7 +1377,7 @@ static GPtrArray *take_newer(PurpleConversation *conv, const log_place *from, gu
  * place in the logs marked where it starts
  */
 // Returns the ID of the message written, if it got its marks here, for its reactions; the caller frees it
-static char *write_logged_line(GtkIMHtml *imhtml, history_state *state, const taken_line *line, GtkTextMark *at, const char *before, const char *after, GArray *image_ids) {
+static char *write_logged_line(PurpleConversation *conv, GtkIMHtml *imhtml, history_state *state, const taken_line *line, GtkTextMark *at, const char *before, const char *after, GArray *image_ids, GHashTable *edited) {
     GtkTextBuffer *buffer = imhtml->text_buffer;
     char *html = load_logged_images(line->html, line->directory, image_ids);
     char *id = NULL;
@@ -1360,6 +1386,30 @@ static char *write_logged_line(GtkIMHtml *imhtml, history_state *state, const ta
     if (marker_end != NULL) {
         id = g_strndup(marker + strlen(GOWHATSAPP_LOG_MARKER_START), marker_end - marker - strlen(GOWHATSAPP_LOG_MARKER_START));
         memmove(marker, marker_end + strlen(GOWHATSAPP_LOG_MARKER_END), strlen(marker_end + strlen(GOWHATSAPP_LOG_MARKER_END)) + 1);
+    }
+    /*
+     * An edit's notice, with the new text (see edit.c): the edit made again where the message is,
+     * if shown, the notice then saying only that it was edited, as it did when the edit came;
+     * else the notice has the new text. Its marks are for the log only.
+     */
+    char *text = strstr(html, GOWHATSAPP_TEXT_MARKER);
+    char *edit = text != NULL ? strstr(text, GOWHATSAPP_EDIT_MARKER_START) : NULL;
+    char *edit_end = edit != NULL ? strstr(edit, GOWHATSAPP_LOG_MARKER_END) : NULL;
+    if (edit_end != NULL) {
+        char *edited_id = g_strndup(edit + strlen(GOWHATSAPP_EDIT_MARKER_START), edit_end - edit - strlen(GOWHATSAPP_EDIT_MARKER_START));
+        char *new_text = g_strndup(text + strlen(GOWHATSAPP_TEXT_MARKER), edit - text - strlen(GOWHATSAPP_TEXT_MARKER));
+        char *rest = edit_end + strlen(GOWHATSAPP_LOG_MARKER_END);
+        if (gowhatsapp_pidgin_write_edit(conv, edited_id, new_text)) {
+            g_hash_table_insert(edited, g_strdup(edited_id), GINT_TO_POINTER(TRUE)); // g_hash_table_add: GLib 2.32
+            // from the ": " before the new text
+            char *from = text - html >= 2 && g_str_has_prefix(text - 2, ": ") ? text - 2 : text;
+            memmove(from, rest, strlen(rest) + 1);
+        } else {
+            memmove(edit, rest, strlen(rest) + 1);
+            memmove(text, text + strlen(GOWHATSAPP_TEXT_MARKER), strlen(text + strlen(GOWHATSAPP_TEXT_MARKER)) + 1);
+        }
+        g_free(new_text);
+        g_free(edited_id);
     }
     if (before != NULL) {
         insert_at(imhtml, at, before);
@@ -1404,18 +1454,51 @@ static char *write_logged_line(GtkIMHtml *imhtml, history_state *state, const ta
 static void write_lines(PurpleConversation *conv, GtkIMHtml *imhtml, history_state *state, GPtrArray *lines, gboolean newest_first_order, GtkTextMark *at, gboolean break_before_first, gboolean break_after_last) {
     GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
     GPtrArray *ids = g_ptr_array_new_with_free_func(g_free);
+    GHashTable *edited = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     for (guint n = 0; n < lines->len; n++) {
         guint i = newest_first_order ? lines->len - 1 - n : n;
         gboolean first = n == 0;
         gboolean last = n == lines->len - 1;
-        char *id = write_logged_line(imhtml, state, g_ptr_array_index(lines, i), at, !first || break_before_first ? "<br>" : NULL, last && break_after_last ? "<br>" : NULL, image_ids);
+        char *id = write_logged_line(conv, imhtml, state, g_ptr_array_index(lines, i), at, !first || break_before_first ? "<br>" : NULL, last && break_after_last ? "<br>" : NULL, image_ids, edited);
         if (id != NULL) {
             g_ptr_array_add(ids, id);
         }
     }
+    /*
+     * The messages edited since, whose edit's notice was not among these lines (it is newer, and
+     * was written already, the message not yet): the edit made where the message is, as the store
+     * of messages has it
+     */
+    for (guint i = 0; i < ids->len; i++) {
+        if (g_hash_table_lookup_extended(edited, g_ptr_array_index(ids, i), NULL, NULL)) {
+            continue;
+        }
+        char *text = gowhatsapp_go_edited_text(purple_conversation_get_account(conv), g_ptr_array_index(ids, i));
+        if (text != NULL) {
+            gowhatsapp_pidgin_write_edit(conv, g_ptr_array_index(ids, i), text);
+            g_free(text);
+        }
+    }
+    g_hash_table_destroy(edited);
+    /*
+     * The messages deleted since they were logged, as the store of messages has them: struck out
+     * or taken out, as when the deletion came (the log has only a notice of it)
+     */
+    PurpleAccount *account = purple_conversation_get_account(conv);
+    for (guint i = 0; i < ids->len; i++) {
+        int deleted = gowhatsapp_go_message_deleted(account, g_ptr_array_index(ids, i));
+        if (deleted != 0) {
+            gboolean keep = deleted == 1 && purple_account_get_bool(account, GOWHATSAPP_KEEP_DELETED_MESSAGES_OPTION, TRUE);
+            gowhatsapp_pidgin_delete_message(conv, g_ptr_array_index(ids, i), keep);
+            if (!keep) {
+                // gone, with nothing to put reactions under
+                g_ptr_array_remove_index(ids, i--);
+            }
+        }
+    }
     // the reactions the plug-in keeps, under the messages they are to: the logs have none
     for (guint i = 0; i < ids->len; i++) {
-        char *reactions = gowhatsapp_go_reactions_text(purple_conversation_get_account(conv), g_ptr_array_index(ids, i));
+        char *reactions = gowhatsapp_go_reactions_text(account, g_ptr_array_index(ids, i));
         if (reactions != NULL) {
             place_reactions(conv, imhtml, g_ptr_array_index(ids, i), reactions);
             g_free(reactions);
@@ -1874,6 +1957,32 @@ static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversat
     g_ptr_array_free(lines, TRUE);
 }
 
+/*
+ * The conversation emptied, as a chat cleared on another device: filled anew from the logs, which
+ * by now end with the notice of it, marked, and so give that only.
+ */
+void gowhatsapp_pidgin_history_cleared(PurpleConversation *conv) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    if (imhtml == NULL) {
+        return;
+    }
+    // the earlier state's marks of lines taken out of the buffer first, as the state they point to goes
+    history_state *old = g_object_get_data(G_OBJECT(imhtml), HISTORY_KEY);
+    while (old != NULL && old->lines->len > 0) {
+        delete_line_mark(old, g_ptr_array_index(old->lines, old->lines->len - 1));
+    }
+    p_gtk_imhtml_delete(imhtml, NULL, NULL);
+    history_state *state = g_new0(history_state, 1);
+    state->buffer = imhtml->text_buffer;
+    state->lines = g_ptr_array_new_with_free_func(line_mark_free);
+    // logged, the notice is the logs' last line, after which they are taken; not, it is left empty
+    if (purple_conversation_is_logging(conv)) {
+        fill_newest(imhtml, state, conv);
+    }
+    // the earlier state goes with it
+    g_object_set_data_full(G_OBJECT(imhtml), HISTORY_KEY, state, history_state_free);
+}
+
 static void fill_history(PurpleConversation *conv) {
     GtkIMHtml *imhtml = get_imhtml(conv);
     if (imhtml == NULL) {
@@ -1907,6 +2016,8 @@ static void conversation_created(PurpleConversation *conv, gpointer data) {
 static gboolean connect_signals(gpointer plugin) {
     connect_source = 0;
     void *handle = p_pidgin_conversations_get_handle();
+    purple_signal_connect(purple_conversations_get_handle(), "writing-im-msg", plugin, PURPLE_CALLBACK(writing_message), NULL);
+    purple_signal_connect(purple_conversations_get_handle(), "writing-chat-msg", plugin, PURPLE_CALLBACK(writing_message), NULL);
     purple_signal_connect(handle, "displaying-im-msg", plugin, PURPLE_CALLBACK(displaying_message), NULL);
     purple_signal_connect(handle, "displaying-chat-msg", plugin, PURPLE_CALLBACK(displaying_message), NULL);
     purple_signal_connect(handle, "displayed-im-msg", plugin, PURPLE_CALLBACK(displayed_message), NULL);
@@ -1999,6 +2110,8 @@ void gowhatsapp_pidgin_edit_uninit(void) {
 // built without Pidgin's headers
 
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
+}
+void gowhatsapp_pidgin_history_cleared(PurpleConversation *conv) {
 }
 
 void gowhatsapp_pidgin_edit_uninit(void) {

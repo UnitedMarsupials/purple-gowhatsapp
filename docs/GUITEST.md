@@ -247,3 +247,39 @@ test, say 120 lines, so that the window is 100, go back as in H2 past 100 lines.
 * A message read back is reacted to, edited and deleted from its menu as any other.
 
 Put the scrollback back afterwards.
+
+## The store of messages
+
+### S1. Messages kept, their text in Pidgin's log
+
+Have the test group get a message, and send one there; restart Pidgin.
+
+* `sqlite3 ~/.purple/whatsmeow.db "SELECT message_id, chat, log_path, log_end, log_edit, deleted
+  FROM gowhatsapp_messages ORDER BY sent DESC LIMIT 5"` lists both, each with its log and where its
+  line ends there; the table has no text: `parts` is the message without it.
+* Our own messages' lines in the log carry their IDs too (`<!--gowhatsapp-message ...-->`).
+* After the restart, the earlier message (no longer in the cache) can still be replied to,
+  reacted to, forwarded, and, if ours and recent, edited and deleted: its text is read back from
+  its line in the log, WhatsApp's marks (`*bold*` and the like) as they were.
+* A file `<account>.json` an earlier version wrote is read in once, then renamed `.imported`.
+
+### S2. Edits and deletions
+
+Have a message edited (from the phone, or the other account), and another deleted for everyone.
+
+* The edit's notice in the log has the new text between `<!--gowhatsapp-text-->` and
+  `<!--gowhatsapp-edit <id>-->`; the message's row points at it (`log_edit` 1): forwarded after a
+  restart, the message goes with its new text.
+* The deleted one's row is `deleted` 1, its parts gone: its menu offers nothing to do with it.
+
+### S3. Done on the phone
+
+On the phone: delete a message of the test group for yourself; clear another chat; delete a third.
+
+* The message deleted for us is taken out of the conversation, with the notice "A message was
+  deleted for you on another device."
+* The cleared chat's conversation is emptied but for "The chat was cleared on another device.";
+  reopened, or after a restart, it is filled from the logs after that notice only, though the logs
+  keep what came before. Its rows are gone from the table.
+* The deleted chat's conversation is closed, likewise noted in its log; its buddy-list entry stays.
+* Linking the device anew (a full sync) does none of this again for what was done long ago.
