@@ -118,6 +118,8 @@ static void (*p_gtk_editable_select_region)(GtkEditable *editable, gint start_po
 static void (*p_gtk_label_set_line_wrap)(GtkLabel *label, gboolean wrap); // NULL if not found: not wrapped
 static void (*p_gtk_tree_view_columns_autosize)(GtkTreeView *tree_view);   // NULL if not found: lines not wrapped
 static void (*p_gtk_tree_view_set_tooltip_column)(GtkTreeView *tree_view, gint column); // NULL if not found: no tooltips
+// GTK 2.22 on: an input method's own use of Up and Down told, NULL if not found
+static gboolean (*p_gtk_entry_im_context_filter_keypress)(GtkEntry *entry, GdkEventKey *event);
 static GdkPixbuf *(*p_pidgin_create_prpl_icon)(PurpleAccount *account, PidginPrplIconSize size);
 static GType (*p_gdk_pixbuf_get_type)(void);
 static GtkCellRenderer *(*p_gtk_cell_renderer_pixbuf_new)(void);
@@ -2180,6 +2182,9 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, pidgin_create_prpl_icon) &&
         LOOK_UP(self, gdk_pixbuf_get_type) &&
         LOOK_UP(self, gtk_cell_renderer_pixbuf_new);
+    if (!LOOK_UP(self, gtk_entry_im_context_filter_keypress)) {
+        p_gtk_entry_im_context_filter_keypress = NULL;
+    }
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
@@ -2421,15 +2426,24 @@ static void list_search_changed(GtkEditable *editable, gpointer data) {
     }
 }
 
-// Up and Down in the field of the search move in the list, as Enter there takes what is picked; Ctrl+Enter takes what was typed
+/*
+ * Up and Down in the field of the search move in the list as narrowed down, what is typed staying
+ * where it is, as Enter there takes what is picked; Ctrl+Enter takes what was typed.
+ */
 static gboolean list_search_key(GtkWidget *widget, GdkEventKey *event, gpointer data) {
     list_chooser *chooser = data;
     if (chooser->typed_format != NULL && (event->keyval == GDK_Return || event->keyval == GDK_KP_Enter) && (event->state & GDK_CONTROL_MASK)) {
         p_gtk_dialog_response((GtkDialog *)chooser->dialog, RESPONSE_TYPED);
         return TRUE;
     }
-    if (!picker_available || (event->keyval != GDK_Up && event->keyval != GDK_Down)) {
+    gboolean up = event->keyval == GDK_Up || event->keyval == GDK_KP_Up;
+    gboolean down = event->keyval == GDK_Down || event->keyval == GDK_KP_Down;
+    if (!picker_available || (!up && !down) || (event->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK))) {
         return FALSE;
+    }
+    // an input method choosing among its candidates by them keeps them
+    if (p_gtk_entry_im_context_filter_keypress != NULL && p_gtk_entry_im_context_filter_keypress((GtkEntry *)widget, event)) {
+        return TRUE;
     }
     GtkTreeModel *model = NULL;
     GtkTreeIter shown;
@@ -2439,7 +2453,7 @@ static gboolean list_search_key(GtkWidget *widget, GdkEventKey *event, gpointer 
         }
         return TRUE;
     }
-    if (event->keyval == GDK_Down) {
+    if (down) {
         if (p_gtk_tree_model_iter_next(chooser->shown, &shown)) {
             list_select(chooser, &shown);
         }
@@ -2679,9 +2693,7 @@ static void open_chooser(list_chooser *chooser, const char *title, const char *p
     chooser->entry = p_gtk_entry_new();
     p_gtk_entry_set_activates_default((GtkEntry *)chooser->entry, TRUE);
     g_signal_connect(chooser->entry, "changed", G_CALLBACK(list_search_changed), chooser);
-    if (chooser->chosen_one != NULL) {
-        g_signal_connect(chooser->entry, "key-press-event", G_CALLBACK(list_search_key), chooser);
-    }
+    g_signal_connect(chooser->entry, "key-press-event", G_CALLBACK(list_search_key), chooser);
     GtkWidget *scrolled = p_gtk_scrolled_window_new(NULL, NULL);
     // narrower than its lines, for a moment: they are wrapped to it then
     p_gtk_scrolled_window_set_policy((GtkScrolledWindow *)scrolled, p_gtk_tree_view_columns_autosize != NULL ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
