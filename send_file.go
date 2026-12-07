@@ -6,8 +6,12 @@ package main
 import "C"
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -112,6 +116,11 @@ func (handler *Handler) send_file_image(data []byte, mimetype string, caption st
 		FileSHA256:    uploaded.FileSHA256,
 		FileLength:    proto.Uint64(uint64(len(data))),
 	}}
+	// its size, which the receiving apps lay the message out by before the picture is there
+	if config, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		msg.ImageMessage.Width = proto.Uint32(uint32(config.Width))
+		msg.ImageMessage.Height = proto.Uint32(uint32(config.Height))
+	}
 	if caption != "" {
 		msg.ImageMessage.Caption = proto.String(caption)
 	}

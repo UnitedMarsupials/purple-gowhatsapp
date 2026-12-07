@@ -200,6 +200,13 @@ var shown_parts = struct {
 	accounts map[*PurpleAccount]bool
 }{accounts: map[*PurpleAccount]bool{}}
 
+/*
+ * Shows a file just sent, by the message's ID, as one sent from another device is shown: its
+ * picture, its link and what it is. Set where media are shown so (see media.go); false if it is not
+ * shown.
+ */
+var show_sent_file func(handler *Handler, recipient types.JID, isGroup bool, id string, data []byte) bool
+
 // whether the plug-in shows what it sends itself, as the echo setting says
 func (handler *Handler) shows_sent() bool {
 	setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
@@ -246,8 +253,9 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
 		if err != nil {
 			return fail(fmt.Sprintf("%s: %v", part.name, err))
 		}
-		// this device gets no echo of what it sends: told as the file's name, with the caption
-		if handler.shows_sent() {
+		// this device gets no echo of what it sends: shown as one sent from the phone is, if it can
+		// be, else told as the file's name, with the caption
+		if handler.shows_sent() && (show_sent_file == nil || !show_sent_file(handler, recipient, isGroup, response.ID, data)) {
 			shown := "<i>" + html_escape(part.name) + "</i>"
 			if part.text != "" {
 				shown += "<br>" + escape_text(part.text)
