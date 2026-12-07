@@ -9,6 +9,7 @@ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 #include <gtkconv.h>
 #include <gtkimhtml.h>
 #include <gdk/gdkkeysyms.h>
+#include <glib/gstdio.h>
 G_GNUC_END_IGNORE_DEPRECATIONS
 
 static void *(*p_pidgin_conversations_get_handle)(void);
@@ -1886,6 +1887,8 @@ static void (*p_gtk_widget_destroy)(GtkWidget *widget);
 static void (*p_gtk_notebook_set_current_page)(GtkNotebook *notebook, gint page_num);
 static void (*p_gtk_window_set_icon)(GtkWindow *window, GdkPixbuf *icon);
 static GdkPixbuf *(*p_gdk_pixbuf_new_from_file)(const char *filename, GError **error);
+static GdkPixbufFormat *(*p_gdk_pixbuf_get_file_info)(const gchar *filename, gint *width, gint *height);
+static gchar **(*p_gdk_pixbuf_format_get_mime_types)(GdkPixbufFormat *format);
 static gboolean info_windows_available = FALSE;
 
 enum { INFO_ABOUT, INFO_MEDIA, INFO_FILES, INFO_AUDIO, INFO_LINKS, INFO_TABS };
@@ -2000,6 +2003,72 @@ static void show_reading(struct info_reading *reading) {
     g_free(text);
 }
 
+// a file's size, as the media links say it (format_size in media.go)
+static char *format_file_size(goffset length) {
+    if (length >= 1000 * 1000 * 1000) {
+        return g_strdup_printf("%.1f GB", length / 1e9);
+    } else if (length >= 1000 * 1000) {
+        return g_strdup_printf("%.1f MB", length / 1e6);
+    } else if (length >= 1000) {
+        return g_strdup_printf("%.0f kB", length / 1e3);
+    }
+    return g_strdup_printf("%d bytes", (int)length);
+}
+
+/*
+ * A picture logged as upstream logs them, before media had links, is a bare "<img>": given a link
+ * to its file after it, saying what it is, as the links logged since do (its type, size and the
+ * file's), found of the file itself.
+ */
+static char *describe_bare_pictures(const char *html, const char *directory) {
+    if (strstr(html, INFO_MEDIA_LINK) != NULL) {
+        return g_strdup(html);
+    }
+    GString *out = g_string_new(NULL);
+    const char *p = html;
+    const char *img;
+    while ((img = strstr(p, "<img src=")) != NULL) {
+        const char *name_start = img + strlen("<img src=");
+        char quote = *name_start;
+        const char *name_end = (quote == '\'' || quote == '"') ? strchr(name_start + 1, quote) : NULL;
+        const char *tag_end = name_end != NULL ? strchr(name_end, '>') : NULL;
+        if (tag_end == NULL) {
+            break;
+        }
+        g_string_append_len(out, p, tag_end + 1 - p);
+        p = tag_end + 1;
+        char *name = g_strndup(name_start + 1, name_end - name_start - 1);
+        char *base = g_path_get_basename(name);
+        char *path = g_build_filename(directory, base, NULL);
+        GStatBuf info;
+        char *uri = purple_strequal(base, name) && g_stat(path, &info) == 0 ? g_filename_to_uri(path, NULL, NULL) : NULL;
+        if (uri != NULL) {
+            gint width = 0, height = 0;
+            GdkPixbufFormat *format = p_gdk_pixbuf_get_file_info(path, &width, &height);
+            char **types = format != NULL ? p_gdk_pixbuf_format_get_mime_types(format) : NULL;
+            GString *what = g_string_new(types != NULL && types[0] != NULL ? types[0] : "");
+            if (width > 0 && height > 0) {
+                g_string_append_printf(what, "%s%d\xc3\x97%d", what->len > 0 ? ", " : "", width, height);
+            }
+            char *size = format_file_size(info.st_size);
+            g_string_append_printf(what, "%s%s", what->len > 0 ? ", " : "", size);
+            g_free(size);
+            char *escaped = g_markup_escape_text(uri, -1);
+            // on a line of its own, as the links are, the caption after it on its own too
+            g_string_append_printf(out, "<br><a href=\"%s\">%s</a>%s", escaped, what->str, *p != '\0' ? "<br>" : "");
+            g_free(escaped);
+            g_string_free(what, TRUE);
+            g_strfreev(types);
+            g_free(uri);
+        }
+        g_free(path);
+        g_free(base);
+        g_free(name);
+    }
+    g_string_append(out, p);
+    return g_string_free(out, FALSE);
+}
+
 // one log, its newest line first; one line more than shown looked for, to tell whether there are more
 static void read_info_log(struct info_reading *reading, const char *path) {
     GPtrArray *lines = read_log(path);
@@ -2019,7 +2088,9 @@ static void read_info_log(struct info_reading *reading, const char *path) {
         if (reading->found == INFO_LINES_MAX) {
             reading->more = TRUE;
         } else {
-            char *shown = load_logged_images(line, directory, reading->image_ids);
+            char *described = describe_bare_pictures(line, directory);
+            char *shown = load_logged_images(described, directory, reading->image_ids);
+            g_free(described);
             g_string_append_printf(reading->html, "%s<font size=\"2\">%s</font> %s", reading->found > 0 ? "<br>" : "", base, shown);
             g_free(shown);
             reading->found++;
@@ -2394,7 +2465,9 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_widget_destroy) &&
         LOOK_UP(self, gtk_notebook_set_current_page) &&
         LOOK_UP(self, gtk_window_set_icon) &&
-        LOOK_UP(self, gdk_pixbuf_new_from_file);
+        LOOK_UP(self, gdk_pixbuf_new_from_file) &&
+        LOOK_UP(self, gdk_pixbuf_get_file_info) &&
+        LOOK_UP(self, gdk_pixbuf_format_get_mime_types);
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
