@@ -76,6 +76,7 @@ char * gowhatsapp_attachment_fill_template(const char *template, time_t timestam
 // send_file
 PurpleXfer * gowhatsapp_new_xfer(PurpleConnection *pc, const char *who);
 void gowhatsapp_send_file(PurpleConnection *pc, const gchar *who, const gchar *filename);
+void gowhatsapp_send_file_cancel_all(PurpleAccount *account);
 void gowhatsapp_chat_send_file(PurpleConnection *pc, int id, const char *filename);
 
 // presence

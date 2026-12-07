@@ -30,6 +30,10 @@ type file_sending struct {
 	id        types.MessageID // of the message, once sent
 	cancelled bool
 	done      bool
+	// what is shown of the file once its transfer is completed
+	response *whatsmeow.SendResponse
+	filename string
+	data     []byte
 }
 
 var file_sendings = map[C.uintptr_t]*file_sending{}
@@ -68,23 +72,28 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 			err = errors.New("Cancelled.")
 		}
 		sending.mutex.Unlock()
+		// uploaded, it is sent only if not cancelled meanwhile
+		may_send := func() bool {
+			sending.mutex.Lock()
+			defer sending.mutex.Unlock()
+			return !sending.cancelled
+		}
 		var response *whatsmeow.SendResponse
 		if err == nil {
 			// a group's address says it is one
-			response, err = handler.send_file_bytes(recipient, recipient.Server == types.GroupServer, data, filepath.Base(path), true, "")
+			response, err = handler.send_file_bytes(recipient, recipient.Server == types.GroupServer, data, filepath.Base(path), true, "", may_send)
 		}
 		// cancelled before this, it is deleted here; after, by the cancelling
 		sending.mutex.Lock()
 		sending.done = true
 		if err == nil {
 			sending.id = response.ID
+			sending.response, sending.filename, sending.data = response, filepath.Base(path), data
 		}
 		revoke := err == nil && sending.cancelled
 		sending.mutex.Unlock()
 		if revoke {
 			sending.revoke()
-		} else if err == nil {
-			handler.show_file_sent(recipient, recipient.Server == types.GroupServer, response, filepath.Base(path), data)
 		}
 		message := ""
 		if err != nil {
@@ -137,11 +146,43 @@ func gowhatsapp_go_send_file_cancel(xfer C.uintptr_t) {
 	}
 }
 
-// The transfer ended: forgotten
+// Whether the file's message is sent already, its transfer not yet ended
 //
-//export gowhatsapp_go_send_file_forget
-func gowhatsapp_go_send_file_forget(xfer C.uintptr_t) {
+//export gowhatsapp_go_send_file_sent
+func gowhatsapp_go_send_file_sent(xfer C.uintptr_t) C.int {
 	file_sendings_mutex.Lock()
+	sending, ok := file_sendings[xfer]
+	file_sendings_mutex.Unlock()
+	if !ok {
+		return 0
+	}
+	sending.mutex.Lock()
+	defer sending.mutex.Unlock()
+	if sending.done && sending.id != "" && !sending.cancelled {
+		return 1
+	}
+	return 0
+}
+
+/*
+ * The transfer ended, in the main loop, as a cancel is told: forgotten, and its file shown as sent
+ * if it was sent and not cancelled before this.
+ */
+//
+//export gowhatsapp_go_send_file_finish
+func gowhatsapp_go_send_file_finish(xfer C.uintptr_t, shown C.int) {
+	file_sendings_mutex.Lock()
+	sending, ok := file_sendings[xfer]
 	delete(file_sendings, xfer)
 	file_sendings_mutex.Unlock()
+	if !ok || shown == 0 {
+		return
+	}
+	sending.mutex.Lock()
+	response, filename, data := sending.response, sending.filename, sending.data
+	sending.data = nil
+	sending.mutex.Unlock()
+	if response != nil {
+		sending.handler.show_file_sent(sending.recipient, sending.recipient.Server == types.GroupServer, response, filename, data)
+	}
 }

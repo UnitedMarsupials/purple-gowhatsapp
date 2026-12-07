@@ -43,7 +43,8 @@ func (handler *Handler) send_file(who string, filename string) string {
  * The filename shall only be the basename, not the full path.
  */
 // TODO: The allowDocument parameter feels whacky. Do that check in the caller.
-func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data []byte, filename string, allowDocument bool, caption string) (*whatsmeow.SendResponse, error) {
+// Uploaded, the file's message is sent only if each of may_send, if any, says so.
+func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data []byte, filename string, allowDocument bool, caption string, may_send ...func() bool) (*whatsmeow.SendResponse, error) {
 	var err error = nil
 	var msg *waE2E.Message = nil
 	mimetype := http.DetectContentType(data) // Do not trust the server-supplied mime-type. The server may be misconfigured or mistaken.
@@ -87,6 +88,11 @@ func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data 
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to upload file: %v", err)
+	}
+	for _, may := range may_send {
+		if !may() {
+			return nil, fmt.Errorf("Cancelled.")
+		}
 	}
 	send_response, err := handler.client.SendMessage(context.Background(), recipient, msg)
 	if err != nil {
