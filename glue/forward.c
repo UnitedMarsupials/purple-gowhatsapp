@@ -274,7 +274,32 @@ static void entering_chat_free(entering_chat *forward) {
 }
 
 // Sends the message's text, then its file, to an open conversation of another account
-static void send_elsewhere(PurpleAccount *source, const char *chat, const char *id, PurpleAccount *account, PurpleConversation *conv, const char *label) {
+/*
+ * The text forwarded, into the chat, which must be open, or to the buddy, whose conversation is
+ * opened only now: FALSE if the chat is not open.
+ */
+static gboolean send_text_elsewhere(PurpleAccount *account, gboolean is_chat, const char *name, const char *html) {
+    if (is_chat) {
+        if (!chat_is_open(account, name)) {
+            return FALSE;
+        }
+        purple_conv_chat_send(PURPLE_CONV_CHAT(purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, name, account)), html);
+        return TRUE;
+    }
+    PurpleConversation *conv = purple_find_conversation_with_account(PURPLE_CONV_TYPE_IM, name, account);
+    if (conv == NULL) {
+        conv = purple_conversation_new(PURPLE_CONV_TYPE_IM, account, name);
+    }
+    purple_conv_im_send(PURPLE_CONV_IM(conv), html);
+    return TRUE;
+}
+
+/*
+ * A message with a file goes with it or not at all: the file is fetched first, the text sent
+ * once it is there, the file right after (gowhatsapp_forward_file); where files cannot go, neither
+ * does the text.
+ */
+static void send_elsewhere(PurpleAccount *source, const char *chat, const char *id, PurpleAccount *account, gboolean is_chat, const char *name, const char *label) {
     int has_file = 0;
     char *html = gowhatsapp_go_forward_text(source, (char *)chat, (char *)id, &has_file);
     if (html == NULL) {
@@ -283,25 +308,22 @@ static void send_elsewhere(PurpleAccount *source, const char *chat, const char *
         g_free(text);
         return;
     }
-    gboolean is_chat = purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT;
-    const char *name = purple_conversation_get_name(conv);
     purple_debug_info(GOWHATSAPP_NAME, "Forwarding message %s to %s of %s.\n", id, name, purple_account_get_username(account));
-    if (is_chat) {
-        purple_conv_chat_send(PURPLE_CONV_CHAT(conv), html);
-    } else {
-        purple_conv_im_send(PURPLE_CONV_IM(conv), html);
-    }
-    g_free(html);
     if (!has_file) {
+        send_text_elsewhere(account, is_chat, name, html);
+        g_free(html);
         return;
     }
+    PurpleConversation *conv = is_chat ? purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, name, account) : NULL;
     if (is_chat ? !can_send_file_to_chat(account, conv) : !can_send_file(account, name)) {
-        char *text = g_strdup_printf("The file of the message was not forwarded to %s: files cannot be sent there.", label);
+        char *text = g_strdup_printf("The message was not forwarded to %s: files cannot be sent there.", label);
         forward_failed(source, chat, text);
         g_free(text);
+        g_free(html);
         return;
     }
-    gowhatsapp_go_forward_file(source, (char *)chat, (char *)id, (char *)purple_user_dir(), account, (char *)name, (char *)label);
+    gowhatsapp_go_forward_file(source, (char *)chat, (char *)id, (char *)purple_user_dir(), account, (char *)name, is_chat, (char *)label, html);
+    g_free(html);
 }
 
 static gboolean entering_timed_out(gpointer data) {
@@ -340,7 +362,7 @@ static gboolean send_entered(gpointer data) {
         return FALSE;
     }
     if (g_list_find(purple_accounts_get_all(), forward->source) != NULL) {
-        send_elsewhere(forward->source, forward->chat, forward->id, forward->account, conv, forward->label);
+        send_elsewhere(forward->source, forward->chat, forward->id, forward->account, TRUE, purple_conversation_get_name(conv), forward->label);
     }
     entering_chat_free(forward);
     return FALSE;
@@ -374,12 +396,9 @@ static void forward_elsewhere(forward_request *request, const destination *to) {
     if (account == NULL || !purple_account_is_connected(account)) {
         reason = "the account is not connected";
     } else {
-        conv = to->is_chat ? (chat_is_open(account, to->name) ? purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, to->name, account) : NULL)
-            : purple_find_conversation_with_account(PURPLE_CONV_TYPE_IM, to->name, account);
-        if (conv == NULL && !to->is_chat) {
-            conv = purple_conversation_new(PURPLE_CONV_TYPE_IM, account, to->name);
-        }
-        if (conv == NULL && to->components == NULL) {
+        // a buddy's conversation is opened only once something is sent there
+        conv = to->is_chat && chat_is_open(account, to->name) ? purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, to->name, account) : NULL;
+        if (to->is_chat && conv == NULL && to->components == NULL) {
             reason = "the chat is no longer open";
         }
     }
@@ -389,8 +408,8 @@ static void forward_elsewhere(forward_request *request, const destination *to) {
         g_free(text);
         return;
     }
-    if (conv != NULL) {
-        send_elsewhere(request->account, request->chat, request->id, account, conv, to->label);
+    if (!to->is_chat || conv != NULL) {
+        send_elsewhere(request->account, request->chat, request->id, account, to->is_chat, to->is_chat ? purple_conversation_get_name(conv) : to->name, to->label);
         return;
     }
     // closed: entered first, then sent to
@@ -610,22 +629,32 @@ void gowhatsapp_forward_uninit(void) {
 void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg) {
     PurpleAccount *to_account = gwamsg->blob;
     if (g_list_find(purple_accounts_get_all(), to_account) != NULL && purple_account_is_connected(to_account)) {
-        purple_debug_info(GOWHATSAPP_NAME, "Sending %s to %s.\n", gwamsg->text, gwamsg->senderJid);
+        gboolean to_chat = gwamsg->subtype != 0;
+        PurpleConversation *chat = to_chat ? purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, gwamsg->senderJid, to_account) : NULL;
+        // left meanwhile, or no longer taking files: neither text nor file
+        if (to_chat && (!chat_is_open(to_account, gwamsg->senderJid) || !can_send_file_to_chat(to_account, chat))) {
+            char *text = g_strdup_printf("The message was not forwarded to %s: the chat was left, or takes no files, while its file was fetched", gwamsg->name);
+            forward_failed(gwamsg->account, gwamsg->remoteJid, text);
+            g_free(text);
+            return;
+        }
+        if (gwamsg->text != NULL && *gwamsg->text != '\0') {
+            send_text_elsewhere(to_account, to_chat, gwamsg->senderJid, gwamsg->text);
+        }
+        purple_debug_info(GOWHATSAPP_NAME, "Sending %s to %s.\n", gwamsg->filename, gwamsg->senderJid);
         staged_file *file = g_new0(staged_file, 1);
         file->account = gwamsg->account;
         file->chat = g_strdup(gwamsg->remoteJid);
         file->label = g_strdup(gwamsg->name);
         file->to_account = to_account;
-        file->path = g_strdup(gwamsg->text);
+        file->path = g_strdup(gwamsg->filename);
         staged_waiting = g_list_append(staged_waiting, file);
-        // to a chat, if its protocol takes files there, else to a buddy
-        PurpleConversation *chat = purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, gwamsg->senderJid, to_account);
-        if (chat != NULL && !purple_conv_chat_has_left(PURPLE_CONV_CHAT(chat)) && can_send_file_to_chat(to_account, chat)) {
+        if (to_chat) {
 #if PURPLE_VERSION_CHECK(2, 14, 0)
-            serv_chat_send_file(purple_account_get_connection(to_account), purple_conv_chat_get_id(PURPLE_CONV_CHAT(chat)), gwamsg->text);
+            serv_chat_send_file(purple_account_get_connection(to_account), purple_conv_chat_get_id(PURPLE_CONV_CHAT(chat)), gwamsg->filename);
 #endif
         } else {
-            serv_send_file(purple_account_get_connection(to_account), gwamsg->senderJid, gwamsg->text);
+            serv_send_file(purple_account_get_connection(to_account), gwamsg->senderJid, gwamsg->filename);
         }
     } else {
         char *text = g_strdup_printf("The file of the message was not forwarded to %s: the account is not connected", gwamsg->name);
