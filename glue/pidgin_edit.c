@@ -1902,6 +1902,7 @@ typedef struct {
     GtkWidget *notebook;
     GtkWidget *texts[INFO_TABS];
     gboolean filled[INFO_TABS];
+    struct info_reading *reading[INFO_TABS]; // the logs being read for a tab, if they are
 } info_window;
 
 static GHashTable *info_windows = NULL; // of info_window, by account and conversation
@@ -1954,6 +1955,112 @@ static int line_kinds(const char *html) {
     return kinds;
 }
 
+/*
+ * A tab's logs are read a few at a time, from the main loop, between which the window is drawn: so
+ * many take a while. Meanwhile the tab says how far the reading is.
+ */
+struct info_reading {
+    info_window *window;
+    int tab;
+    GPtrArray *paths; // the conversation's logs, oldest first
+    guint next; // the logs not read yet are those before it
+    GString *html;
+    GArray *image_ids;
+    guint found;
+    gboolean more; // one more than shown found: the logs have more
+    guint source;
+};
+
+#define INFO_READING_SLICE_US 50000 // so long at a time, for the window to keep answering
+
+static void free_reading(struct info_reading *reading) {
+    if (reading->source != 0) {
+        g_source_remove(reading->source);
+    }
+    // the images loaded so far are not shown: given back
+    for (guint i = 0; i < reading->image_ids->len; i++) {
+        purple_imgstore_unref_by_id(g_array_index(reading->image_ids, int, i));
+    }
+    g_array_free(reading->image_ids, TRUE);
+    if (reading->html != NULL) {
+        g_string_free(reading->html, TRUE);
+    }
+    g_ptr_array_free(reading->paths, TRUE);
+    reading->window->reading[reading->tab] = NULL;
+    g_free(reading);
+}
+
+static void show_reading(struct info_reading *reading) {
+    guint total = reading->paths->len;
+    guint read = total - reading->next;
+    char *text = g_strdup_printf("<i>Reading the logs\xe2\x80\xa6 %u of %u (%u%%)</i>", read, total, total > 0 ? read * 100 / total : 100);
+    GtkIMHtml *imhtml = (GtkIMHtml *)reading->window->texts[reading->tab];
+    p_gtk_imhtml_delete(imhtml, NULL, NULL);
+    p_gtk_imhtml_append_text_with_images(imhtml, text, GTK_IMHTML_NO_SCROLL, NULL);
+    g_free(text);
+}
+
+// one log, its newest line first; one line more than shown looked for, to tell whether there are more
+static void read_info_log(struct info_reading *reading, const char *path) {
+    GPtrArray *lines = read_log(path);
+    if (lines == NULL) {
+        return;
+    }
+    char *directory = g_path_get_dirname(path);
+    char *base = g_path_get_basename(path);
+    if (strlen(base) > 10) {
+        base[10] = '\0'; // the date the log's name starts with
+    }
+    for (guint i = lines->len; i > 0 && !reading->more; i--) {
+        const char *line = g_ptr_array_index(lines, i - 1);
+        if (!(line_kinds(line) & (1 << reading->tab))) {
+            continue;
+        }
+        if (reading->found == INFO_LINES_MAX) {
+            reading->more = TRUE;
+        } else {
+            char *shown = load_logged_images(line, directory, reading->image_ids);
+            g_string_append_printf(reading->html, "%s<font size=\"2\">%s</font> %s", reading->found > 0 ? "<br>" : "", base, shown);
+            g_free(shown);
+            reading->found++;
+        }
+    }
+    g_free(base);
+    g_free(directory);
+    g_ptr_array_free(lines, TRUE);
+}
+
+static gboolean read_info_logs(gpointer data) {
+    struct info_reading *reading = data;
+    gint64 until = g_get_monotonic_time() + INFO_READING_SLICE_US;
+    while (reading->next > 0 && !reading->more && g_get_monotonic_time() < until) {
+        reading->next--;
+        read_info_log(reading, g_ptr_array_index(reading->paths, reading->next));
+    }
+    if (reading->next > 0 && !reading->more) {
+        show_reading(reading);
+        return G_SOURCE_CONTINUE;
+    }
+    reading->source = 0;
+    GString *html = reading->html;
+    if (reading->found == 0) {
+        g_string_append(html, "<i>Nothing of this kind in the logs of this conversation.</i>");
+    } else if (reading->more) {
+        g_string_append_printf(html, "<br><i>The newest %d only; the logs have more.</i>", INFO_LINES_MAX);
+    }
+    GtkIMHtml *imhtml = (GtkIMHtml *)reading->window->texts[reading->tab];
+    p_gtk_imhtml_delete(imhtml, NULL, NULL);
+    // at its top, the newest: not scrolled to the end, as GtkIMHtml does an empty one written to
+    p_gtk_imhtml_append_text_with_images(imhtml, html->str, GTK_IMHTML_NO_SCROLL, NULL);
+    // GtkIMHtml holds its own references by now
+    for (guint i = 0; i < reading->image_ids->len; i++) {
+        purple_imgstore_unref_by_id(g_array_index(reading->image_ids, int, i));
+    }
+    g_array_set_size(reading->image_ids, 0);
+    free_reading(reading);
+    return G_SOURCE_REMOVE;
+}
+
 static void fill_info_tab(info_window *window, int tab) {
     if (tab < 0 || tab >= INFO_TABS || window->filled[tab]) {
         return;
@@ -1975,62 +2082,26 @@ static void fill_info_tab(info_window *window, int tab) {
         return;
     }
     GList *logs = purple_log_get_logs(window->type, window->name, window->account);
-    GPtrArray *paths = g_ptr_array_new_with_free_func(g_free);
+    struct info_reading *reading = g_new0(struct info_reading, 1);
+    reading->window = window;
+    reading->tab = tab;
+    reading->paths = g_ptr_array_new_with_free_func(g_free);
     for (GList *l = logs; l != NULL; l = l->next) {
         PurpleLogCommonLoggerData *data = ((PurpleLog *)l->data)->logger_data;
         if (data != NULL && data->path != NULL && g_str_has_suffix(data->path, ".html")) {
-            g_ptr_array_add(paths, g_strdup(data->path));
+            g_ptr_array_add(reading->paths, g_strdup(data->path));
         }
     }
     g_list_free_full(logs, (GDestroyNotify)purple_log_free);
-    g_ptr_array_sort(paths, by_path);
-    GString *html = g_string_new(NULL);
-    GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
-    guint found = 0;
-    // the newest log first, its newest line first
-    // one more than shown looked for, to tell whether there are more
-    gboolean more = FALSE;
-    for (guint p = paths->len; p > 0 && !more; p--) {
-        const char *path = g_ptr_array_index(paths, p - 1);
-        GPtrArray *lines = read_log(path);
-        if (lines == NULL) {
-            continue;
-        }
-        char *directory = g_path_get_dirname(path);
-        char *base = g_path_get_basename(path);
-        if (strlen(base) > 10) {
-            base[10] = '\0'; // the date the log's name starts with
-        }
-        for (guint i = lines->len; i > 0 && !more; i--) {
-            const char *line = g_ptr_array_index(lines, i - 1);
-            if ((line_kinds(line) & (1 << tab)) && found == INFO_LINES_MAX) {
-                more = TRUE;
-            } else if (line_kinds(line) & (1 << tab)) {
-                char *shown = load_logged_images(line, directory, image_ids);
-                g_string_append_printf(html, "%s<font size=\"2\">%s</font> %s", found > 0 ? "<br>" : "", base, shown);
-                g_free(shown);
-                found++;
-            }
-        }
-        g_free(base);
-        g_free(directory);
-        g_ptr_array_free(lines, TRUE);
-    }
-    g_ptr_array_free(paths, TRUE);
-    if (found == 0) {
-        g_string_append(html, "<i>Nothing of this kind in the logs of this conversation.</i>");
-    } else if (more) {
-        g_string_append_printf(html, "<br><i>The newest %d only; the logs have more.</i>", INFO_LINES_MAX);
-    }
-    p_gtk_imhtml_delete(imhtml, NULL, NULL);
-    // at its top, the newest: not scrolled to the end, as GtkIMHtml does an empty one written to
-    p_gtk_imhtml_append_text_with_images(imhtml, html->str, GTK_IMHTML_NO_SCROLL, NULL);
-    g_string_free(html, TRUE);
-    // GtkIMHtml holds its own references by now
-    for (guint i = 0; i < image_ids->len; i++) {
-        purple_imgstore_unref_by_id(g_array_index(image_ids, int, i));
-    }
-    g_array_free(image_ids, TRUE);
+    g_ptr_array_sort(reading->paths, by_path);
+    // the newest log first
+    reading->next = reading->paths->len;
+    reading->html = g_string_new(NULL);
+    reading->image_ids = g_array_new(FALSE, FALSE, sizeof(int));
+    window->reading[tab] = reading;
+    show_reading(reading);
+    // after the tab is drawn, which is done before idle callbacks of this priority
+    reading->source = g_idle_add(read_info_logs, reading);
 }
 
 static void info_tab_switched(GtkNotebook *notebook, gpointer page, guint page_num, gpointer data) {
@@ -2041,6 +2112,11 @@ static void info_window_destroyed(GtkWidget *widget, gpointer data) {
     info_window *window = data;
     if (info_windows != NULL) {
         g_hash_table_remove(info_windows, window->key);
+    }
+    for (int tab = 0; tab < INFO_TABS; tab++) {
+        if (window->reading[tab] != NULL) {
+            free_reading(window->reading[tab]);
+        }
     }
     g_free(window->key);
     g_free(window->name);
