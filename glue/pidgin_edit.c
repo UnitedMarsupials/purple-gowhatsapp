@@ -30,6 +30,7 @@ static gboolean (*p_gtk_text_iter_forward_search)(const GtkTextIter *iter, const
 static const gchar *(*p_gtk_text_mark_get_name)(GtkTextMark *mark);
 static void (*p_gtk_text_view_window_to_buffer_coords)(GtkTextView *text_view, GtkTextWindowType win, gint window_x, gint window_y, gint *buffer_x, gint *buffer_y);
 static void (*p_gtk_text_view_get_iter_at_location)(GtkTextView *text_view, GtkTextIter *iter, gint x, gint y);
+static void (*p_gtk_text_view_get_iter_at_position)(GtkTextView *text_view, GtkTextIter *iter, gint *trailing, gint x, gint y);
 static void (*p_gtk_widget_get_pointer)(GtkWidget *widget, gint *x, gint *y);
 static void (*p_gtk_widget_modify_base)(GtkWidget *widget, GtkStateType state, const GdkColor *color);
 static void (*p_gtk_widget_grab_focus)(GtkWidget *widget);
@@ -584,7 +585,10 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
     GtkTextIter where;
     p_gtk_widget_get_pointer(view, &x, &y);
     p_gtk_text_view_window_to_buffer_coords((GtkTextView *)(view), GTK_TEXT_WINDOW_WIDGET, x, y, &buffer_x, &buffer_y);
-    p_gtk_text_view_get_iter_at_location((GtkTextView *)(view), &where, buffer_x, buffer_y);
+    // the character under the pointer, or the last of its line, if past it: not the place after,
+    // which for the last of a message is past its end
+    gint trailing;
+    p_gtk_text_view_get_iter_at_position((GtkTextView *)(view), &where, &trailing, buffer_x, buffer_y);
     char *id = find_message_at(((GtkIMHtml *)view)->text_buffer, &where);
     char *text = id != NULL ? gowhatsapp_go_editable_text(purple_conversation_get_account(conv), (char *)chat_of(conv), id) : NULL;
     if (text != NULL) {
@@ -645,6 +649,7 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_text_mark_get_name) &&
         LOOK_UP(self, gtk_text_view_window_to_buffer_coords) &&
         LOOK_UP(self, gtk_text_view_get_iter_at_location) &&
+        LOOK_UP(self, gtk_text_view_get_iter_at_position) &&
         LOOK_UP(self, gtk_widget_get_pointer) &&
         LOOK_UP(self, gtk_widget_modify_base) &&
         LOOK_UP(self, gtk_widget_grab_focus) &&
