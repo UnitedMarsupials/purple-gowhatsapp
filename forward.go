@@ -322,7 +322,8 @@ func (handler *Handler) forwarded_file(directory string, file whatsmeow.Download
 		// downloaded beside, and put in place only once whole: a file of its own for each download,
 		// as two forwards of one file may fetch it at once
 		os.MkdirAll(sub, 0o700)
-		temporary, err := os.CreateTemp(sub, name+".*.part")
+		// named shortly: the file's own name, with a random part added, could be too long
+		temporary, err := os.CreateTemp(sub, "forward-*.part")
 		if err != nil {
 			return "", err
 		}
@@ -440,6 +441,12 @@ func (handler *Handler) learn_group(group *types.GroupInfo) {
 	group_members[handler][jid] = members
 }
 
+/*
+ * The connection of each account whose groups were last asked for: one asking earlier, finishing
+ * later, publishes nothing, as what it learnt is older.
+ */
+var group_learners = map[*PurpleAccount]*Handler{}
+
 // those whose kinds and members are followed by events, once each
 var group_watchers = map[*Handler]bool{}
 
@@ -478,6 +485,9 @@ const learn_groups_tries = 4
 const learn_groups_pause = 30 * time.Second
 
 func (handler *Handler) learn_groups() {
+	group_kinds_mutex.Lock()
+	group_learners[handler.account] = handler
+	group_kinds_mutex.Unlock()
 	handler.watch_groups()
 	var groups []*types.GroupInfo
 	var err error
@@ -503,6 +513,9 @@ func (handler *Handler) learn_groups() {
 	}
 	group_kinds_mutex.Lock()
 	defer group_kinds_mutex.Unlock()
+	if group_learners[handler.account] != handler {
+		return
+	}
 	// those of the account's earlier connections, now replaced: not looked up in handlers, which
 	// purple's main loop writes as accounts log in and out, while this runs in the background
 	for handler_of := range group_kinds {

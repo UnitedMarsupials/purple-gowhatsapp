@@ -513,7 +513,8 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
         destination *to = g_ptr_array_index(list, i);
         // one line each: the members after the label
         char *label = to->details != NULL ? g_strdup_printf("%s: %s", to->label, to->details) : g_strdup(to->label);
-        for (int n = 2; g_hash_table_contains(seen, label); n++) {
+        // GLib 2.24, as bundled for Windows, has neither g_hash_table_contains nor g_hash_table_add
+        for (int n = 2; g_hash_table_lookup_extended(seen, label, NULL, NULL); n++) {
             char *numbered = g_strdup_printf("%s (%d)", to->label, n);
             char *full = to->details != NULL ? g_strdup_printf("%s: %s", numbered, to->details) : g_strdup(numbered);
             g_free(numbered);
@@ -521,7 +522,7 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
             label = full;
         }
         purple_request_field_list_add(field, label, to);
-        g_hash_table_add(seen, label);
+        g_hash_table_insert(seen, label, label);
     }
     g_hash_table_destroy(seen);
     purple_request_field_group_add_field(group, field);
