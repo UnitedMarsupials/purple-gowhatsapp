@@ -19,11 +19,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -88,7 +90,7 @@ func message_file(message *waE2E.Message) (whatsmeow.DownloadableMessage, string
 		return message.AudioMessage, "audio" + extension_of(message.AudioMessage.GetMimetype(), ".ogg")
 	case message.DocumentMessage != nil:
 		name := filepath.Base(message.DocumentMessage.GetFileName())
-		if name == "" || name == "." || name == "/" {
+		if name == "" || name == "." || name == ".." || name == "/" {
 			name = "document" + extension_of(message.DocumentMessage.GetMimetype(), "")
 		}
 		return message.DocumentMessage, name
@@ -142,6 +144,15 @@ func (handler *Handler) forward(chat string, id string, to string, label string)
 		return
 	}
 	content := forwarded_copy(&cached_message.Message)
+	// what is shown of it, read now: the cache may change while it is sent
+	shown := "<i>Forwarded</i>"
+	if _, name := message_file(&cached_message.Message); name != "" {
+		shown += "<br><i>" + html.EscapeString(name) + "</i>"
+	}
+	if text := message_text(&cached_message.Message); text != "" {
+		shown += "<br>" + escape_text(text)
+	}
+	cached_message = nil
 	handler.log.Infof("Forwarding message %s to %s.", id, recipient.String())
 	response, err := handler.client.SendMessage(context.Background(), recipient, content)
 	if err != nil {
@@ -153,13 +164,6 @@ func (handler *Handler) forward(chat string, id string, to string, label string)
 	// this device gets no echo of what it sends, nor libpurple of what was not typed: shown here, unless never
 	setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
 	if setting != C.GoString(C.GOWHATSAPP_ECHO_CHOICE_NEVER) {
-		shown := "<i>Forwarded</i>"
-		if _, name := message_file(&cached_message.Message); name != "" {
-			shown += "<br><i>" + html.EscapeString(name) + "</i>"
-		}
-		if text := message_text(&cached_message.Message); text != "" {
-			shown += "<br>" + escape_text(text)
-		}
 		purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, response.Timestamp, shown, &response.ID)
 	}
 }
@@ -388,7 +392,8 @@ func gowhatsapp_go_forward_file(account *PurpleAccount, chat *C.char, id *C.char
 /*
  * What kind of group each joined one is, for the forward dialog: a community's own group takes no
  * messages, and its announcements group has the community's name. Learnt from the list of joined
- * groups on connecting, and from each group joined since.
+ * groups on connecting (tried again a few times, if it fails), from each group joined since or
+ * changed, and from the list of rooms, whenever it is fetched.
  */
 const (
 	group_plain         = 0
@@ -412,20 +417,76 @@ func group_kind(group *types.GroupInfo) int {
 	return group_plain
 }
 
+// a group's kind and members, as just learnt
 func (handler *Handler) learn_group(group *types.GroupInfo) {
+	jid := group.JID.ToNonAD().String()
+	members := []types.JID{}
+	for _, participant := range handler.groupChatParticipantsLidToPn(group.Participants, "forward dialog") {
+		members = append(members, participant.JID.ToNonAD())
+	}
 	group_kinds_mutex.Lock()
 	defer group_kinds_mutex.Unlock()
 	if group_kinds[handler] == nil {
 		group_kinds[handler] = map[string]int{}
 	}
-	group_kinds[handler][group.JID.ToNonAD().String()] = group_kind(group)
+	if group_members[handler] == nil {
+		group_members[handler] = map[string][]types.JID{}
+	}
+	group_kinds[handler][jid] = group_kind(group)
+	group_members[handler][jid] = members
 }
 
-func (handler *Handler) learn_groups() {
-	groups, err := handler.client.GetJoinedGroups(context.TODO())
-	if err != nil {
-		handler.log.Warnf("Could not get the joined groups, for their kinds: %v", err)
+// those whose kinds and members are followed by events, once each
+var group_watchers = map[*Handler]bool{}
+
+/*
+ * A group joined, or one changed (members, or made a community's): learnt anew, by its information
+ * fetched, as the change says only what changed.
+ */
+func (handler *Handler) watch_groups() {
+	group_kinds_mutex.Lock()
+	watched := group_watchers[handler]
+	group_watchers[handler] = true
+	group_kinds_mutex.Unlock()
+	if watched {
 		return
+	}
+	handler.client.AddEventHandler(func(evt interface{}) {
+		switch evt := evt.(type) {
+		case *events.JoinedGroup:
+			group := evt.GroupInfo
+			go handler.learn_group(&group)
+		case *events.GroupInfo:
+			go func() {
+				group, err := handler.client.GetGroupInfo(context.TODO(), evt.JID)
+				if err != nil {
+					handler.log.Warnf("Could not get group %s, for its kind: %v", evt.JID, err)
+					return
+				}
+				handler.learn_group(group)
+			}()
+		}
+	})
+}
+
+// tries to get the list of joined groups, and how long apart
+const learn_groups_tries = 4
+const learn_groups_pause = 30 * time.Second
+
+func (handler *Handler) learn_groups() {
+	handler.watch_groups()
+	var groups []*types.GroupInfo
+	var err error
+	for try := 1; ; try++ {
+		groups, err = handler.client.GetJoinedGroups(context.TODO())
+		if err == nil {
+			break
+		}
+		handler.log.Warnf("Could not get the joined groups, for their kinds (try %d of %d): %v", try, learn_groups_tries, err)
+		if try == learn_groups_tries || !handler.client.IsConnected() {
+			return
+		}
+		time.Sleep(learn_groups_pause)
 	}
 	kinds := map[string]int{}
 	members := map[string][]types.JID{}
@@ -444,6 +505,7 @@ func (handler *Handler) learn_groups() {
 		if handler_of != handler && handler_of.account == handler.account {
 			delete(group_kinds, handler_of)
 			delete(group_members, handler_of)
+			delete(group_watchers, handler_of)
 		}
 	}
 	group_kinds[handler] = kinds

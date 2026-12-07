@@ -325,13 +325,14 @@ one, say), and to a chat of another account that is open.
   One that cannot be entered within a minute is told as such in the conversation the message is
   in. Another chat of that account joined by hand meanwhile gets nothing: the forward waits for
   its own chat, by name. Two forwards to one closed chat both arrive. A closed chat of IRC or
-  XMPP says under it "Not joined: forwarding joins the room"; forwarded to, the room is joined,
-  and stays so. A closed group of Telegram, WhatsApp or Google Chat says nothing so: entering it
-  only opens its window.
+  XMPP, or one left with its window still open, says under it "Not joined: forwarding joins the
+  room"; forwarded to, the room is joined, and stays so. A closed group of Telegram, WhatsApp or
+  Google Chat says nothing so: entering it only opens its window.
 * A location or a contact goes as the text it is shown with.
 * The file is downloaded into `whatsapp-forwarded/<its SHA-256>/` in purple's directory, or, built
   with the media of PR #318, into its cache (`whatsapp-media/<its SHA-256>/`), and stays there:
   forwarded again, to any destination, it is not downloaded again (no download in the debug
-  log), nor is one downloaded already for its message (shown, or clicked). Only the cache is
+  log); built with the media of PR #318, nor is one downloaded already for its message (shown,
+  or clicked), which without them is downloaded once more, for forwarding. Only the cache is
   pruned (see P15 there). A transfer cancelled, or failed, is told in the conversation the
   message is in.

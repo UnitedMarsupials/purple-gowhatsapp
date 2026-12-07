@@ -128,7 +128,13 @@ static gboolean enters_locally(PurpleAccount *account) {
     return FALSE;
 }
 
-// Those of the buddy list, its chats entered first if closed, and the chats open
+// Whether the account is in the chat now: its conversation open, and not left
+static gboolean chat_is_open(PurpleAccount *account, const char *name) {
+    PurpleConversation *conv = name != NULL ? purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, name, account) : NULL;
+    return conv != NULL && !purple_conv_chat_has_left(PURPLE_CONV_CHAT(conv));
+}
+
+// Those of the buddy list, its chats entered first if closed or left, and the chats open
 static GPtrArray *destinations(PurpleAccount *source) {
     GPtrArray *list = g_ptr_array_new_with_free_func(destination_free);
     for (PurpleBlistNode *group = purple_blist_get_root(); group != NULL; group = purple_blist_node_get_sibling_next(group)) {
@@ -145,8 +151,7 @@ static GPtrArray *destinations(PurpleAccount *source) {
                     char *name = info->get_chat_name(components);
                     destination *to = add_destination(list, account, TRUE, name, purple_chat_get_name(chat));
                     g_free(name);
-                    if (to != NULL && to->details == NULL && !enters_locally(account) &&
-                        (to->name == NULL || purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, to->name, account) == NULL)) {
+                    if (to != NULL && to->details == NULL && !enters_locally(account) && !chat_is_open(account, to->name)) {
                         // picked deliberately, it is joined, as anyone posting there must be: said, so that it is
                         to->details = g_strdup("Not joined: forwarding joins the room");
                     }
@@ -172,6 +177,10 @@ static GPtrArray *destinations(PurpleAccount *source) {
     }
     for (GList *c = purple_get_chats(); c != NULL; c = c->next) {
         PurpleConversation *conv = c->data;
+        // one left can be entered again only from the buddy list, which keeps how (its components)
+        if (purple_conv_chat_has_left(PURPLE_CONV_CHAT(conv))) {
+            continue;
+        }
         add_destination(list, purple_conversation_get_account(conv), TRUE, purple_conversation_get_name(conv), purple_conversation_get_title(conv));
     }
     // the source account's are its own, others' are named after their protocols and accounts
@@ -365,10 +374,8 @@ static void forward_elsewhere(forward_request *request, const destination *to) {
     if (account == NULL || !purple_account_is_connected(account)) {
         reason = "the account is not connected";
     } else {
-        conv = purple_find_conversation_with_account(to->is_chat ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, to->name, account);
-        if (conv != NULL && to->is_chat && purple_conv_chat_has_left(PURPLE_CONV_CHAT(conv))) {
-            conv = NULL;
-        }
+        conv = to->is_chat ? (chat_is_open(account, to->name) ? purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, to->name, account) : NULL)
+            : purple_find_conversation_with_account(PURPLE_CONV_TYPE_IM, to->name, account);
         if (conv == NULL && !to->is_chat) {
             conv = purple_conversation_new(PURPLE_CONV_TYPE_IM, account, to->name);
         }
@@ -507,27 +514,49 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
 }
 
 /*
- * A file being forwarded, by its path, until its transfer ends: one cancelled or failed is told
- * where the forward was asked for. The file itself stays (see forward.go).
+ * A file being forwarded, until its transfer ends: one cancelled or failed is told where the
+ * forward was asked for. Kept by its transfer, once the transfer is accepted (usually while the
+ * file is being handed to the protocol); until then among those waiting, by the file's path and
+ * the account it goes from, as the same file forwarded to several gets several transfers. The
+ * file itself stays (see forward.go).
  */
 typedef struct {
-    PurpleAccount *account;
+    PurpleAccount *account;    // where the forward was asked for
     char *chat;
     char *label;
+    PurpleAccount *to_account; // whose transfer it is
+    char *path;
 } staged_file;
 
-static GHashTable *staged = NULL;
+static GList *staged_waiting = NULL;
+static GHashTable *staged = NULL; // by transfer
 
 static void staged_file_free(gpointer data) {
     staged_file *file = data;
     g_free(file->chat);
     g_free(file->label);
+    g_free(file->path);
     g_free(file);
 }
 
-static void staged_transfer_ended(PurpleXfer *xfer, gpointer data) {
+// a transfer accepted: the first forward waiting for it, if one is, is its
+static void staged_transfer_accepted(PurpleXfer *xfer, gpointer data) {
     const char *path = purple_xfer_get_local_filename(xfer);
-    staged_file *file = path != NULL && staged != NULL ? g_hash_table_lookup(staged, path) : NULL;
+    for (GList *w = staged_waiting; w != NULL && path != NULL; w = w->next) {
+        staged_file *file = w->data;
+        if (file->to_account == purple_xfer_get_account(xfer) && purple_strequal(file->path, path)) {
+            staged_waiting = g_list_delete_link(staged_waiting, w);
+            if (staged == NULL) {
+                staged = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, staged_file_free);
+            }
+            g_hash_table_replace(staged, xfer, file);
+            return;
+        }
+    }
+}
+
+static void staged_transfer_ended(PurpleXfer *xfer, gpointer data) {
+    staged_file *file = staged != NULL ? g_hash_table_lookup(staged, xfer) : NULL;
     if (file == NULL) {
         return;
     }
@@ -536,7 +565,7 @@ static void staged_transfer_ended(PurpleXfer *xfer, gpointer data) {
         forward_failed(file->account, file->chat, text);
         g_free(text);
     }
-    g_hash_table_remove(staged, path);
+    g_hash_table_remove(staged, xfer);
 }
 
 static guint connect_source = 0;
@@ -548,6 +577,7 @@ static guint connect_source = 0;
 static gboolean connect_signals(gpointer plugin) {
     connect_source = 0;
     void *handle = purple_xfers_get_handle();
+    purple_signal_connect(handle, "file-send-accept", plugin, PURPLE_CALLBACK(staged_transfer_accepted), NULL);
     purple_signal_connect(handle, "file-send-complete", plugin, PURPLE_CALLBACK(staged_transfer_ended), GINT_TO_POINTER(TRUE));
     purple_signal_connect(handle, "file-send-cancel", plugin, PURPLE_CALLBACK(staged_transfer_ended), GINT_TO_POINTER(FALSE));
     purple_signal_connect(purple_conversations_get_handle(), "chat-joined", plugin, PURPLE_CALLBACK(chat_joined), NULL);
@@ -568,6 +598,12 @@ void gowhatsapp_forward_uninit(void) {
     }
     g_list_free_full(entering, (GDestroyNotify)entering_chat_free);
     entering = NULL;
+    g_list_free_full(staged_waiting, staged_file_free);
+    staged_waiting = NULL;
+    if (staged != NULL) {
+        g_hash_table_destroy(staged);
+        staged = NULL;
+    }
 }
 
 // the message's strings are freed by the caller
@@ -575,14 +611,13 @@ void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg) {
     PurpleAccount *to_account = gwamsg->blob;
     if (g_list_find(purple_accounts_get_all(), to_account) != NULL && purple_account_is_connected(to_account)) {
         purple_debug_info(GOWHATSAPP_NAME, "Sending %s to %s.\n", gwamsg->text, gwamsg->senderJid);
-        if (staged == NULL) {
-            staged = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, staged_file_free);
-        }
         staged_file *file = g_new0(staged_file, 1);
         file->account = gwamsg->account;
         file->chat = g_strdup(gwamsg->remoteJid);
         file->label = g_strdup(gwamsg->name);
-        g_hash_table_replace(staged, g_strdup(gwamsg->text), file);
+        file->to_account = to_account;
+        file->path = g_strdup(gwamsg->text);
+        staged_waiting = g_list_append(staged_waiting, file);
         // to a chat, if its protocol takes files there, else to a buddy
         PurpleConversation *chat = purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, gwamsg->senderJid, to_account);
         if (chat != NULL && !purple_conv_chat_has_left(PURPLE_CONV_CHAT(chat)) && can_send_file_to_chat(to_account, chat)) {
