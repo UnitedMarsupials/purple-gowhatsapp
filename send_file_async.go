@@ -1,6 +1,7 @@
 package main
 
 /*
+#include "constants.h"
 #include "bridge.h"
 */
 import "C"
@@ -8,6 +9,7 @@ import "C"
 import (
 	"context"
 	"errors"
+	"html"
 	"os"
 	"path/filepath"
 	"sync"
@@ -81,6 +83,8 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 		sending.mutex.Unlock()
 		if revoke {
 			sending.revoke()
+		} else if err == nil {
+			handler.show_file_sent(recipient, recipient.Server == types.GroupServer, response, filepath.Base(path), data)
 		}
 		message := ""
 		if err != nil {
@@ -89,6 +93,28 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 		C.gowhatsapp_send_file_done(xfer, C.CString(message))
 	}()
 	return nil
+}
+
+/*
+ * Shows a file just sent, by the message's ID, as one sent from another device is shown: its
+ * picture, its link and what it is. Set where media are shown so; false if it is not shown.
+ */
+var show_sent_file_media func(handler *Handler, recipient types.JID, isGroup bool, id string, data []byte) bool
+
+/*
+ * A file sent shown in its conversation as a message of ours, as this device gets no echo of what
+ * it sends and Pidgin echoes no file: by its name, unless shown as media are. Not with the echo
+ * setting "never".
+ */
+func (handler *Handler) show_file_sent(recipient types.JID, isGroup bool, response *whatsmeow.SendResponse, filename string, data []byte) {
+	if purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_NEVER) || handler.client.Store.ID == nil {
+		return
+	}
+	if show_sent_file_media != nil && show_sent_file_media(handler, recipient, isGroup, response.ID, data) {
+		return
+	}
+	id := response.ID
+	purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, response.Timestamp, "<i>"+html.EscapeString(filename)+"</i>", &id)
 }
 
 // Cancelled by the user: its message deleted, if sent already, or not sent at all
