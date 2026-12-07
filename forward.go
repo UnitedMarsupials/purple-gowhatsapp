@@ -350,12 +350,14 @@ func (handler *Handler) forwarded_file(directory string, file whatsmeow.Download
  * buddy or chat: handed to the main thread once it is there.
  */
 //export gowhatsapp_go_forward_file
-func gowhatsapp_go_forward_file(account *PurpleAccount, chat *C.char, id *C.char, user_dir *C.char, to_account *PurpleAccount, to *C.char, label *C.char) {
+func gowhatsapp_go_forward_file(account *PurpleAccount, chat *C.char, id *C.char, user_dir *C.char, to_account *PurpleAccount, to *C.char, to_chat C.int, label *C.char, text *C.char) {
 	handler, ok := handlers[account]
 	if !ok {
 		return
 	}
 	chat_string, id_string, dir, to_string, label_string := C.GoString(chat), C.GoString(id), C.GoString(user_dir), C.GoString(to), C.GoString(label)
+	// sent with the file, once it is there, or not at all
+	text_string := C.GoString(text)
 	go func() {
 		cached_message := handler.forwardable(chat_string, id_string)
 		var file whatsmeow.DownloadableMessage
@@ -381,7 +383,9 @@ func gowhatsapp_go_forward_file(account *PurpleAccount, chat *C.char, id *C.char
 			remoteJid: C.CString(jid.ToNonAD().String()),
 			senderJid: C.CString(to_string),
 			name:      C.CString(label_string),
-			text:      C.CString(path),
+			filename:  C.CString(path),
+			text:      C.CString(text_string),
+			subtype:   bool_to_Cchar(to_chat != 0),
 			isGroup:   bool_to_Cchar(jid.Server == types.GroupServer),
 			blob:      unsafe.Pointer(to_account),
 		}
