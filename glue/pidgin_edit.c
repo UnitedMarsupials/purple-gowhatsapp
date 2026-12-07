@@ -2109,8 +2109,9 @@ void gowhatsapp_pidgin_edit_uninit(void) {
     ui_available = FALSE;
 }
 
-// the label as shown is its markup, with any details on a line of their own, in grey
-enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON };
+// the label as shown is its markup, with any details on a line of their own, in grey; what is
+// searched is their text, case-folded
+enum { COLUMN_LABEL, COLUMN_INDEX, COLUMN_TICKED, COLUMN_MARKUP, COLUMN_ICON, COLUMN_SEARCHED };
 
 typedef struct {
     GtkListStore *store;
@@ -2128,13 +2129,11 @@ static gboolean list_item_visible(GtkTreeModel *model, GtkTreeIter *iter, gpoint
     if (chooser->needle == NULL || *chooser->needle == '\0') {
         return TRUE;
     }
-    gchar *label = NULL;
+    gchar *searched = NULL;
     // the details too: a group is found by a member's name
-    p_gtk_tree_model_get(model, iter, COLUMN_MARKUP, &label, -1);
-    gchar *folded = label != NULL ? g_utf8_casefold(label, -1) : NULL;
-    gboolean visible = folded != NULL && strstr(folded, chooser->needle) != NULL;
-    g_free(folded);
-    g_free(label);
+    p_gtk_tree_model_get(model, iter, COLUMN_SEARCHED, &searched, -1);
+    gboolean visible = searched != NULL && strstr(searched, chooser->needle) != NULL;
+    g_free(searched);
     return visible;
 }
 
@@ -2282,18 +2281,22 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     // let go with the dialog
     g_object_set_data_full(G_OBJECT(dialog), "gowhatsapp-chooser", chooser, list_chooser_free);
     // kept with the chooser, for the ticks of the items not shown
-    chooser->store = p_gtk_list_store_new(5, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING, chooser_icons ? p_gdk_pixbuf_get_type() : G_TYPE_OBJECT);
+    chooser->store = p_gtk_list_store_new(6, G_TYPE_STRING, G_TYPE_INT, G_TYPE_BOOLEAN, G_TYPE_STRING, chooser_icons ? p_gdk_pixbuf_get_type() : G_TYPE_OBJECT, G_TYPE_STRING);
     for (guint i = 0; i < count; i++) {
         GtkTreeIter iter;
         char *label = g_markup_escape_text(labels[i], -1);
         char *more = details != NULL && details[i] != NULL ? g_markup_escape_text(details[i], -1) : NULL;
         char *markup = more != NULL ? g_strdup_printf("%s\n<small><span foreground=\"#888888\">%s</span></small>", label, more) : g_strdup(label);
+        char *text = details != NULL && details[i] != NULL ? g_strconcat(labels[i], "\n", details[i], NULL) : g_strdup(labels[i]);
+        char *searched = g_utf8_casefold(text, -1);
+        g_free(text);
         p_gtk_list_store_append(chooser->store, &iter);
         GdkPixbuf *icon = chooser_icons && accounts != NULL && accounts[i] != NULL ? p_pidgin_create_prpl_icon(accounts[i], PIDGIN_PRPL_ICON_SMALL) : NULL;
-        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, COLUMN_ICON, icon, -1);
+        p_gtk_list_store_set(chooser->store, &iter, COLUMN_LABEL, labels[i], COLUMN_INDEX, (int)i, COLUMN_TICKED, FALSE, COLUMN_MARKUP, markup, COLUMN_ICON, icon, COLUMN_SEARCHED, searched, -1);
         if (icon != NULL) {
             g_object_unref(icon);
         }
+        g_free(searched);
         g_free(markup);
         g_free(more);
         g_free(label);
