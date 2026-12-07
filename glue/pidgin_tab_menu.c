@@ -127,12 +127,17 @@ static void add_items(GtkWidget *gtk_menu, GList *menu, PurpleConversation *conv
             }
             continue;
         }
-        if (action->label == NULL || g_hash_table_contains(seen, action->label)) {
+        // GLib 2.24, as bundled for Windows, has no g_hash_table_contains, add, nor g_list_copy_deep
+        if (action->label == NULL || g_hash_table_lookup_extended(seen, action->label, NULL, NULL)) {
             continue;
         }
-        g_hash_table_add(seen, action->label);
+        g_hash_table_insert(seen, action->label, action->label);
         GtkWidget *item = p_gtk_menu_item_new_with_label(action->label);
-        GList *item_path = g_list_append(g_list_copy_deep(path, (GCopyFunc)g_strdup, NULL), g_strdup(action->label));
+        GList *item_path = NULL;
+        for (GList *p = path; p != NULL; p = p->next) {
+            item_path = g_list_append(item_path, g_strdup(p->data));
+        }
+        item_path = g_list_append(item_path, g_strdup(action->label));
         if (action->children != NULL) {
             GtkWidget *submenu = p_gtk_menu_new();
             add_items(submenu, action->children, conv, item_path, NULL);
