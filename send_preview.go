@@ -8,6 +8,7 @@ import "C"
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"image"
 	_ "image/gif"
 	"image/jpeg"
@@ -20,8 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/alfg/mp4"
 )
 
 /*
@@ -38,6 +37,9 @@ func (handler *Handler) sends_previews() bool {
 
 // the longer side of a preview, in pixels
 const preview_size = 100
+
+// a picture of more pixels gets no preview made here: decoding it would take 4 bytes for each
+const preview_max_pixels = 50 * 1000 * 1000
 
 // a thumbnailer taking longer is given up on
 const thumbnailer_timeout = 10 * time.Second
@@ -62,8 +64,12 @@ func preview_of_picture(data []byte, mimetype string) []byte {
 	return preview
 }
 
-// a picture's preview, made of it here
+// a picture's preview, made of it here, unless it is too large to decode
 func preview_of_made(data []byte) ([]byte, uint32, uint32) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > preview_max_pixels {
+		return nil, 0, 0
+	}
 	picture, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, 0, 0
@@ -167,10 +173,14 @@ func find_thumbnailer(mimetype string) string {
 			if command == "" {
 				continue
 			}
-			if try != "" {
-				if _, err := exec.LookPath(try); err != nil {
-					continue
+			// the program run, if it is not named to try
+			if try == "" {
+				if argv := thumbnailer_argv(command, "", "", preview_size); len(argv) > 0 {
+					try = argv[0]
 				}
+			}
+			if _, err := exec.LookPath(try); try == "" || err != nil {
+				continue
 			}
 			for _, t := range types {
 				if t == mimetype {
@@ -260,20 +270,79 @@ func preview_by_thumbnailer(data []byte, mimetype string, filename string) ([]by
 	return preview_of_made(made)
 }
 
-// a video's length in seconds and its picture's size, from its header
+/*
+ * A video's length in seconds and its picture's size, from its header (ISO base media: MP4 and
+ * QuickTime): the movie header's duration and time scale, and the size in the header of its first
+ * video track. Both headers come in version 0 and 1, the latter with 64-bit times.
+ */
 func video_info(data []byte) (seconds uint32, width uint32, height uint32) {
-	video, err := mp4.OpenFromBytes(data)
-	if err != nil || video == nil || video.Moov == nil {
+	moov := mp4_box(data, "moov")
+	if moov == nil {
 		return 0, 0, 0
 	}
-	if mvhd := video.Moov.Mvhd; mvhd != nil && mvhd.Timescale > 0 {
-		seconds = uint32((uint64(mvhd.Duration) + uint64(mvhd.Timescale)/2) / uint64(mvhd.Timescale))
-	}
-	for _, trak := range video.Moov.Traks {
-		if trak.Tkhd != nil && trak.Mdia != nil && trak.Mdia.Hdlr != nil && trak.Mdia.Hdlr.Handler == "vide" {
-			width, height = uint32(trak.Tkhd.GetWidth()), uint32(trak.Tkhd.GetHeight())
-			break
+	if mvhd := mp4_box(moov, "mvhd"); len(mvhd) >= 4 {
+		var timescale uint32
+		var duration uint64
+		if mvhd[0] == 1 && len(mvhd) >= 32 {
+			timescale, duration = binary.BigEndian.Uint32(mvhd[20:]), binary.BigEndian.Uint64(mvhd[24:])
+		} else if mvhd[0] == 0 && len(mvhd) >= 20 {
+			timescale, duration = binary.BigEndian.Uint32(mvhd[12:]), uint64(binary.BigEndian.Uint32(mvhd[16:]))
+		}
+		if timescale > 0 && duration/uint64(timescale) < 1<<32 {
+			seconds = uint32((duration + uint64(timescale)/2) / uint64(timescale))
 		}
 	}
+	for rest := moov; ; {
+		var trak []byte
+		trak, rest = mp4_next_box(rest, "trak")
+		if trak == nil {
+			break
+		}
+		hdlr := mp4_box(mp4_box(trak, "mdia"), "hdlr")
+		if len(hdlr) < 12 || string(hdlr[8:12]) != "vide" {
+			continue
+		}
+		tkhd := mp4_box(trak, "tkhd")
+		// past the times, IDs and duration: reserved 8, layer 2, group 2, volume 2, reserved 2, matrix 36
+		offset := 4 + 20 + 52
+		if len(tkhd) > 0 && tkhd[0] == 1 {
+			offset = 4 + 32 + 52
+		}
+		if len(tkhd) >= offset+8 {
+			// fixed-point 16.16
+			width, height = binary.BigEndian.Uint32(tkhd[offset:])>>16, binary.BigEndian.Uint32(tkhd[offset+4:])>>16
+		}
+		break
+	}
 	return seconds, width, height
+}
+
+// the content of the first box of the type among the boxes in data, or nil
+func mp4_box(data []byte, kind string) []byte {
+	box, _ := mp4_next_box(data, kind)
+	return box
+}
+
+// the content of the first box of the type among the boxes in data, and the boxes after it
+func mp4_next_box(data []byte, kind string) ([]byte, []byte) {
+	for len(data) >= 8 {
+		size, header := uint64(binary.BigEndian.Uint32(data)), uint64(8)
+		switch size {
+		case 0: // to the end
+			size = uint64(len(data))
+		case 1: // 64-bit size
+			if len(data) < 16 {
+				return nil, nil
+			}
+			size, header = binary.BigEndian.Uint64(data[8:]), 16
+		}
+		if size < header || size > uint64(len(data)) {
+			return nil, nil
+		}
+		if string(data[4:8]) == kind {
+			return data[header:size], data[size:]
+		}
+		data = data[size:]
+	}
+	return nil, nil
 }
