@@ -1865,6 +1865,16 @@ static void conversation_created(PurpleConversation *conv, gpointer data) {
     }
 }
 
+// whether the string is in the list, ended by NULL: g_strv_contains is GLib 2.44's
+static gboolean listed(const char *const *list, const char *string) {
+    for (; *list != NULL; list++) {
+        if (purple_strequal(*list, string)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 // Pidgin registers its conversation window's signals after protocol plug-ins are loaded
 /*
  * A window of information about a person or group, as tdlib-purple has one, which Get Info opens:
@@ -1943,9 +1953,9 @@ static int line_kinds(const char *html) {
         char *extension = dot != NULL ? g_ascii_strdown(dot, end - dot) : g_strdup("");
         static const char *const pictured[] = {"jpg", "jpeg", "png", "gif", "webp", "heic", "mp4", "webm", "mov", "3gp", "mkv", NULL};
         static const char *const heard[] = {"ogg", "oga", "opus", "m4a", "mp3", "aac", "wav", "flac", NULL};
-        if (g_strv_contains(pictured, extension)) {
+        if (listed(pictured, extension)) {
             kinds |= 1 << INFO_MEDIA;
-        } else if (g_strv_contains(heard, extension)) {
+        } else if (listed(heard, extension)) {
             kinds |= 1 << INFO_AUDIO;
         } else {
             kinds |= 1 << INFO_FILES;
