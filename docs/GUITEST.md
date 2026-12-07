@@ -261,6 +261,12 @@ that too, and press OK.
 * Typing narrows the list to the labels with what is typed; the one ticked first stays ticked
   while the list shows only the second. With none ticked, Enter forwards to the one picked.
 
+Forward one more, typing a few letters that leave several in the list, then pressing Down and Up
+in the field, past both ends too.
+
+* The one picked moves down and up the list, scrolled to; the text typed and the cursor stay in
+  the field, and at either end the pick stays put. Enter forwards to the one picked.
+
 * Each arrives at both, marked "Forwarded" on the phone and in the second account; the photo as a
   photo, with its caption.
 * The test group shows ours once sent, "Forwarded" over it, with any echo setting but "never":

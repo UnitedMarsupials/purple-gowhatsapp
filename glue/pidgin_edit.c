@@ -104,6 +104,13 @@ static GtkWidget *(*p_gtk_label_new)(const gchar *str);
 static void (*p_gtk_widget_destroy)(GtkWidget *widget);
 // the protocols' icons in the list, if these are found too
 static gboolean chooser_icons = FALSE;
+// Up and Down in a list's search field: GTK 2.22 on tells an input method's own use of them
+static GtkTreePath *(*p_gtk_tree_model_get_path)(GtkTreeModel *tree_model, GtkTreeIter *iter);
+static void (*p_gtk_tree_path_free)(GtkTreePath *path);
+static gint (*p_gtk_tree_path_compare)(const GtkTreePath *a, const GtkTreePath *b);
+static void (*p_gtk_tree_view_scroll_to_cell)(GtkTreeView *tree_view, GtkTreePath *path, GtkTreeViewColumn *column, gboolean use_align, gfloat row_align, gfloat col_align);
+static gboolean (*p_gtk_entry_im_context_filter_keypress)(GtkEntry *entry, GdkEventKey *event);
+static gboolean chooser_arrows = FALSE;
 static GdkPixbuf *(*p_pidgin_create_prpl_icon)(PurpleAccount *account, PidginPrplIconSize size);
 static GType (*p_gdk_pixbuf_get_type)(void);
 static GtkCellRenderer *(*p_gtk_cell_renderer_pixbuf_new)(void);
@@ -2071,6 +2078,15 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, pidgin_create_prpl_icon) &&
         LOOK_UP(self, gdk_pixbuf_get_type) &&
         LOOK_UP(self, gtk_cell_renderer_pixbuf_new);
+    chooser_arrows = chooser_available &&
+        LOOK_UP(self, gtk_tree_model_get_path) &&
+        LOOK_UP(self, gtk_tree_path_free) &&
+        LOOK_UP(self, gtk_tree_path_compare) &&
+        LOOK_UP(self, gtk_tree_view_scroll_to_cell);
+    if (chooser_available && !chooser_arrows) {
+        purple_debug_warning(GOWHATSAPP_NAME, "Cannot move through lists from their search: some of GTK is not found.\n");
+    }
+    LOOK_UP(self, gtk_entry_im_context_filter_keypress);
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
@@ -2132,6 +2148,57 @@ static void list_search_changed(GtkEditable *editable, gpointer data) {
     if (p_gtk_tree_model_get_iter_first(chooser->filter, &first)) {
         p_gtk_tree_selection_select_iter(p_gtk_tree_view_get_selection((GtkTreeView *)chooser->view), &first);
     }
+}
+
+/*
+ * Up and Down in the search field go through the list as narrowed down, what is typed staying
+ * where it is, so that the one picked can be changed without leaving it.
+ */
+static gboolean list_search_key_pressed(GtkWidget *entry, GdkEventKey *event, gpointer data) {
+    gboolean up = event->keyval == GDK_Up || event->keyval == GDK_KP_Up;
+    gboolean down = event->keyval == GDK_Down || event->keyval == GDK_KP_Down;
+    if ((!up && !down) || (event->state & (GDK_SHIFT_MASK | GDK_CONTROL_MASK | GDK_MOD1_MASK))) {
+        return FALSE;
+    }
+    // an input method choosing among its candidates by them keeps them
+    if (p_gtk_entry_im_context_filter_keypress != NULL && p_gtk_entry_im_context_filter_keypress((GtkEntry *)entry, event)) {
+        return TRUE;
+    }
+    list_chooser *chooser = data;
+    GtkTreeView *view = (GtkTreeView *)chooser->view;
+    GtkTreeSelection *selection = p_gtk_tree_view_get_selection(view);
+    GtkTreeModel *model = chooser->filter;
+    GtkTreeIter selected, next;
+    gboolean found = FALSE;
+    if (!p_gtk_tree_selection_get_selected(selection, NULL, &selected)) {
+        found = p_gtk_tree_model_get_iter_first(model, &next);
+    } else if (down) {
+        next = selected;
+        found = p_gtk_tree_model_iter_next(model, &next);
+    } else {
+        // GTK 2 has no way back but from the first
+        GtkTreePath *target = p_gtk_tree_model_get_path(model, &selected);
+        GtkTreeIter iter;
+        for (gboolean more = p_gtk_tree_model_get_iter_first(model, &iter); more; more = p_gtk_tree_model_iter_next(model, &iter)) {
+            GtkTreePath *path = p_gtk_tree_model_get_path(model, &iter);
+            gboolean last = p_gtk_tree_path_compare(path, target) == 0;
+            p_gtk_tree_path_free(path);
+            if (last) {
+                break;
+            }
+            next = iter;
+            found = TRUE;
+        }
+        p_gtk_tree_path_free(target);
+    }
+    if (found) {
+        p_gtk_tree_selection_select_iter(selection, &next);
+        GtkTreePath *path = p_gtk_tree_model_get_path(model, &next);
+        p_gtk_tree_view_scroll_to_cell(view, path, NULL, FALSE, 0, 0);
+        p_gtk_tree_path_free(path);
+    }
+    // not to the next widget, as GTK takes Up and Down to mean, at either end
+    return TRUE;
 }
 
 static void list_item_activated(GtkTreeView *view, GtkTreePath *path, GtkTreeViewColumn *column, gpointer dialog) {
@@ -2247,6 +2314,9 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
     chooser->entry = p_gtk_entry_new();
     p_gtk_entry_set_activates_default((GtkEntry *)chooser->entry, TRUE);
     g_signal_connect(chooser->entry, "changed", G_CALLBACK(list_search_changed), chooser);
+    if (chooser_arrows) {
+        g_signal_connect(chooser->entry, "key-press-event", G_CALLBACK(list_search_key_pressed), chooser);
+    }
     GtkWidget *scrolled = p_gtk_scrolled_window_new(NULL, NULL);
     p_gtk_scrolled_window_set_policy((GtkScrolledWindow *)scrolled, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     p_gtk_container_add((GtkContainer *)scrolled, chooser->view);
