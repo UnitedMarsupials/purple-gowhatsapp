@@ -1069,7 +1069,7 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
     // message and it is asked for once more; where the message is not shown, as when its link is followed in the
     // log, a notice says it, and it is given when asked for after that
     char *warning_key = fetch_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, variant);
-    gboolean warned = item == NULL ? g_hash_table_contains(warnings, warning_key) :
+    gboolean warned = item == NULL ? g_hash_table_lookup_extended(warnings, warning_key, NULL, NULL) :
         find_link(item, variant) == NULL || gwamsg->name == NULL || gwamsg->name[0] == '\0' ||
         ((what & FETCH_WARNED) && said_before(item, variant, gwamsg->name));
     gboolean gives = (what & FETCH_GIVES) && path && path[0] && !(verdict & GOWHATSAPP_VERDICT_UNCLICKABLE) &&
@@ -1085,7 +1085,7 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
             (verdict & GOWHATSAPP_VERDICT_UNCLICKABLE) ? "" : ".\n\nAsk for it again to have it anyway", path);
         purple_notify_warning(NULL, "WhatsApp", "The file was not given", reason);
         g_free(reason);
-        g_hash_table_add(warnings, g_strdup(warning_key));
+        g_hash_table_insert(warnings, g_strdup(warning_key), GINT_TO_POINTER(TRUE)); // g_hash_table_add: GLib 2.32
     }
     const char *mimetype = item != NULL ? item->mimetype : NULL;
     if (what & FETCH_DRAG) {
