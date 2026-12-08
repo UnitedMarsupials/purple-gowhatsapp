@@ -8,10 +8,11 @@
 #include <gtkconvwin.h>
 
 /*
- * Pidgin's menu of a window's tabs (Close, Close other tabs, ...) is the notebook's own popup,
- * which GTK opens on the right button pressed on a tab. Pressed so, ahead of GTK, the items of the
- * conversation under the pointer are put at its end, after a separator, made anew each time, as
- * the conversation and its menu change. Picking one finds the buddy or chat and its menu again,
+ * Pidgin's menu of a window's tabs is the notebook's own popup, which GTK opens on the right
+ * button pressed on a tab: an item for each tab, then Pidgin's (Close other tabs, ...), which it
+ * adds the first time, just after this. Pressed so, ahead of Pidgin and GTK, the items of the
+ * conversation under the pointer are put right after the tabs' items, after a separator, so as to
+ * be in the same place each time: made anew each time, as the conversation and its menu change. Picking one finds the buddy or chat and its menu again,
  * and the item by its labels, as either may have changed or gone meanwhile.
  */
 
@@ -29,6 +30,8 @@ static GtkWidget *(*p_gtk_menu_item_new_with_label)(const gchar *label);
 static GtkWidget *(*p_gtk_separator_menu_item_new)(void);
 static void (*p_gtk_menu_item_set_submenu)(GtkMenuItem *menu_item, GtkWidget *submenu);
 static void (*p_gtk_menu_shell_append)(GtkMenuShell *menu_shell, GtkWidget *child);
+static void (*p_gtk_menu_shell_insert)(GtkMenuShell *menu_shell, GtkWidget *child, gint position);
+static gint (*p_gtk_notebook_get_n_pages)(GtkNotebook *notebook);
 
 #define LOOK_UP(module, name) g_module_symbol(module, #name, (gpointer *)&p_##name)
 
@@ -111,17 +114,26 @@ static void tab_item_picked(GtkWidget *item, gpointer data) {
     menu_free(menu);
 }
 
+// into the GTK menu at the position, moved on, or at its end if NULL
+static void put_item(GtkWidget *gtk_menu, GtkWidget *item, gint *position) {
+    if (position != NULL) {
+        p_gtk_menu_shell_insert((GtkMenuShell *)gtk_menu, item, (*position)++);
+    } else {
+        p_gtk_menu_shell_append((GtkMenuShell *)gtk_menu, item);
+    }
+}
+
 /*
- * The items of the menu, into the GTK menu, and each item made kept in ours if given; labels said
- * twice at one level are put once, the first.
+ * The items of the menu, into the GTK menu at the position (at its end if NULL), and each item made
+ * kept in ours if given; labels said twice at one level are put once, the first.
  */
-static void add_items(GtkWidget *gtk_menu, GList *menu, PurpleConversation *conv, GList *path, GPtrArray *ours) {
+static void add_items(GtkWidget *gtk_menu, gint *position, GList *menu, PurpleConversation *conv, GList *path, GPtrArray *ours) {
     GHashTable *seen = g_hash_table_new(g_str_hash, g_str_equal);
     for (GList *m = menu; m != NULL; m = m->next) {
         PurpleMenuAction *action = m->data;
         if (action == NULL) {
             GtkWidget *separator = p_gtk_separator_menu_item_new();
-            p_gtk_menu_shell_append((GtkMenuShell *)gtk_menu, separator);
+            put_item(gtk_menu, separator, position);
             if (ours != NULL) {
                 g_ptr_array_add(ours, separator);
             }
@@ -140,7 +152,7 @@ static void add_items(GtkWidget *gtk_menu, GList *menu, PurpleConversation *conv
         item_path = g_list_append(item_path, g_strdup(action->label));
         if (action->children != NULL) {
             GtkWidget *submenu = p_gtk_menu_new();
-            add_items(submenu, action->children, conv, item_path, NULL);
+            add_items(submenu, NULL, action->children, conv, item_path, NULL);
             p_gtk_menu_item_set_submenu((GtkMenuItem *)item, submenu);
             g_list_free_full(item_path, g_free);
         } else if (action->callback != NULL) {
@@ -154,7 +166,7 @@ static void add_items(GtkWidget *gtk_menu, GList *menu, PurpleConversation *conv
             p_gtk_widget_set_sensitive(item, FALSE);
             g_list_free_full(item_path, g_free);
         }
-        p_gtk_menu_shell_append((GtkMenuShell *)gtk_menu, item);
+        put_item(gtk_menu, item, position);
         if (ours != NULL) {
             g_ptr_array_add(ours, item);
         }
@@ -208,10 +220,12 @@ static gboolean tabs_pressed(GSignalInvocationHint *hint, guint count, const GVa
         }
         GList *items = node_menu(account, conversation_node(account, purple_conversation_get_name(conv), purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT));
         if (items != NULL) {
+            // after the tabs' items, one for each page
+            gint position = p_gtk_notebook_get_n_pages(tabs);
             GtkWidget *separator = p_gtk_separator_menu_item_new();
-            p_gtk_menu_shell_append((GtkMenuShell *)menu, separator);
+            put_item(menu, separator, &position);
             g_ptr_array_add(ours, separator);
-            add_items(menu, items, conv, NULL, ours);
+            add_items(menu, &position, items, conv, NULL, ours);
             for (guint i = 0; i < ours->len; i++) {
                 p_gtk_widget_show_all(g_ptr_array_index(ours, i));
             }
@@ -244,7 +258,9 @@ void gowhatsapp_pidgin_tab_menu_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_menu_item_new_with_label) &&
         LOOK_UP(self, gtk_separator_menu_item_new) &&
         LOOK_UP(self, gtk_menu_item_set_submenu) &&
-        LOOK_UP(self, gtk_menu_shell_append);
+        LOOK_UP(self, gtk_menu_shell_append) &&
+        LOOK_UP(self, gtk_menu_shell_insert) &&
+        LOOK_UP(self, gtk_notebook_get_n_pages);
     g_module_close(self);
     if (!found) {
         purple_debug_warning(GOWHATSAPP_NAME, "Cannot add to the menu of tabs: some of Pidgin or GTK is not found\n");
