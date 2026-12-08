@@ -240,23 +240,153 @@ static void fetch_item(media_item *item, const char *variant, int what) {
     fetch(item->account, item->chat, item->id, variant, item->path, item->sha256_hex, what);
 }
 
-static void open_file(const char *path) {
+/*
+ * A file opened, as Pidgin would open its link: with xdg-open, but run here, where the desktop is
+ * this computer's (Pidgin's, on Unix), so that its failing is told, which Pidgin does not: with
+ * no program for the file's type, say, clicking its link did nothing at all. Told in the
+ * conversation, if one is given and open, else in a dialog: what it wrote to its standard error
+ * with it, read from a file of its own, not from a pipe, which a viewer it starts would inherit,
+ * to be killed by writing to it once it is no longer read. Elsewhere (Finch, bitlbee, Windows),
+ * the front-end opens the link, as before.
+ */
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+typedef struct {
+    int errors; // the opener's standard error, read from its start
+    PurpleAccount *account;
+    char *chat;
+    char *name;
+} opening;
+
+static void redirect_errors(gpointer data) {
+    // in the child, where GLib has closed all other descriptors already
+    int fd = open(data, O_WRONLY | O_APPEND);
+    if (fd >= 0) {
+        dup2(fd, STDERR_FILENO);
+        close(fd);
+    }
+}
+
+static void open_failed(PurpleAccount *account, const char *chat, const char *name, const char *reason) {
+    char *text = g_strdup_printf("Could not open %s: %s", name, reason);
+    PurpleConversation *conv = account != NULL && chat != NULL && g_list_find(purple_accounts_get_all(), account) != NULL ?
+        purple_find_conversation_with_account(PURPLE_CONV_TYPE_ANY, chat, account) : NULL;
+    if (conv != NULL) {
+        char *escaped = g_markup_escape_text(text, -1);
+        purple_conversation_write(conv, NULL, escaped, PURPLE_MESSAGE_SYSTEM | PURPLE_MESSAGE_ERROR | PURPLE_MESSAGE_NO_LOG, time(NULL));
+        g_free(escaped);
+    } else {
+        purple_notify_error(NULL, "WhatsApp", "The file could not be opened", text);
+    }
+    g_free(text);
+}
+
+static void opener_exited(GPid pid, gint status, gpointer data) {
+    opening *o = data;
+    g_spawn_close_pid(pid);
+    if (!(WIFEXITED(status) && WEXITSTATUS(status) == 0)) {
+        // the start of what it wrote, as much as a line holds
+        char buffer[512];
+        ssize_t size = pread(o->errors, buffer, sizeof(buffer), 0);
+        GString *reason = g_string_new(NULL);
+        if (WIFEXITED(status)) {
+            g_string_printf(reason, "xdg-open failed with exit code %d", WEXITSTATUS(status));
+        } else {
+            g_string_printf(reason, "xdg-open was killed by signal %d", WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+        }
+        if (size > 0) {
+            const gchar *end = NULL;
+            g_utf8_validate(buffer, size, &end);
+            gssize valid = end - buffer;
+            while (valid > 0 && g_ascii_isspace(buffer[valid - 1])) {
+                valid--;
+            }
+            if (valid > 0) {
+                g_string_append(reason, ": ");
+                g_string_append_len(reason, buffer, valid);
+                if (end - buffer < size || size == (ssize_t)sizeof(buffer)) {
+                    g_string_append(reason, "\u2026");
+                }
+            }
+        }
+        purple_debug_warning(GOWHATSAPP_NAME, "Opening %s: %s\n", o->name, reason->str);
+        open_failed(o->account, o->chat, o->name, reason->str);
+        g_string_free(reason, TRUE);
+    }
+    close(o->errors);
+    g_free(o->chat);
+    g_free(o->name);
+    g_free(o);
+}
+
+// TRUE if the opener was started, its outcome to be told; FALSE if the front-end is to open it
+static gboolean open_with_xdg_open(const char *uri, const char *name, PurpleAccount *account, const char *chat) {
+    if (!gowhatsapp_pidgin_ui_available()) {
+        return FALSE;
+    }
+    char *program = g_find_program_in_path("xdg-open");
+    if (program == NULL) {
+        return FALSE;
+    }
+    g_free(program);
+    char *errors_path = NULL;
+    int errors = g_file_open_tmp("gowhatsapp-opener-XXXXXX", &errors_path, NULL);
+    if (errors < 0) {
+        return FALSE;
+    }
+    char *argv[] = {"xdg-open", (char *)uri, NULL};
+    GPid pid;
+    GError *error = NULL;
+    gboolean started = g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL,
+        redirect_errors, errors_path, &pid, &error);
+    // gone once the opener, and whatever it starts, are done with it
+    g_unlink(errors_path);
+    g_free(errors_path);
+    if (!started) {
+        close(errors);
+        char *reason = g_strdup_printf("xdg-open could not be run: %s", error->message);
+        open_failed(account, chat, name, reason);
+        g_free(reason);
+        g_error_free(error);
+        return TRUE;
+    }
+    purple_debug_misc(GOWHATSAPP_NAME, "Opening %s with xdg-open.\n", uri);
+    opening *o = g_new0(opening, 1);
+    o->errors = errors;
+    o->account = account;
+    o->chat = g_strdup(chat);
+    o->name = g_strdup(name);
+    g_child_watch_add(pid, opener_exited, o);
+    return TRUE;
+}
+#endif
+
+// the conversation it was asked for in, if any, told if it cannot be opened
+static void open_file(const char *path, PurpleAccount *account, const char *chat) {
     // a file-naming template may give a path relative to the working directory
     char *here = g_get_current_dir();
     char *absolute = g_path_is_absolute(path) ? g_strdup(path) : g_build_filename(here, path, NULL);
     char *uri = g_filename_to_uri(absolute, NULL, NULL);
+    char *name = g_path_get_basename(absolute);
     g_free(absolute);
     g_free(here);
     if (uri != NULL) {
+#ifndef _WIN32
+        if (!open_with_xdg_open(uri, name, account, chat))
+#endif
         purple_notify_uri(NULL, uri);
         g_free(uri);
     }
+    g_free(name);
 }
 
 void gowhatsapp_open_media_cache(void) {
     char *directory = g_build_filename(purple_user_dir(), "whatsapp-media", NULL);
     g_mkdir_with_parents(directory, 0700);
-    open_file(directory);
+    open_file(directory, NULL, NULL);
     g_free(directory);
 }
 
@@ -1082,7 +1212,7 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
         g_free(dragged);
     }
     if (gives && (what & FETCH_OPEN)) {
-        open_file(path);
+        open_file(path, gwamsg->account, gwamsg->remoteJid);
     }
     if (gives && (what & FETCH_COPY)) {
         gowhatsapp_pidgin_copy_file(path, mimetype);
