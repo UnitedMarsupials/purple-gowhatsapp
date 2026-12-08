@@ -48,7 +48,8 @@ finds a menu, as one of Pidgin's windows.
 
 Copy a picture in an image viewer, and a few files in a file manager, other than JPEG or PNG
 pictures, MP4 videos (which go as photos and videos, placeholders `[Image#N]` and `[Video#N]`);
-paste each into a message, add text after each placeholder, and send.
+paste each into a message, with some text before the first placeholder and after each one, and
+send.
 
 * Each goes into the input field at the cursor as a thumbnail five lines of its font tall, its
   placeholder (`[Image#1]` for the picture, `[name#2]` for a file) and path in its tooltip: the
@@ -73,8 +74,9 @@ out with Backspace, type `[shot.png#1]` in its place, with that number, and send
 
 * It arrives as a file named `shot.png`, not as a photo.
 * A placeholder of a number never pasted stays text.
-* A file whose name has `#`, `[` or `]` gets them as `_` in its placeholder, and goes under its
-  own name.
+* A file other than a picture or video whose name has `#`, `[` or `]` gets them as `_` in its
+  placeholder, and goes under its own name. (A picture or video, `a#b.jpg` say, gets `[Image#N]`
+  or `[Video#N]`, and goes as a photo or video.)
 
 ### F4. Pasting without Pidgin's window
 

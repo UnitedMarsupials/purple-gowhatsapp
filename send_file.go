@@ -89,6 +89,7 @@ func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data 
 	if err != nil {
 		return nil, fmt.Errorf("failed to upload file: %v", err)
 	}
+	handler.expire_file_message(msg)
 	send_response, err := handler.client.SendMessage(context.Background(), recipient, msg)
 	if err != nil {
 		return nil, fmt.Errorf("error sending file: %v", err)

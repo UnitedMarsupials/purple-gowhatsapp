@@ -232,7 +232,18 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
 		purple_display_system_message(handler.account, chat, isGroup, "Unable to send: "+reason)
 		return false
 	}
-	for _, part := range parts {
+	// every file read first: one gone sends no part of the message
+	datas := make([][]byte, len(parts))
+	for i, part := range parts {
+		if part.file != nil {
+			data, err := os.ReadFile(part.file.path)
+			if err != nil {
+				return fail(fmt.Sprintf("%s cannot be read: %v", part.file.path, err))
+			}
+			datas[i] = data
+		}
+	}
+	for i, part := range parts {
 		if part.file == nil {
 			// as text, a command or not: the command was the message's, if any
 			if part.text != "" && !handler.send_literal_text(recipient, isGroup, part.text) {
@@ -240,11 +251,9 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
 			}
 			continue
 		}
-		data, err := os.ReadFile(part.file.path)
-		if err != nil {
-			return fail(fmt.Sprintf("%s cannot be read: %v", part.file.path, err))
-		}
+		data := datas[i]
 		var response *whatsmeow.SendResponse
+		var err error
 		if part.as_file {
 			response, err = handler.send_document_bytes(recipient, isGroup, data, part.name, part.text)
 		} else {
@@ -295,6 +304,36 @@ func (handler *Handler) send_literal_text(recipient types.JID, isGroup bool, tex
 	return true
 }
 
+/*
+ * A file's message made to disappear as the account's "Message duration in days" says, as its text
+ * messages do: the expiration in the context of whichever kind it is, its other context kept.
+ */
+func (handler *Handler) expire_file_message(msg *waE2E.Message) {
+	days := purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0)
+	if days <= 0 || msg == nil {
+		return
+	}
+	expiration := proto.Uint32(uint32(days) * 24 * 60 * 60)
+	set := func(context **waE2E.ContextInfo) {
+		if *context == nil {
+			*context = &waE2E.ContextInfo{}
+		}
+		(*context).Expiration = expiration
+	}
+	switch {
+	case msg.ImageMessage != nil:
+		set(&msg.ImageMessage.ContextInfo)
+	case msg.VideoMessage != nil:
+		set(&msg.VideoMessage.ContextInfo)
+	case msg.AudioMessage != nil:
+		set(&msg.AudioMessage.ContextInfo)
+	case msg.DocumentMessage != nil:
+		set(&msg.DocumentMessage.ContextInfo)
+	case msg.StickerMessage != nil:
+		set(&msg.StickerMessage.ContextInfo)
+	}
+}
+
 func html_escape(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(text, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
 }
@@ -310,6 +349,7 @@ func (handler *Handler) send_document_bytes(recipient types.JID, isGroup bool, d
 	if err != nil {
 		return nil, fmt.Errorf("failed to upload file: %v", err)
 	}
+	handler.expire_file_message(msg)
 	response, err := handler.client.SendMessage(context.Background(), recipient, msg)
 	if err != nil {
 		return nil, fmt.Errorf("error sending file: %v", err)
