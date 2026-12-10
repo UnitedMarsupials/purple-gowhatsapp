@@ -174,6 +174,25 @@ static void add_items(GtkWidget *gtk_menu, gint *position, GList *menu, PurpleCo
     g_hash_table_destroy(seen);
 }
 
+// The conversation whose page is child, if widget is in its name bar
+static PidginConversation *bar_pressed(PidginWindow *win, GtkWidget *child, GtkWidget *widget) {
+    for (GList *c = win->gtkconvs; c != NULL; c = c->next) {
+        PidginConversation *gtkconv = c->data;
+        if (gtkconv->tab_cont != child || gtkconv->infopane_hbox == NULL) {
+            continue;
+        }
+        // the event box around the bar
+        GtkWidget *bar = p_gtk_widget_get_parent(gtkconv->infopane_hbox);
+        for (GtkWidget *w = widget; w != NULL && w != child; w = p_gtk_widget_get_parent(w)) {
+            if (w == bar || w == gtkconv->infopane_hbox) {
+                return gtkconv;
+            }
+        }
+        return NULL;
+    }
+    return NULL;
+}
+
 // The right button pressed on a window's tabs: ahead of Pidgin and of GTK, which opens the menu
 static gboolean tabs_pressed(GSignalInvocationHint *hint, guint count, const GValue *params, gpointer data) {
     GtkWidget *widget = count > 1 ? g_value_get_object(&params[0]) : NULL;
@@ -195,8 +214,11 @@ static gboolean tabs_pressed(GSignalInvocationHint *hint, guint count, const GVa
         if (within == NULL) {
             continue;
         }
-        // a press in a tab's page has the page's own menu
-        if (child != NULL ? p_gtk_notebook_page_num(tabs, child) >= 0 : event->window != tabs->event_window) {
+        // a press in a tab's page has the page's own menu, but for the bar with the conversation's
+        // name: a window of one conversation shows it instead of the tabs, and a chat's passes the
+        // press on to the tabs, for their menu
+        PidginConversation *in_bar = child != NULL ? bar_pressed(win, child, widget) : NULL;
+        if (in_bar == NULL && (child != NULL ? p_gtk_notebook_page_num(tabs, child) >= 0 : event->window != tabs->event_window)) {
             break;
         }
         GtkWidget *menu = tabs->menu;
@@ -212,7 +234,7 @@ static gboolean tabs_pressed(GSignalInvocationHint *hint, guint count, const GVa
             p_gtk_widget_destroy(g_ptr_array_index(ours, i));
         }
         g_ptr_array_set_size(ours, 0);
-        PidginConversation *gtkconv = p_pidgin_conv_window_get_gtkconv_at_index(win, p_pidgin_conv_get_tab_at_xy(win, event->x_root, event->y_root, NULL));
+        PidginConversation *gtkconv = in_bar != NULL ? in_bar : p_pidgin_conv_window_get_gtkconv_at_index(win, p_pidgin_conv_get_tab_at_xy(win, event->x_root, event->y_root, NULL));
         PurpleConversation *conv = gtkconv != NULL ? gtkconv->active_conv : NULL;
         PurpleAccount *account = conv != NULL ? purple_conversation_get_account(conv) : NULL;
         if (account == NULL || !purple_strequal(purple_account_get_protocol_id(account), GOWHATSAPP_PRPL_ID)) {
