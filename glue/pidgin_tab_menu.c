@@ -203,8 +203,8 @@ static gboolean tabs_pressed(GSignalInvocationHint *hint, guint count, const GVa
     if (event == NULL || event->type != GDK_BUTTON_PRESS || event->button != 3) {
         return TRUE;
     }
-    // pressed on a tab's label, or the icon or button beside it, the label's own widget has it
-    // first, and the notebook only after, if at all
+    // pressed on a tab's label or the icon beside it, the label's own widget has it first, and
+    // the notebook only after; the close button keeps it, and no menu opens there, as in Pidgin
     for (GList *w = p_pidgin_conv_windows_get_list(); w != NULL; w = w->next) {
         PidginWindow *win = w->data;
         GtkNotebook *tabs = (GtkNotebook *)win->notebook;
