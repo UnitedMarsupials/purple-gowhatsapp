@@ -166,6 +166,10 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 		return false
 	}
 	handler.log.Infof("After decomposing, message is „%s“ with %d images.", body_text, len(image_ids))
+	if expiration == 0 {
+		// typed with markup, the command shows only now
+		expiration, body_text = parse_expire_command(body_text)
+	}
 	if is_edit, reference, new_text := parse_edit_command(body_text); is_edit {
 		if len(image_ids) > 0 {
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to edit: an edit cannot add a picture.")
