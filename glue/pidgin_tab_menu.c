@@ -52,7 +52,8 @@ typedef struct {
 static void tab_pick_free(gpointer data, GClosure *closure) {
     tab_pick *pick = data;
     g_free(pick->name);
-    g_list_free_full(pick->path, g_free);
+    g_list_foreach(pick->path, (GFunc)g_free, NULL);
+    g_list_free(pick->path);
     g_free(pick);
 }
 
@@ -154,7 +155,8 @@ static void add_items(GtkWidget *gtk_menu, gint *position, GList *menu, PurpleCo
             GtkWidget *submenu = p_gtk_menu_new();
             add_items(submenu, NULL, action->children, conv, item_path, NULL);
             p_gtk_menu_item_set_submenu((GtkMenuItem *)item, submenu);
-            g_list_free_full(item_path, g_free);
+            g_list_foreach(item_path, (GFunc)g_free, NULL);
+            g_list_free(item_path);
         } else if (action->callback != NULL) {
             tab_pick *pick = g_new0(tab_pick, 1);
             pick->account = purple_conversation_get_account(conv);
@@ -164,7 +166,8 @@ static void add_items(GtkWidget *gtk_menu, gint *position, GList *menu, PurpleCo
             g_signal_connect_data(G_OBJECT(item), "activate", G_CALLBACK(tab_item_picked), pick, tab_pick_free, 0);
         } else {
             p_gtk_widget_set_sensitive(item, FALSE);
-            g_list_free_full(item_path, g_free);
+            g_list_foreach(item_path, (GFunc)g_free, NULL);
+            g_list_free(item_path);
         }
         put_item(gtk_menu, item, position);
         if (ours != NULL) {
