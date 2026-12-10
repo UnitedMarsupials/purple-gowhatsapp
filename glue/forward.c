@@ -616,9 +616,11 @@ void gowhatsapp_forward_uninit(void) {
         g_source_remove(connect_source);
         connect_source = 0;
     }
-    g_list_free_full(entering, (GDestroyNotify)entering_chat_free);
+    g_list_foreach(entering, (GFunc)entering_chat_free, NULL);
+    g_list_free(entering);
     entering = NULL;
-    g_list_free_full(staged_waiting, staged_file_free);
+    g_list_foreach(staged_waiting, (GFunc)staged_file_free, NULL);
+    g_list_free(staged_waiting);
     staged_waiting = NULL;
     if (staged != NULL) {
         g_hash_table_destroy(staged);
