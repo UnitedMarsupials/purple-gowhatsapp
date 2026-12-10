@@ -48,7 +48,8 @@ static void keep_conversations(PurpleAccount *account, const char *name) {
             continue;
         }
         purple_conversation_write(conv, NULL, notice, PURPLE_MESSAGE_SYSTEM | PURPLE_MESSAGE_NO_LINKIFY, time(NULL));
-        g_list_free_full(conv->logs, (GDestroyNotify)purple_log_free);
+        g_list_foreach(conv->logs, (GFunc)purple_log_free, NULL);
+        g_list_free(conv->logs);
         conv->logs = NULL;
         if (standin == NULL) {
             standin = new_standin(account);
