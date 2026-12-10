@@ -42,8 +42,9 @@ type file_sending struct {
 var file_sendings = map[C.uintptr_t]*file_sending{}
 var file_sendings_mutex sync.Mutex
 
-// those whose messages are being sent, kept past their transfers' ends
-var file_messages_sending = map[*file_sending]struct{}{}
+// what is being sent for files, kept past their transfers' ends: their messages and the
+// deletions of those cancelled late, each closing its channel once done
+var file_messages_sending = map[chan struct{}]*Handler{}
 
 // its message deleted for everyone, as one deleted from its menu
 func (sending *file_sending) revoke() {
@@ -86,7 +87,7 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 				return false
 			}
 			file_sendings_mutex.Lock()
-			file_messages_sending[sending] = struct{}{}
+			file_messages_sending[sending.finished] = handler
 			file_sendings_mutex.Unlock()
 			return true
 		}
@@ -112,7 +113,7 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 			sending.revoke()
 		}
 		file_sendings_mutex.Lock()
-		delete(file_messages_sending, sending)
+		delete(file_messages_sending, sending.finished)
 		file_sendings_mutex.Unlock()
 		close(sending.finished)
 		message := ""
@@ -132,9 +133,9 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 func (handler *Handler) wait_file_sendings(limit time.Duration) {
 	var waited []chan struct{}
 	file_sendings_mutex.Lock()
-	for sending := range file_messages_sending {
-		if sending.handler == handler {
-			waited = append(waited, sending.finished)
+	for finished, of := range file_messages_sending {
+		if of == handler {
+			waited = append(waited, finished)
 		}
 	}
 	file_sendings_mutex.Unlock()
@@ -187,7 +188,18 @@ func gowhatsapp_go_send_file_cancel(xfer C.uintptr_t) {
 	revoke := sending.done && sending.id != ""
 	sending.mutex.Unlock()
 	if revoke {
-		go sending.revoke()
+		// waited for by the account closing, as the message's sending is
+		deleted := make(chan struct{})
+		file_sendings_mutex.Lock()
+		file_messages_sending[deleted] = sending.handler
+		file_sendings_mutex.Unlock()
+		go func() {
+			sending.revoke()
+			file_sendings_mutex.Lock()
+			delete(file_messages_sending, deleted)
+			file_sendings_mutex.Unlock()
+			close(deleted)
+		}()
 	}
 }
 
