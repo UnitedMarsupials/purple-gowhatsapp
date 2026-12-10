@@ -168,7 +168,16 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	handler.log.Infof("After decomposing, message is „%s“ with %d images.", body_text, len(image_ids))
 	if expiration == 0 {
 		// typed with markup, the command shows only now
-		expiration, body_text = parse_expire_command(body_text)
+		before := body_text
+		expiration, body_text, err = parse_expire_command(body_text)
+		if err != nil {
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, err.Error())
+			return false
+		}
+		if expiration > 0 {
+			// nor is the command echoed
+			pango_message = strings.Replace(pango_message, strings.TrimSuffix(before, body_text), "", 1)
+		}
 	}
 	if is_edit, reference, new_text := parse_edit_command(body_text); is_edit {
 		if len(image_ids) > 0 {
@@ -284,7 +293,11 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
  * Returns true on success.
  */
 func (handler *Handler) send_message(who string, message string, isGroup bool) bool {
-	expiration, message := parse_expire_command(message)
+	expiration, message, err := parse_expire_command(message)
+	if err != nil {
+		purple_display_system_message(handler.account, who, isGroup, err.Error())
+		return false
+	}
 	recipient, err := parseJID(who)
 	if err != nil {
 		purple_error(handler.account, fmt.Sprintf("%#v", err), ERROR_FATAL)
