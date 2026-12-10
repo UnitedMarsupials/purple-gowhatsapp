@@ -99,15 +99,14 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 		// cancelled before this, it is deleted here; after, by the cancelling
 		sending.mutex.Lock()
 		sending.done = true
-		if err == nil {
+		// failed without an answer, it may have been sent all the same: kept for deleting
+		if response != nil && response.ID != "" {
 			sending.id = response.ID
+		}
+		if err == nil {
 			sending.response, sending.filename, sending.data = response, filepath.Base(path), data
 		}
-		// failed without an answer, it may have been sent all the same
-		revoke := response != nil && response.ID != "" && sending.cancelled
-		if revoke {
-			sending.id = response.ID
-		}
+		revoke := sending.id != "" && sending.cancelled
 		sending.mutex.Unlock()
 		if revoke {
 			sending.revoke()
@@ -215,7 +214,7 @@ func gowhatsapp_go_send_file_sent(xfer C.uintptr_t) C.int {
 	}
 	sending.mutex.Lock()
 	defer sending.mutex.Unlock()
-	if sending.done && sending.id != "" && !sending.cancelled {
+	if sending.done && sending.response != nil && !sending.cancelled {
 		return 1
 	}
 	return 0
