@@ -38,6 +38,10 @@ static void (*p_gtk_widget_show_all)(GtkWidget *widget);
 static GtkWidget *(*p_gtk_separator_menu_item_new)(void);
 static GtkWidget *(*p_gtk_menu_item_new_with_mnemonic)(const gchar *label);
 static void (*p_gtk_menu_shell_append)(GtkMenuShell *menu_shell, GtkWidget *child);
+static GtkWidget *(*p_gtk_menu_new)(void);
+static void (*p_gtk_menu_item_set_submenu)(GtkMenuItem *menu_item, GtkWidget *submenu);
+static void (*p_gtk_widget_set_sensitive)(GtkWidget *widget, gboolean sensitive);
+static gint (*p_gtk_text_buffer_get_char_count)(GtkTextBuffer *buffer);
 static void (*p_gtk_imhtml_delete)(GtkIMHtml *imhtml, GtkTextIter *start, GtkTextIter *end);
 static void (*p_gtk_imhtml_insert_html_at_iter)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GtkTextIter *iter);
 static void (*p_gtk_imhtml_append_text_with_images)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GSList *unused);
@@ -64,6 +68,7 @@ static gulong popup_hook = 0;
 #define EDITED_KEY "gowhatsapp-edited-"
 // with the input field, while a message is edited in it
 #define ENTRY_EDIT_KEY "gowhatsapp-entry-edit"
+#define ENTRY_EXPIRATION_KEY "gowhatsapp-entry-expiration"
 // the lines saying a message is being edited, between these marks
 #define EDIT_NOTICE "gowhatsapp-edit-notice"
 
@@ -565,20 +570,87 @@ static char *find_message_at(GtkTextBuffer *buffer, const GtkTextIter *where) {
 }
 
 /*
+ * A message sent to disappear: how long it is to stay, in seconds, is kept on the input field
+ * while Pidgin sends what the field holds, as its own "Send" does, and taken by the sending.
+ */
+static void send_expiring(GtkWidget *item, gpointer data) {
+    PurpleConversation *conv = data;
+    if (g_list_find(purple_get_conversations(), conv) == NULL || get_imhtml(conv) == NULL) {
+        return;
+    }
+    GtkWidget *entry = PIDGIN_CONVERSATION(conv)->entry;
+    guint seconds = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(item), ENTRY_EXPIRATION_KEY));
+    g_object_set_data(G_OBJECT(entry), ENTRY_EXPIRATION_KEY, GUINT_TO_POINTER(seconds));
+    g_signal_emit_by_name(entry, "message_send");
+    // left by a field with nothing to send
+    g_object_set_data(G_OBJECT(entry), ENTRY_EXPIRATION_KEY, NULL);
+}
+
+guint gowhatsapp_pidgin_take_expiration(PurpleConversation *conv) {
+    if (!ui_available || conv == NULL || get_imhtml(conv) == NULL) {
+        return 0;
+    }
+    GtkWidget *entry = PIDGIN_CONVERSATION(conv)->entry;
+    guint seconds = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(entry), ENTRY_EXPIRATION_KEY));
+    g_object_set_data(G_OBJECT(entry), ENTRY_EXPIRATION_KEY, NULL);
+    return seconds;
+}
+
+/*
+ * The input field's menu gets "Send to Disappear", with the durations WhatsApp offers for its
+ * disappearing messages. Not while a message is edited there: an edit keeps the message's own.
+ */
+static void add_expiring_send(PurpleConversation *conv, GtkWidget *entry, GtkWidget *menu) {
+    static const struct {
+        const char *label;
+        guint seconds;
+    } durations[] = {
+        {"In _24 Hours", 24 * 60 * 60},
+        {"In _7 Days", 7 * 24 * 60 * 60},
+        {"In _90 Days", 90 * 24 * 60 * 60},
+    };
+    if (g_object_get_data(G_OBJECT(entry), ENTRY_EDIT_KEY) != NULL) {
+        return;
+    }
+    GtkWidget *submenu = p_gtk_menu_new();
+    for (size_t i = 0; i < G_N_ELEMENTS(durations); i++) {
+        GtkWidget *item = p_gtk_menu_item_new_with_mnemonic(durations[i].label);
+        g_object_set_data(G_OBJECT(item), ENTRY_EXPIRATION_KEY, GUINT_TO_POINTER(durations[i].seconds));
+        g_signal_connect(item, "activate", G_CALLBACK(send_expiring), conv);
+        p_gtk_menu_shell_append((GtkMenuShell *)(submenu), item);
+    }
+    GtkWidget *item = p_gtk_menu_item_new_with_mnemonic("Send to _Disappear");
+    p_gtk_menu_item_set_submenu((GtkMenuItem *)(item), submenu);
+    p_gtk_widget_set_sensitive(item, p_gtk_text_buffer_get_char_count(PIDGIN_CONVERSATION(conv)->entry_buffer) > 0);
+    p_gtk_menu_shell_append((GtkMenuShell *)(menu), p_gtk_separator_menu_item_new());
+    p_gtk_menu_shell_append((GtkMenuShell *)(menu), item);
+    p_gtk_widget_show_all(menu);
+}
+
+/*
  * The menu of a conversation's text, as Pidgin opens it with the right button, gets "Edit
- * Message" on a message of ours that can still be edited.
+ * Message" on a message of ours that can still be edited; that of its input field gets "Send to
+ * Disappear".
  */
 static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const GValue *params, gpointer data) {
     GtkWidget *view = count > 1 ? g_value_get_object(&params[0]) : NULL;
     GtkWidget *menu = view != NULL ? g_value_get_object(&params[1]) : NULL;
     PurpleConversation *conv = NULL;
+    gboolean in_entry = FALSE;
     for (GList *c = purple_get_conversations(); view != NULL && c != NULL && conv == NULL; c = c->next) {
         GtkIMHtml *imhtml = get_imhtml(c->data);
         if (imhtml != NULL && (GtkWidget *)(imhtml) == view) {
             conv = c->data;
+        } else if (imhtml != NULL && PIDGIN_CONVERSATION((PurpleConversation *)(c->data))->entry == view) {
+            conv = c->data;
+            in_entry = TRUE;
         }
     }
     if (conv == NULL || menu == NULL || chat_of(conv) == NULL) {
+        return TRUE;
+    }
+    if (in_entry) {
+        add_expiring_send(conv, view, menu);
         return TRUE;
     }
     gint x, y, buffer_x, buffer_y;
@@ -657,6 +729,10 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_separator_menu_item_new) &&
         LOOK_UP(self, gtk_menu_item_new_with_mnemonic) &&
         LOOK_UP(self, gtk_menu_shell_append) &&
+        LOOK_UP(self, gtk_menu_new) &&
+        LOOK_UP(self, gtk_menu_item_set_submenu) &&
+        LOOK_UP(self, gtk_widget_set_sensitive) &&
+        LOOK_UP(self, gtk_text_buffer_get_char_count) &&
         LOOK_UP(self, gtk_imhtml_delete) &&
         LOOK_UP(self, gtk_imhtml_insert_html_at_iter) &&
         LOOK_UP(self, gtk_imhtml_append_text_with_images) &&
@@ -707,6 +783,10 @@ gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, 
 
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv) {
     return NULL;
+}
+
+guint gowhatsapp_pidgin_take_expiration(PurpleConversation *conv) {
+    return 0;
 }
 
 #endif
