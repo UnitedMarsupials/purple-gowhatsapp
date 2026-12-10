@@ -175,6 +175,10 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to edit: an edit cannot add a picture.")
 			return false
 		}
+		if expiration > 0 {
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to edit: an edit cannot be sent to disappear.")
+			return false
+		}
 		return handler.send_edit(recipient, isGroup, reference, new_text)
 	}
 	if len(image_ids) > 1 {
