@@ -96,7 +96,8 @@ func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data 
 	}
 	send_response, err := handler.client.SendMessage(context.Background(), recipient, msg)
 	if err != nil {
-		return nil, fmt.Errorf("error sending file: %v", err)
+		// sent, perhaps, without an answer in time: the message's ID kept, for deleting it
+		return &send_response, fmt.Errorf("error sending file: %v", err)
 	}
 	msg.Conversation = &filename // this ends up in the cache, so the message may be looked up by the name of the file
 	handler.add_to_cache(msg, send_response.ID, recipient, send_response.Sender, types.MessageSource{Chat: recipient, Sender: send_response.Sender, IsFromMe: true, IsGroup: isGroup}, send_response.Timestamp)

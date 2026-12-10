@@ -86,6 +86,8 @@ void
 gowhatsapp_send_file_cancel_all(PurpleAccount *account)
 {
     GList *xfers = g_list_copy(purple_xfers_get_all());
+    // a file sent shown now, while the connection is there
+    gowhatsapp_bridge_at_once(TRUE);
     for (GList *x = xfers; x != NULL; x = x->next) {
         PurpleXfer *xfer = x->data;
         if (purple_xfer_get_account(xfer) == account && xfer->ops.cancel_send == gowhatsapp_xfer_send_cancel
@@ -97,6 +99,7 @@ gowhatsapp_send_file_cancel_all(PurpleAccount *account)
             }
         }
     }
+    gowhatsapp_bridge_at_once(FALSE);
     g_list_free(xfers);
 }
 

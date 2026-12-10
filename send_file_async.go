@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
@@ -30,6 +31,8 @@ type file_sending struct {
 	id        types.MessageID // of the message, once sent
 	cancelled bool
 	done      bool
+	// closed once its message is sent, or not, and deleted if cancelled
+	finished chan struct{}
 	// what is shown of the file once its transfer is completed
 	response *whatsmeow.SendResponse
 	filename string
@@ -38,6 +41,9 @@ type file_sending struct {
 
 var file_sendings = map[C.uintptr_t]*file_sending{}
 var file_sendings_mutex sync.Mutex
+
+// those whose messages are being sent, kept past their transfers' ends
+var file_messages_sending = map[*file_sending]struct{}{}
 
 // its message deleted for everyone, as one deleted from its menu
 func (sending *file_sending) revoke() {
@@ -61,7 +67,7 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 		return C.CString(err.Error())
 	}
 	path := C.GoString(filename)
-	sending := &file_sending{handler: handler, recipient: recipient}
+	sending := &file_sending{handler: handler, recipient: recipient, finished: make(chan struct{})}
 	file_sendings_mutex.Lock()
 	file_sendings[xfer] = sending
 	file_sendings_mutex.Unlock()
@@ -76,7 +82,13 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 		may_send := func() bool {
 			sending.mutex.Lock()
 			defer sending.mutex.Unlock()
-			return !sending.cancelled
+			if sending.cancelled {
+				return false
+			}
+			file_sendings_mutex.Lock()
+			file_messages_sending[sending] = struct{}{}
+			file_sendings_mutex.Unlock()
+			return true
 		}
 		var response *whatsmeow.SendResponse
 		if err == nil {
@@ -90,11 +102,19 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 			sending.id = response.ID
 			sending.response, sending.filename, sending.data = response, filepath.Base(path), data
 		}
-		revoke := err == nil && sending.cancelled
+		// failed without an answer, it may have been sent all the same
+		revoke := response != nil && response.ID != "" && sending.cancelled
+		if revoke {
+			sending.id = response.ID
+		}
 		sending.mutex.Unlock()
 		if revoke {
 			sending.revoke()
 		}
+		file_sendings_mutex.Lock()
+		delete(file_messages_sending, sending)
+		file_sendings_mutex.Unlock()
+		close(sending.finished)
 		message := ""
 		if err != nil {
 			message = err.Error()
@@ -102,6 +122,31 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 		C.gowhatsapp_send_file_done(xfer, C.CString(message))
 	}()
 	return nil
+}
+
+/*
+ * The account closing: the files whose messages are being sent are waited for, a while, so
+ * that one cancelled is deleted before the connection is gone. Uploads are not: their messages,
+ * cancelled, are not sent.
+ */
+func (handler *Handler) wait_file_sendings(limit time.Duration) {
+	var waited []chan struct{}
+	file_sendings_mutex.Lock()
+	for sending := range file_messages_sending {
+		if sending.handler == handler {
+			waited = append(waited, sending.finished)
+		}
+	}
+	file_sendings_mutex.Unlock()
+	deadline := time.After(limit)
+	for _, finished := range waited {
+		select {
+		case <-finished:
+		case <-deadline:
+			handler.log.Warnf("Closing while the message of a file is still being sent.")
+			return
+		}
+	}
 }
 
 /*
