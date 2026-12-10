@@ -48,7 +48,8 @@ void gowhatsapp_handle_blocked(gowhatsapp_message_t *gwamsg) {
         for (GSList *jid = unblocked; jid != NULL; jid = jid->next) {
             purple_privacy_deny_remove(account, jid->data, TRUE);
         }
-        g_slist_free_full(unblocked, g_free);
+        g_slist_foreach(unblocked, (GFunc)g_free, NULL);
+        g_slist_free(unblocked);
         for (char **jid = gwamsg->participants; jid != NULL && *jid != NULL; jid++) {
             purple_privacy_deny_add(account, *jid, TRUE);
         }
