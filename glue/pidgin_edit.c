@@ -1230,7 +1230,8 @@ static GPtrArray *list_logs(PurpleConversation *conv) {
             g_ptr_array_add(paths, g_strdup(data->path));
         }
     }
-    g_list_free_full(logs, (GDestroyNotify)purple_log_free);
+    g_list_foreach(logs, (GFunc)purple_log_free, NULL);
+    g_list_free(logs);
     g_ptr_array_sort(paths, by_path);
     return paths;
 }
@@ -2173,7 +2174,8 @@ static void fill_info_tab(info_window *window, int tab) {
             g_ptr_array_add(reading->paths, g_strdup(data->path));
         }
     }
-    g_list_free_full(logs, (GDestroyNotify)purple_log_free);
+    g_list_foreach(logs, (GFunc)purple_log_free, NULL);
+    g_list_free(logs);
     g_ptr_array_sort(reading->paths, by_path);
     // the newest log first
     reading->next = reading->paths->len;
