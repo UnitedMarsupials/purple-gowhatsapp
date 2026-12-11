@@ -559,8 +559,8 @@ static void staged_file_free(gpointer data) {
     g_free(file);
 }
 
-// a transfer accepted: the first forward waiting for it, if one is, is its
-static void staged_transfer_accepted(PurpleXfer *xfer, gpointer data) {
+// the first forward waiting for a transfer, if one is, is its: bound to it, and returned
+static staged_file *staged_transfer_bind(PurpleXfer *xfer) {
     const char *path = purple_xfer_get_local_filename(xfer);
     for (GList *w = staged_waiting; w != NULL && path != NULL; w = w->next) {
         staged_file *file = w->data;
@@ -570,13 +570,24 @@ static void staged_transfer_accepted(PurpleXfer *xfer, gpointer data) {
                 staged = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, staged_file_free);
             }
             g_hash_table_replace(staged, xfer, file);
-            return;
+            return file;
         }
+    }
+    return NULL;
+}
+
+static void staged_transfer_accepted(PurpleXfer *xfer, gpointer data) {
+    if (staged == NULL || g_hash_table_lookup(staged, xfer) == NULL) {
+        staged_transfer_bind(xfer);
     }
 }
 
+// a file given along, libpurple accepts its transfer without a word: bound at its end then
 static void staged_transfer_ended(PurpleXfer *xfer, gpointer data) {
     staged_file *file = staged != NULL ? g_hash_table_lookup(staged, xfer) : NULL;
+    if (file == NULL) {
+        file = staged_transfer_bind(xfer);
+    }
     if (file == NULL) {
         return;
     }
@@ -585,6 +596,7 @@ static void staged_transfer_ended(PurpleXfer *xfer, gpointer data) {
         forward_failed(file->account, file->chat, text);
         g_free(text);
     }
+    purple_debug_info(GOWHATSAPP_NAME, "The forwarded file %s %s.\n", file->path, GPOINTER_TO_INT(data) ? "is sent" : "was not sent");
     g_hash_table_remove(staged, xfer);
 }
 
@@ -635,8 +647,8 @@ void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg) {
         gboolean to_chat = gwamsg->subtype != 0;
         PurpleConversation *chat = to_chat ? purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, gwamsg->senderJid, to_account) : NULL;
         // left meanwhile, or no longer taking files: neither text nor file
-        if (to_chat && (!chat_is_open(to_account, gwamsg->senderJid) || !can_send_file_to_chat(to_account, chat))) {
-            char *text = g_strdup_printf("The message was not forwarded to %s: the chat was left, or takes no files, while its file was fetched", gwamsg->name);
+        if (to_chat ? !chat_is_open(to_account, gwamsg->senderJid) || !can_send_file_to_chat(to_account, chat) : !can_send_file(to_account, gwamsg->senderJid)) {
+            char *text = g_strdup_printf(to_chat ? "The message was not forwarded to %s: the chat was left, or takes no files, while its file was fetched" : "The message was not forwarded to %s: it takes no files now", gwamsg->name);
             forward_failed(gwamsg->account, gwamsg->remoteJid, text);
             g_free(text);
             return;
