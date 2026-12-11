@@ -422,8 +422,11 @@ func group_kind(group *types.GroupInfo) int {
 	return group_plain
 }
 
-// a group's kind and members, as just learnt
-func (handler *Handler) learn_group(group *types.GroupInfo) {
+/*
+ * A group's kind and members, as just learnt: changed, if from an event, newer than any list of all
+ * groups being fetched; otherwise from such a list, of no known order to another one.
+ */
+func (handler *Handler) learn_group(group *types.GroupInfo, changed bool) {
 	jid := group.JID.ToNonAD().String()
 	members := []types.JID{}
 	for _, participant := range handler.groupChatParticipantsLidToPn(group.Participants, "forward dialog") {
@@ -439,7 +442,7 @@ func (handler *Handler) learn_group(group *types.GroupInfo) {
 	}
 	group_kinds[handler][jid] = group_kind(group)
 	group_members[handler][jid] = members
-	if learnt := group_learnt_since[handler]; learnt != nil {
+	if learnt := group_learnt_since[handler]; changed && learnt != nil {
 		learnt[jid] = true
 	}
 }
@@ -453,7 +456,7 @@ var group_learners = map[*PurpleAccount]*Handler{}
 // those whose kinds and members are followed by events, once each
 var group_watchers = map[*Handler]bool{}
 
-// the groups learnt one by one while all are being fetched: newer than what that fetch gets
+// the groups changed while all are being fetched: newer than what that fetch gets
 var group_learnt_since = map[*Handler]map[string]bool{}
 
 /*
@@ -472,7 +475,7 @@ func (handler *Handler) watch_groups() {
 		switch evt := evt.(type) {
 		case *events.JoinedGroup:
 			group := evt.GroupInfo
-			go handler.learn_group(&group)
+			go handler.learn_group(&group, true)
 		case *events.GroupInfo:
 			go func() {
 				group, err := handler.client.GetGroupInfo(context.TODO(), evt.JID)
@@ -480,7 +483,7 @@ func (handler *Handler) watch_groups() {
 					handler.log.Warnf("Could not get group %s, for its kind: %v", evt.JID, err)
 					return
 				}
-				handler.learn_group(group)
+				handler.learn_group(group, true)
 			}()
 		}
 	})
@@ -528,7 +531,7 @@ func (handler *Handler) learn_groups() {
 	if group_learners[handler.account] != handler {
 		return
 	}
-	// those learnt meanwhile one by one stay as learnt
+	// those changed meanwhile stay as learnt
 	for jid := range learnt {
 		if kind, ok := group_kinds[handler][jid]; ok {
 			kinds[jid] = kind
