@@ -439,6 +439,9 @@ func (handler *Handler) learn_group(group *types.GroupInfo) {
 	}
 	group_kinds[handler][jid] = group_kind(group)
 	group_members[handler][jid] = members
+	if learnt := group_learnt_since[handler]; learnt != nil {
+		learnt[jid] = true
+	}
 }
 
 /*
@@ -449,6 +452,9 @@ var group_learners = map[*PurpleAccount]*Handler{}
 
 // those whose kinds and members are followed by events, once each
 var group_watchers = map[*Handler]bool{}
+
+// the groups learnt one by one while all are being fetched: newer than what that fetch gets
+var group_learnt_since = map[*Handler]map[string]bool{}
 
 /*
  * A group joined, or one changed (members, or made a community's): learnt anew, by its information
@@ -487,6 +493,7 @@ const learn_groups_pause = 30 * time.Second
 func (handler *Handler) learn_groups() {
 	group_kinds_mutex.Lock()
 	group_learners[handler.account] = handler
+	group_learnt_since[handler] = map[string]bool{}
 	group_kinds_mutex.Unlock()
 	handler.watch_groups()
 	var groups []*types.GroupInfo
@@ -498,6 +505,9 @@ func (handler *Handler) learn_groups() {
 		}
 		handler.log.Warnf("Could not get the joined groups, for their kinds (try %d of %d): %v", try, learn_groups_tries, err)
 		if try == learn_groups_tries || !handler.client.IsConnected() {
+			group_kinds_mutex.Lock()
+			delete(group_learnt_since, handler)
+			group_kinds_mutex.Unlock()
 			return
 		}
 		time.Sleep(learn_groups_pause)
@@ -513,8 +523,17 @@ func (handler *Handler) learn_groups() {
 	}
 	group_kinds_mutex.Lock()
 	defer group_kinds_mutex.Unlock()
+	learnt := group_learnt_since[handler]
+	delete(group_learnt_since, handler)
 	if group_learners[handler.account] != handler {
 		return
+	}
+	// those learnt meanwhile one by one stay as learnt
+	for jid := range learnt {
+		if kind, ok := group_kinds[handler][jid]; ok {
+			kinds[jid] = kind
+			members[jid] = group_members[handler][jid]
+		}
 	}
 	// those of the account's earlier connections, now replaced: not looked up in handlers, which
 	// purple's main loop writes as accounts log in and out, while this runs in the background
@@ -523,6 +542,7 @@ func (handler *Handler) learn_groups() {
 			delete(group_kinds, handler_of)
 			delete(group_members, handler_of)
 			delete(group_watchers, handler_of)
+			delete(group_learnt_since, handler_of)
 		}
 	}
 	group_kinds[handler] = kinds
