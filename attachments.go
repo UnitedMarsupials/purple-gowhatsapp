@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -233,12 +234,19 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
 		return false
 	}
 	// every file read first: one gone sends no part of the message
+	// once each, however often named
 	datas := make([][]byte, len(parts))
+	read := map[string][]byte{}
 	for i, part := range parts {
 		if part.file != nil {
-			data, err := os.ReadFile(part.file.path)
-			if err != nil {
-				return fail(fmt.Sprintf("%s cannot be read: %v", part.file.path, err))
+			data, ok := read[part.file.path]
+			if !ok {
+				var err error
+				data, err = os.ReadFile(part.file.path)
+				if err != nil {
+					return fail(fmt.Sprintf("%s cannot be read: %v", part.file.path, err))
+				}
+				read[part.file.path] = data
 			}
 			datas[i] = data
 		}
@@ -289,7 +297,7 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
 func (handler *Handler) send_literal_text(recipient types.JID, isGroup bool, text string) bool {
 	msg := &waE2E.Message{Conversation: &text}
 	if expiration_days := purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0); expiration_days > 0 {
-		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: &waE2E.ContextInfo{Expiration: proto.Uint32(uint32(expiration_days) * 24 * 60 * 60)}}}
+		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: &waE2E.ContextInfo{Expiration: proto.Uint32(expiration_seconds(expiration_days))}}}
 	}
 	response, err := handler.client.SendMessage(context.Background(), recipient, msg)
 	if err != nil {
@@ -304,6 +312,17 @@ func (handler *Handler) send_literal_text(recipient types.JID, isGroup bool, tex
 	return true
 }
 
+// the most days whose seconds fit the message's expiration
+const expiration_days_most = math.MaxUint32 / (24 * 60 * 60)
+
+// the account's "Message duration in days" in seconds, as many as fit if more
+func expiration_seconds(days int) uint32 {
+	if days > expiration_days_most {
+		days = expiration_days_most
+	}
+	return uint32(days) * 24 * 60 * 60
+}
+
 /*
  * A file's message made to disappear as the account's "Message duration in days" says, as its text
  * messages do: the expiration in the context of whichever kind it is, its other context kept.
@@ -313,7 +332,7 @@ func (handler *Handler) expire_file_message(msg *waE2E.Message) {
 	if days <= 0 || msg == nil {
 		return
 	}
-	expiration := proto.Uint32(uint32(days) * 24 * 60 * 60)
+	expiration := proto.Uint32(expiration_seconds(days))
 	set := func(context **waE2E.ContextInfo) {
 		if *context == nil {
 			*context = &waE2E.ContextInfo{}

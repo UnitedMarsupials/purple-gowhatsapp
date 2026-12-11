@@ -56,7 +56,8 @@ send.
   picture itself, the thumbnail the file manager keeps, or one the thumbnailer for its type makes
   (`Making a thumbnail of <path>` in the log), which takes the place of the placeholder's text once
   made. A file with none stays its placeholder's text. The log says `Pasted <path> as <placeholder>`.
-* Backspace after a thumbnail takes it out, leaving no "[Image#1]" text behind.
+* Backspace after a thumbnail takes it out, leaving no "[Image#1]" text behind. (Paste the
+  picture again before sending.)
 * The message arrives on the phone in parts: the text before the first placeholder as a message of
   its own, the picture as a photo, the files as files, each with the text after it as its caption.
 * Pidgin shows each part sent: the file's name in italics, with its caption.
@@ -75,8 +76,9 @@ out with Backspace, type `[shot.png#1]` in its place, with that number, and send
 * It arrives as a file named `shot.png`, not as a photo.
 * A placeholder of a number never pasted stays text.
 * A file other than a picture or video whose name has `#`, `[` or `]` gets them as `_` in its
-  placeholder, and goes under its own name. (A picture or video, `a#b.jpg` say, gets `[Image#N]`
-  or `[Video#N]`, and goes as a photo or video.)
+  placeholder, and goes under its own name. (A JPEG or PNG picture, `a#b.jpg` say, gets `[Image#N]`
+  and goes as a photo; an MP4 video gets `[Video#N]` and goes as a video. Other pictures, a GIF
+  say, are files like any other.)
 
 ### F4. Pasting without Pidgin's window
 
