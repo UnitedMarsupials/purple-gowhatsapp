@@ -194,6 +194,8 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 		}
 	}
 	text += message.GetConversation()
+	// WhatsApp's own invitation to a group: its caption, the invitation told after it
+	text += message.GetGroupInviteMessage().GetCaption()
 	{
 		etm := message.ExtendedTextMessage
 		if etm != nil {
@@ -341,6 +343,7 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 	}
 	if !isEdit { // edited messages contain the changed texts, but attachments are absent since they cannot be changed
 		handler.handle_attachment(message, info.ID, info.MessageSource, info.Timestamp)
+		handler.expand_invitations(message, info)
 	}
 	// evt.Info still holds the chat and sender as received, before the conversions above
 	handler.add_to_cache(message, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)

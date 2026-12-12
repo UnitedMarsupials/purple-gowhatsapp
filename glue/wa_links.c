@@ -128,12 +128,32 @@ static gboolean uri_handler(const char *proto, const char *cmd, GHashTable *para
         g_free(phone);
     } else if (g_ascii_strcasecmp(cmd, "chat") == 0) {
         char *code = param(params, "code");
-        if (code != NULL && code[0]) {
+        char *join = param(params, "join");
+        if (code != NULL && code[0] && join != NULL && purple_strequal(join, "1")) {
+            // "Accept" in the notice of an invitation: the group was told there
+            gowhatsapp_go_join_invite(account, code);
+        } else if (code != NULL && code[0]) {
             gowhatsapp_go_follow_invite(account, code);
         } else {
             purple_notify_error(NULL, "WhatsApp", "Cannot follow the link", "The link has no invitation.");
         }
+        g_free(join);
         g_free(code);
+    } else if (g_ascii_strcasecmp(cmd, "invite") == 0) {
+        // "Accept" in the notice of WhatsApp's own invitation to a group
+        char *group = param(params, "group");
+        char *inviter = param(params, "inviter");
+        char *code = param(params, "code");
+        char *expiration = param(params, "expiration");
+        if (group != NULL && inviter != NULL && code != NULL) {
+            gowhatsapp_go_join_group_invite(account, group, inviter, code, expiration != NULL ? g_ascii_strtoll(expiration, NULL, 10) : 0);
+        } else {
+            purple_notify_error(NULL, "WhatsApp", "Cannot follow the link", "The invitation is incomplete.");
+        }
+        g_free(expiration);
+        g_free(code);
+        g_free(inviter);
+        g_free(group);
     } else {
         purple_notify_error(NULL, "WhatsApp", "Cannot follow the link", "Only links to a phone number (send) or to a group's invitation (chat) are followed.");
     }
@@ -183,6 +203,62 @@ void gowhatsapp_handle_invite(PurpleConnection *pc, gowhatsapp_message_t *gwamsg
     }
 }
 
+#ifdef GOWHATSAPP_PIDGIN_UI
+#include <gmodule.h>
+#include <gtkimhtml.h>
+
+/*
+ * A whatsapp: link clicked in Pidgin's conversation, as an invitation's "Accept": followed here,
+ * as one handed over D-Bus is, not handed to a browser. Looked up at run time, as pidgin_edit.h
+ * says.
+ */
+static gboolean (*p_gtk_imhtml_class_register_protocol)(const char *name, gboolean (*activate)(GtkIMHtml *imhtml, GtkIMHtmlLink *link),
+    gboolean (*context_menu)(GtkIMHtml *imhtml, GtkIMHtmlLink *link, GtkWidget *menu));
+static const char *(*p_gtk_imhtml_link_get_url)(GtkIMHtmlLink *link);
+
+static gboolean link_activated(GtkIMHtml *imhtml, GtkIMHtmlLink *link) {
+    const char *url = p_gtk_imhtml_link_get_url(link);
+    if (url == NULL) {
+        return FALSE;
+    }
+    purple_got_protocol_handler_uri(url);
+    return TRUE;
+}
+
+static gboolean link_menu(GtkIMHtml *imhtml, GtkIMHtmlLink *link, GtkWidget *menu) {
+    return TRUE;
+}
+
+static void register_links(gboolean on) {
+    if (!purple_strequal(purple_core_get_ui(), "gtk-gaim")) {
+        return;
+    }
+    if (p_gtk_imhtml_class_register_protocol == NULL) {
+        GModule *self = g_module_open(NULL, 0);
+        if (self == NULL) {
+            return;
+        }
+        if (!g_module_symbol(self, "gtk_imhtml_class_register_protocol", (gpointer *)&p_gtk_imhtml_class_register_protocol) ||
+            !g_module_symbol(self, "gtk_imhtml_link_get_url", (gpointer *)&p_gtk_imhtml_link_get_url)) {
+            p_gtk_imhtml_class_register_protocol = NULL;
+        }
+        g_module_close(self);
+        if (p_gtk_imhtml_class_register_protocol == NULL) {
+            return;
+        }
+    }
+    p_gtk_imhtml_class_register_protocol("whatsapp:", on ? link_activated : NULL, on ? link_menu : NULL);
+}
+#else
+static void register_links(gboolean on) {
+}
+#endif
+
 void gowhatsapp_links_init(PurplePlugin *plugin) {
     purple_signal_connect(purple_get_core(), "uri-handler", plugin, PURPLE_CALLBACK(uri_handler), NULL);
+    register_links(TRUE);
+}
+
+void gowhatsapp_links_uninit(void) {
+    register_links(FALSE);
 }

@@ -82,3 +82,38 @@ func purple_invite(account *PurpleAccount, stage int, remoteJid string, name str
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)
 }
+
+/*
+ * WhatsApp's own invitation to a group, accepted: joined as the inviter asked, then entered as a
+ * group joined by a link is.
+ */
+//export gowhatsapp_go_join_group_invite
+func gowhatsapp_go_join_group_invite(account *PurpleAccount, group *C.char, inviter *C.char, code *C.char, expiration C.longlong) {
+	handler, ok := handlers[account]
+	if !ok {
+		return
+	}
+	group_jid, err1 := types.ParseJID(C.GoString(group))
+	inviter_jid, err2 := types.ParseJID(C.GoString(inviter))
+	invite := C.GoString(code)
+	if err1 != nil || err2 != nil {
+		purple_invite(handler.account, 2, "", "", "The invitation names no group, or no one inviting.", nil)
+		return
+	}
+	go func() {
+		err := handler.client.JoinGroupWithInvite(context.TODO(), group_jid, inviter_jid, invite, int64(expiration))
+		if err != nil {
+			purple_invite(handler.account, 2, "", "", fmt.Sprintf("The group cannot be joined: %v", err), nil)
+			return
+		}
+		name := ""
+		var participants []types.GroupParticipant
+		if info, err := handler.client.GetGroupInfo(context.TODO(), group_jid); err == nil && info != nil {
+			info.Participants = handler.groupChatParticipantsLidToPn(info.Participants, "group joined by an invitation")
+			purple_update_group(handler.account, info)
+			name = info.Name
+			participants = info.Participants
+		}
+		purple_invite(handler.account, 1, group_jid.ToNonAD().String(), name, "", participants)
+	}()
+}
