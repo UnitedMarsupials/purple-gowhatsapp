@@ -38,3 +38,11 @@ void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, 
 
 // The ID of the message being edited in the conversation's input field, if any, ending the edit
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);
+
+/*
+ * Get Info in Pidgin: the window of information about a person or group, opened at its first tab,
+ * which asks WhatsApp; FALSE where there is no such window (not Pidgin), Pidgin's own then shown.
+ */
+gboolean gowhatsapp_pidgin_open_info(PurpleAccount *account, const char *name);
+// What WhatsApp told, in HTML, into that tab, if open and asking; dropped if closed since: FALSE without the window (not Pidgin)
+gboolean gowhatsapp_pidgin_info_answer(PurpleAccount *account, const char *name, const char *html);
