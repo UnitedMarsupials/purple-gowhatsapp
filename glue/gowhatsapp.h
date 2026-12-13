@@ -83,6 +83,12 @@ PurpleXfer * gowhatsapp_new_xfer(PurpleConnection *pc, const char *who);
 void gowhatsapp_send_file(PurpleConnection *pc, const gchar *who, const gchar *filename);
 void gowhatsapp_chat_send_file(PurpleConnection *pc, int id, const char *filename);
 
+// where a message's line is in Pidgin's log, for the store of messages
+void gowhatsapp_store_logged(PurpleLog *log, PurpleAccount *account, const char *id, gboolean edit);
+void gowhatsapp_store_logged_conv(PurpleConversation *conv, const char *id, gboolean edit);
+// done to a chat on another device (gowhatsapp_message_type_chat_action)
+void gowhatsapp_chat_action(gowhatsapp_message_t *gwamsg);
+
 // presence
 void gowhatsapp_handle_presence(PurpleAccount *account, char *remoteJid, char available, time_t last_seen);
 void gowhatsapp_set_presence(PurpleAccount *account, PurpleStatus *status);
