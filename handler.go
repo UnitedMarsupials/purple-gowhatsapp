@@ -72,6 +72,7 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 			go handler.fetch_channel_names()
 		}
 		handler.handle_connected()
+		handler.in_blocklist_order(handler.sync_blocklist)
 	case *events.Disconnected:
 		// TODO: Find out if it would be more sensible to handle this as a non-error disconnect.
 		purple_error(handler.account, "Disconnected.", ERROR_TRANSIENT)
@@ -157,8 +158,7 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 	// no idea what this does
 	// &events.OfflineSyncCompleted{Count:0}
 	case *events.Blocklist:
-	// TODO
-	// &events.Blocklist{Action:"", DHash:"REDACTED", PrevDHash:"REDACTED", Changes:[]events.BlocklistChange{events.BlocklistChange{JID:types.JID{User:"REDACTED", RawAgent:0x0, Device:0x0, Integrator:0x0, Server:"s.whatsapp.net"}, Action:"block"}}}
+		handler.handle_blocklist(evt)
 	case *events.UndecryptableMessage:
 		if evt.UnavailableType == "sender_drop" {
 			handler.log.Warnf("Silently ignroing sender_drop message. I do not know what they mean.")
