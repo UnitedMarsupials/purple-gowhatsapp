@@ -237,6 +237,7 @@ func gowhatsapp_go_query_groups(account *PurpleAccount) {
 				purple_error(account, fmt.Sprintf("Unable to get list of groups: %#v", err), ERROR_FATAL)
 			} else {
 				for _, group := range groups {
+					handler.learn_group(group, false) // for the forward dialog, fresh
 					group.Participants = handler.groupChatParticipantsLidToPn(group.Participants, "group chat query")
 					purple_update_group(account, group)
 				}

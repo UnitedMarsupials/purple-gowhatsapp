@@ -121,6 +121,9 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
         case gowhatsapp_message_type_deletion:
             gowhatsapp_show_deletion(gwamsg);
             break;
+        case gowhatsapp_message_type_forward_file:
+            gowhatsapp_forward_file(gwamsg);
+            break;
         case gowhatsapp_message_type_reactions:
             gowhatsapp_show_reactions(gwamsg);
             break;
