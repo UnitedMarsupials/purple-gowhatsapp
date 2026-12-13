@@ -453,6 +453,22 @@ func purple_display_edit(account *PurpleAccount, remoteJid string, isGroup bool,
 }
 
 /*
+ * This will write the line of a message's reactions under it, in Pidgin's window.
+ * See show_reactions for the text.
+ */
+func purple_show_reactions(account *PurpleAccount, remoteJid string, isGroup bool, id string, text string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_reactions),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
+		text:      C.CString(text),
+		isGroup:   bool_to_Cchar(isGroup),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
  * This will display a system message.
  * For soft errors regarding a specific conversation.
  * Single participants and group chats.
