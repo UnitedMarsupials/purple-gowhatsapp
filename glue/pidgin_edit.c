@@ -1,6 +1,7 @@
 #include "pidgin_edit.h"
 #include "gowhatsapp.h"
 #include "libwhatsmeow.h"
+#include "pidgin_reply.h"
 
 #ifdef GOWHATSAPP_PIDGIN_UI
 #include <gmodule.h>
@@ -63,7 +64,7 @@ static gulong popup_hook = 0;
 // with each edited message's buffer: its latest text, as HTML, against which the next edit is compared
 #define EDITED_KEY "gowhatsapp-edited-"
 // with the input field, while a message is edited in it
-#define ENTRY_EDIT_KEY "gowhatsapp-entry-edit"
+#define ENTRY_EDIT_KEY PIDGIN_UI_ENTRY_EDIT_KEY
 // the lines saying a message is being edited, between these marks
 #define EDIT_NOTICE "gowhatsapp-edit-notice"
 
@@ -132,9 +133,13 @@ static gboolean displaying_message(PurpleAccount *account, const char *who, char
         GtkTextIter end;
         p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
         set_mark(imhtml->text_buffer, MARK_START, writing_id, &end);
-        char *marked = g_strconcat(BODY_MARKER, *message, NULL);
-        g_free(*message);
-        *message = marked;
+        // a message may mark its body itself, after a header of its own (a reply's quote), which an edit leaves:
+        // one's own sent from here has only its quote's (see send_message.c), any received only that too
+        if (strstr(*message, BODY_MARKER) == NULL) {
+            char *marked = g_strconcat(BODY_MARKER, *message, NULL);
+            g_free(*message);
+            *message = marked;
+        }
     }
     return FALSE;
 }
@@ -326,10 +331,21 @@ static char *tint_background(GtkWidget *widget, guint16 red, guint16 green, guin
 #undef MIX
 }
 
+// The words of HTML as mark_changes takes the new text's: each tag a break between them, dropped,
+// not purple_markup_strip_html's, which writes a link as "text (URL)"
 static char *plain_text(const char *html) {
-    char *stripped = purple_markup_strip_html(html);
-    char *text = purple_unescape_html(stripped);
-    g_free(stripped);
+    GString *stripped = g_string_sized_new(strlen(html));
+    for (const char *p = html; *p;) {
+        if (*p == '<') {
+            const char *end = strchr(p, '>');
+            p = end != NULL ? end + 1 : p + strlen(p);
+            g_string_append_c(stripped, ' ');
+        } else {
+            g_string_append_c(stripped, *p++);
+        }
+    }
+    char *text = purple_unescape_html(stripped->str);
+    g_string_free(stripped, TRUE);
     return text;
 }
 
@@ -578,6 +594,10 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
             conv = c->data;
         }
     }
+    // buddies merged into one tab share its text: the message is the one of the buddy shown
+    if (conv != NULL && PIDGIN_CONVERSATION(conv)->active_conv != NULL) {
+        conv = PIDGIN_CONVERSATION(conv)->active_conv;
+    }
     if (conv == NULL || menu == NULL || chat_of(conv) == NULL) {
         return TRUE;
     }
@@ -590,6 +610,14 @@ static gboolean populating_popup(GSignalInvocationHint *hint, guint count, const
     gint trailing;
     p_gtk_text_view_get_iter_at_position((GtkTextView *)(view), &where, &trailing, buffer_x, buffer_y);
     char *id = find_message_at(((GtkIMHtml *)view)->text_buffer, &where);
+    char *target = id != NULL ? gowhatsapp_go_reply_target(purple_conversation_get_account(conv), (char *)chat_of(conv), id) : NULL;
+    if (target != NULL) {
+        // "sender\ntext", the sender's name having no line break
+        char *text_start = strchr(target, '\n');
+        *text_start = '\0';
+        pidgin_ui_reply_menu_item(conv, menu, id, target, text_start + 1);
+        free(target);
+    }
     char *text = id != NULL ? gowhatsapp_go_editable_text(purple_conversation_get_account(conv), (char *)chat_of(conv), id) : NULL;
     if (text != NULL) {
         edit_request *request = g_new0(edit_request, 1);

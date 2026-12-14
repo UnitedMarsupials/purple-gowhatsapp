@@ -217,8 +217,9 @@ func gowhatsapp_go_editable_text(account *PurpleAccount, chat *C.char, id *C.cha
  */
 var last_sent = struct {
 	sync.Mutex
-	ids map[*PurpleAccount]string
-}{ids: map[*PurpleAccount]string{}}
+	ids    map[*PurpleAccount]string
+	quotes map[string]string // by the ID of the reply sent
+}{ids: map[*PurpleAccount]string{}, quotes: map[string]string{}}
 
 func (handler *Handler) note_sent(id string) {
 	last_sent.Lock()
@@ -238,4 +239,32 @@ func gowhatsapp_go_last_sent_id(account *PurpleAccount) *C.char {
 		return nil
 	}
 	return C.CString(id)
+}
+
+/*
+ * The quote a reply sent starts with (see quote_header), for the echo of it, as a reply received
+ * has it: by the reply's ID, which its echo is written with, sendings finishing in any order.
+ */
+func note_sent_quote(id string, quote string) {
+	if quote == "" {
+		return
+	}
+	last_sent.Lock()
+	defer last_sent.Unlock()
+	last_sent.quotes[id] = quote
+}
+
+// The quote of the reply sent with this ID, for its echo, taken; NULL if none. The caller frees it.
+//
+//export gowhatsapp_go_take_sent_quote
+func gowhatsapp_go_take_sent_quote(id *C.char) *C.char {
+	last_sent.Lock()
+	defer last_sent.Unlock()
+	key := C.GoString(id)
+	quote, ok := last_sent.quotes[key]
+	delete(last_sent.quotes, key)
+	if !ok {
+		return nil
+	}
+	return C.CString(quote)
 }
