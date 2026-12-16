@@ -173,6 +173,9 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 		}
 		return handler.send_reaction(recipient, isGroup, reference, emoji)
 	}
+	if is_deletion, reference := parse_delete_command(body_text); is_deletion {
+		return handler.send_deletion(recipient, isGroup, reference)
+	}
 	if is_edit, reference, new_text := parse_edit_command(body_text); is_edit {
 		if len(image_ids) > 0 {
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to edit: an edit cannot add a picture.")
