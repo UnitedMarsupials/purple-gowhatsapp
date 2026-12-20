@@ -139,6 +139,7 @@ libpurple2_plugin_unload(PurplePlugin *plugin)
     gowhatsapp_pidgin_tray_uninit();
     gowhatsapp_pidgin_member_menu_uninit();
     gowhatsapp_mute_commands_uninit();
+    gowhatsapp_links_uninit();
     return TRUE;
 }
 

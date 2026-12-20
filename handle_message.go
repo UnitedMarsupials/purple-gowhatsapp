@@ -210,6 +210,8 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 		}
 	}
 	text += message.GetConversation()
+	// WhatsApp's own invitation to a group: its caption, the invitation told after it
+	text += message.GetGroupInviteMessage().GetCaption()
 	{
 		etm := message.ExtendedTextMessage
 		if etm != nil {
@@ -381,5 +383,9 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 		handler.note_unread(chat, evt.Info.ID, evt.Info.Chat, evt.Info.Sender)
 		handler.mark_read_defer(evt.Info.ID, chat, evt.Info.Chat, evt.Info.Sender)
 		handler.mark_read_if_on_receival(chat)
+	}
+	if !isEdit {
+		// an invitation in it told after it, once
+		handler.expand_invitations(message, info)
 	}
 }

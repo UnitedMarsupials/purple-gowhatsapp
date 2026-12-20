@@ -78,6 +78,7 @@ set(GO_SRCS
   ${CMAKE_SOURCE_DIR}/mentions.go
   ${CMAKE_SOURCE_DIR}/member_id.go
   ${CMAKE_SOURCE_DIR}/invite.go
+  ${CMAKE_SOURCE_DIR}/invite_notices.go
   ${CMAKE_SOURCE_DIR}/login.go
   ${CMAKE_SOURCE_DIR}/handler.go
   ${CMAKE_SOURCE_DIR}/send_message.go

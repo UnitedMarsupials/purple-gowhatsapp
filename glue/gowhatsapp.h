@@ -58,6 +58,7 @@ void gowhatsapp_forward_init(PurplePlugin *plugin);
 void gowhatsapp_forward_uninit(void);
 // wa_links
 void gowhatsapp_links_init(PurplePlugin *plugin);
+void gowhatsapp_links_uninit(void);
 void gowhatsapp_handle_invite(PurpleConnection *pc, gowhatsapp_message_t *gwamsg);
 
 // message_filtering
