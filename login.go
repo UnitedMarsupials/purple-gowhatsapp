@@ -168,6 +168,8 @@ func login(account *PurpleAccount, purple_user_dir string, username string, cred
 	downloaded_media.set_directory(purple_user_dir, account, purple_get_int(account, C.GOWHATSAPP_MEDIA_CACHE_DAYS_OPTION, int(C.GOWHATSAPP_MEDIA_CACHE_DAYS_DEFAULT)))
 	handler.LoadCachedMessages(filepath.Join(purple_user_dir, username+".json"))
 	handler.load_reactions(db, filepath.Join(purple_user_dir, username+"-reactions.json"))
+	// the cache an earlier version kept in a file goes into the database (see message_store.go)
+	handler.open_message_store(db, filepath.Join(purple_user_dir, username+".json"))
 	handler.client.AddEventHandler(handler.eventHandler)
 
 	if proxy_address != "" {
@@ -271,6 +273,5 @@ func (handler *Handler) close(account *PurpleAccount, purple_user_dir string, us
 		// ignore silently and continue
 	}
 	handler.client.Disconnect()
-	handler.SaveCachedMessages(filepath.Join(purple_user_dir, username+".json"))
 	delete(handlers, account)
 }

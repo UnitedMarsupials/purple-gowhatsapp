@@ -124,6 +124,9 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
         case gowhatsapp_message_type_reactions:
             gowhatsapp_show_reactions(gwamsg);
             break;
+        case gowhatsapp_message_type_chat_action:
+            gowhatsapp_chat_action(gwamsg);
+            break;
         case gowhatsapp_message_type_edit:
             if (!gowhatsapp_message_is_old(gwamsg)) {
                 gowhatsapp_show_edit(gwamsg);

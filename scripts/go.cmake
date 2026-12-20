@@ -101,6 +101,7 @@ set(GO_SRCS
   ${CMAKE_SOURCE_DIR}/media_atime_atimespec.go
   ${CMAKE_SOURCE_DIR}/media_atime_windows.go
   ${CMAKE_SOURCE_DIR}/media_atime_other.go
+  ${CMAKE_SOURCE_DIR}/message_store.go
   ${CMAKE_SOURCE_DIR}/bridge.c
   ${CMAKE_SOURCE_DIR}/bridge.h
   ${CMAKE_SOURCE_DIR}/constants.c
