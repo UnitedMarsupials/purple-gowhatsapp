@@ -32,6 +32,7 @@
     MESSAGE_TYPE(edit) \
     MESSAGE_TYPE(reactions) \
     MESSAGE_TYPE(deletion) \
+    MESSAGE_TYPE(history_log) \
     MESSAGE_TYPE(chat_action) \
     MESSAGE_TYPE(max) \
 
@@ -66,6 +67,12 @@ enum gowhatsapp_attachment_type {
 // what was found in a medium's file
 #define GOWHATSAPP_VERDICT_WITHHOLD 1 // not opened as it is downloaded
 #define GOWHATSAPP_VERDICT_UNCLICKABLE 2 // not linked: its path is given instead
+// Subtypes of a text message: a live message just arrived, a history message
+// is an old one replayed from the primary device and is displayed as such.
+enum gowhatsapp_text_subtype {
+    gowhatsapp_text_subtype_live = 0,
+    gowhatsapp_text_subtype_history,
+};
 
 // Structure to communicate go → purple.
 // This holds all data for incoming messages, error messages, login data, etc.

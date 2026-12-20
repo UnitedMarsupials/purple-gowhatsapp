@@ -12,6 +12,7 @@ import (
 	"html"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -404,20 +405,23 @@ func (handler *Handler) handle_delete_for_me(chat types.JID, id types.MessageID)
 	purple_chat_action(handler.account, handler.lidToPn(chat, "deleted for me").ToNonAD(), id, C.gowhatsapp_chat_action_delete_for_me)
 }
 
-func (handler *Handler) handle_clear_chat(chat types.JID, deleted bool) {
-	chat = handler.lidToPn(chat, "cleared").ToNonAD()
+func (handler *Handler) handle_clear_chat(given types.JID, deleted bool) {
+	chat := handler.lidToPn(given, "cleared").ToNonAD()
 	handler.store_cleared(chat)
-	// nor found in memory any more
+	// nor found in memory any more, by any of its JIDs (cached under a LID, its phone number not known then)
+	aliases := handler.chat_aliases(given, chat)
+	handler.cacheMutex.Lock()
 	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
-		if handler.cachedMessages[i].Chat.ToNonAD() == chat {
+		if slices.Contains(aliases, handler.cachedMessages[i].Chat.ToNonAD()) {
 			handler.cachedMessages = append(handler.cachedMessages[:i], handler.cachedMessages[i+1:]...)
 		}
 	}
+	handler.cacheMutex.Unlock()
 	var action C.int = C.gowhatsapp_chat_action_clear
 	if deleted {
 		action = C.gowhatsapp_chat_action_delete
 	}
-	purple_chat_action(handler.account, chat, "", action)
+	handler.history_clearing(given, chat, func() { purple_chat_action(handler.account, chat, "", action) })
 }
 
 func purple_chat_action(account *PurpleAccount, chat types.JID, id string, action C.int) {

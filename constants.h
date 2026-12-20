@@ -53,6 +53,9 @@ CHARCONSTANT(GOWHATSAPP_MEDIA_PATH_TEMPLATE_DEFAULT, "$purple/whatsapp-media/$ti
 CHARCONSTANT(GOWHATSAPP_MEDIA_CACHE_DAYS_OPTION, "media-cache-days");
 #define GOWHATSAPP_MEDIA_CACHE_DAYS_DEFAULT 29
 CHARCONSTANT(GOWHATSAPP_DOWNLOAD_MEDIA_OPTION, "download-media-automatically");
+CHARCONSTANT(GOWHATSAPP_FETCH_HISTORY_OPTION, "fetch-history-on-open");
+// set as the device is linked by a version asking for history, or when the user is not to be asked to link it anew
+CHARCONSTANT(GOWHATSAPP_HISTORY_LINKED_SETTING, "history-linked");
 
 /*
  * Choices for GOWHATSAPP_SEND_RECEIPT_OPTION.
