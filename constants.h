@@ -61,6 +61,7 @@ CHARCONSTANT(GOWHATSAPP_DOWNLOAD_MEDIA_OPTION, "download-media-automatically");
 CHARCONSTANT(GOWHATSAPP_FETCH_HISTORY_OPTION, "fetch-history-on-open");
 // set as the device is linked by a version asking for history, or when the user is not to be asked to link it anew
 CHARCONSTANT(GOWHATSAPP_HISTORY_LINKED_SETTING, "history-linked");
+CHARCONSTANT(GOWHATSAPP_SEND_PREVIEWS_OPTION, "send-previews");
 
 /*
  * Choices for GOWHATSAPP_SEND_RECEIPT_OPTION.
