@@ -37,6 +37,8 @@ add_library(${TARGET_NAME} SHARED
     "message_versions.c"
     "message_versions.h"
     "blocking.c"
+    "pidgin_paste.c"
+    "pidgin_paste.h"
 )
 add_dependencies(${TARGET_NAME} libwhatsmeow)
 

@@ -830,3 +830,48 @@ underlined; select a word with the space after it before making it bold.
 * The phone shows the bold, italic and struck-through words as such; the underlined one plain.
 * The word selected with its space is bold too: the mark is put before the space.
 * The conversation in Pidgin shows the message as typed.
+
+## Files and pictures
+
+### F1. Pasting
+
+Copy a picture in an image viewer, and a few files in a file manager, other than JPEG or PNG
+pictures, MP4 videos (which go as photos and videos, placeholders `[Image#N]` and `[Video#N]`);
+paste each into a message, with some text before the first placeholder and after each one, and
+send.
+
+* Each goes into the input field at the cursor as a thumbnail five lines of its font tall, its
+  placeholder (`[Image#1]` for the picture, `[name#2]` for a file) and path in its tooltip: the
+  picture itself, the thumbnail the file manager keeps, or one the thumbnailer for its type makes
+  (`Making a thumbnail of <path>` in the log), which takes the place of the placeholder's text once
+  made. A file with none stays its placeholder's text. The log says `Pasted <path> as <placeholder>`.
+* Backspace after a thumbnail takes it out, leaving no "[Image#1]" text behind. (Paste the
+  picture again before sending.)
+* The message arrives on the phone in parts: the text before the first placeholder as a message of
+  its own, the picture as a photo, the files as files, each with the text after it as its caption.
+* Pidgin shows each part sent: the file's name in italics, with its caption.
+
+### F2. Dropping
+
+Drop a file from a file manager onto the input field.
+
+* It gets its placeholder at the cursor, and arrives when the message is sent.
+
+### F3. As a file, under another name
+
+Paste a picture, and note its number in the thumbnail's tooltip (`[Image#1]`). Take the thumbnail
+out with Backspace, type `[shot.png#1]` in its place, with that number, and send.
+
+* It arrives as a file named `shot.png`, not as a photo.
+* A placeholder of a number never pasted stays text.
+* A file other than a picture or video whose name has `#`, `[` or `]` gets them as `_` in its
+  placeholder, and goes under its own name. (A JPEG or PNG picture, `a#b.jpg` say, gets `[Image#N]`
+  and goes as a photo; an MP4 video gets `[Video#N]` and goes as a video. Other pictures, a GIF
+  say, are files like any other.)
+
+### F4. Pasting without Pidgin's window
+
+In Finch, with files copied in a file manager, send `?paste`.
+
+* A line says the placeholders, to be written into the message; the files go with it as in F1.
+* Without `xclip` in `PATH`, the line says it is needed.
