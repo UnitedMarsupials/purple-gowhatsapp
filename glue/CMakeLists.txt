@@ -41,6 +41,8 @@ add_library(${TARGET_NAME} SHARED
     "pidgin_paste.c"
     "pidgin_paste.h"
     "wa_links.c"
+    "pidgin_tab_menu.c"
+    "pidgin_tab_menu.h"
 )
 add_dependencies(${TARGET_NAME} libwhatsmeow)
 

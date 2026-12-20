@@ -24,6 +24,7 @@
 #include "gowhatsapp.h"
 #include "pidgin_edit.h"
 #include "pidgin_paste.h"
+#include "pidgin_tab_menu.h"
 #include "libwhatsmeow.h" // for gowhatsapp_go_init
 #include <gmodule.h>
 
@@ -113,6 +114,7 @@ libpurple2_plugin_load(PurplePlugin *plugin)
     gowhatsapp_pidgin_paste_init(plugin);
     gowhatsapp_links_init(plugin);
     gowhatsapp_account_removal_init(plugin);
+    gowhatsapp_pidgin_tab_menu_init(plugin);
     return TRUE;
 }
 
@@ -127,6 +129,7 @@ libpurple2_plugin_unload(PurplePlugin *plugin)
     gowhatsapp_pidgin_paste_uninit();
     gowhatsapp_info_uninit();
     gowhatsapp_account_removal_uninit();
+    gowhatsapp_pidgin_tab_menu_uninit();
     return TRUE;
 }
 
