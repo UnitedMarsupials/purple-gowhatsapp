@@ -147,6 +147,9 @@ static PurplePluginProtocolInfo prpl_info = {
     .tooltip_text = gowhatsapp_tooltip_text,
     .blist_node_menu = gowhatsapp_blist_node_menu,
     .get_info = gowhatsapp_get_info,
+    // blocking: libpurple's own "Block" and "Unblock"
+    .add_deny = gowhatsapp_add_deny,
+    .rem_deny = gowhatsapp_rem_deny,
     // file transfer
     .new_xfer = gowhatsapp_new_xfer,
     .send_typing = gowhatsapp_send_typing,

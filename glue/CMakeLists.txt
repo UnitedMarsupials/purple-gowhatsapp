@@ -35,6 +35,7 @@ add_library(${TARGET_NAME} SHARED
     "log_wipe.h"
     "message_versions.c"
     "message_versions.h"
+    "blocking.c"
 )
 add_dependencies(${TARGET_NAME} libwhatsmeow)
 

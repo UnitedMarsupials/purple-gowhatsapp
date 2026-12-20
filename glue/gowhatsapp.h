@@ -47,6 +47,10 @@ gboolean wipesDeletedMessages(PurpleAccount *account, PurpleBlistNode *node, gbo
 void setWipesDeletedMessages(PurpleBlistNode *node, gboolean own, gboolean wipe);
 void gowhatsapp_deletions_init(PurplePlugin *plugin);
 void gowhatsapp_deletions_uninit(void);
+// blocking
+void gowhatsapp_add_deny(PurpleConnection *pc, const char *who);
+void gowhatsapp_rem_deny(PurpleConnection *pc, const char *who);
+void gowhatsapp_handle_blocked(gowhatsapp_message_t *gwamsg);
 
 // message_filtering
 gboolean gowhatsapp_append_message_id_if_not_exists(PurpleAccount *account, char *message_id);
