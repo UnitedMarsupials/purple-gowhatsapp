@@ -75,3 +75,17 @@ gboolean gowhatsapp_pidgin_info_answer(PurpleAccount *account, const char *name,
  */
 typedef void (*gowhatsapp_chosen_func)(GArray *indices, gpointer data);
 gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy);
+
+/*
+ * Asks to pick one of the labels, as gowhatsapp_pidgin_choose_from_list does, with no ticks: Enter
+ * takes the first one found by the search, Up and Down in the search's field move in the list.
+ * The details are searched, not shown; each row's tooltip, if any, is its markup in tooltips.
+ * What is found comes best first: the label starting with what is searched, then a word of it.
+ * typed, if any, is in the field at first, selected, to be changed.
+ * With typed_format, a button "As Typed" (and Ctrl+Enter in the field) takes what was typed, whatever is picked.
+ * With typed_format (a "%s" in it, for the text typed, as markup), a row first says what was
+ * typed, to be taken as it is. Calls chosen with the index picked, or -1 and the text typed, then
+ * destroy with data. FALSE, without Pidgin's window, and nothing asked.
+ */
+typedef void (*gowhatsapp_chosen_one_func)(int index, const char *typed, gpointer data);
+gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, const char *const *tooltips, guint count, const char *typed_format, const char *typed, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy);

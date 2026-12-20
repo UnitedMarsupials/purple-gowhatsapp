@@ -399,15 +399,39 @@ Reaction".
 * "React" marks ours with a tick; "Take Back Reaction" is there only while we gave one.
 * Log: `Reaction <emoji> to message <id> picked`.
 
-Then pick "Other Emoji…" under "React": type or paste an emoji none of the six is, such as 🎉,
-or a flag, or one with a skin tone; then, from it again, a word.
+Then pick "Other Emoji…" under "React". With CLDR's annotations installed (textproc/CLDR), or
+else Unicode's emoji-test.txt (misc/unicode-emoji), a window lists the emoji by name, in the
+desktop's language and English.
 
-* The emoji is given as ours, as the six are, on the phone too; "React" now lists it after the
-  six, ticked, and "Other Emoji…" offers it to change.
-* The word is not sent: a grey line says a reaction is an emoji. Cancelling sends nothing.
+* Each row is an emoji and its name (in the desktop's language where CLDR has it), no keywords.
+  Typing a word ("серце", "heart", "чудово") narrows the list to the emoji whose name or keywords
+  have it, best first (a word of the name being it, then starting with it, then names having it,
+  then keywords likewise: "heart" lists the hearts before 😉, whose keyword is "heartbreaker"),
+  the first of them picked: Enter reacts with it; the row of what was typed stays in sight above. Up and Down in the field move in the
+  list; a double-click reacts too.
+* Pointed at, a row's tooltip shows its emoji big (72 points), with its name.
+* The window can be made narrower than its longest name: names and the question above wrap to
+  it (a horizontal scroll bar may show for a moment as it is being sized), and widened again,
+  they unwrap.
+* The first row says «what was typed», as typed: picked (Up to it, or with no emoji found), or with
+  "As Typed" (or Ctrl+Enter in the field) whatever is picked, the text itself is the reaction, as WhatsApp takes any: 🎉 pasted, a flag, one with a skin tone, a
+  letter, a word, words with spaces. Too long (over 64 bytes), a grey line says so.
+* The reaction is given as ours, as the six are, on the phone too; "React" now lists it after the
+  six, ticked, and "Other Emoji…" opens with it in the field, selected, to change. Cancelling sends
+  nothing.
+* Without either file, or Pidgin's window, a field asks for it, as before, taking any text too.
+* Each source alone: start Pidgin with `XDG_DATA_DIRS` naming a copy of the data directory (say
+  `/usr/local/share`) made of symbolic links to all but its `unicode`, in which only `cldr`, or
+  only `emoji`, or nothing is linked. With CLDR alone, the names are in the desktop's language,
+  in CLDR's order (skin tones first); with emoji-test.txt alone, in English, in Unicode's groups;
+  with neither, the field. With both, every emoji has its CLDR name, none listed twice (CLDR
+  names "❣" what emoji-test.txt has as "❣️"), in Unicode's groups.
+* Typing keeps up: the list, at most 600 rows (a last one says how many more there are), is
+  filled anew at each change.
+* `?react <a word of the message> <any text>` reacts with the rest of the line, spaces and all.
 * Log: `Reaction <emoji> to message <id> typed`.
 
-Since: only the six could be picked, where the phone app takes any emoji.
+Since: only the six could be picked, where the phone app takes any emoji; then any emoji typed, but no letters, which WhatsApp takes too.
 
 ### R3. Clicking a reaction
 
