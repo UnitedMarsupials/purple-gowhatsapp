@@ -89,3 +89,5 @@ gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *promp
  */
 typedef void (*gowhatsapp_chosen_one_func)(int index, const char *typed, gpointer data);
 gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, const char *const *tooltips, guint count, const char *typed_format, const char *typed, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy);
+// Read on another device of ours: the conversation shows none of its messages as unseen (see read_sync.go)
+void gowhatsapp_pidgin_read_elsewhere(PurpleConversation *conv);
