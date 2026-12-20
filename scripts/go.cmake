@@ -105,6 +105,7 @@ set(GO_SRCS
   ${CMAKE_SOURCE_DIR}/info.go
   ${CMAKE_SOURCE_DIR}/wipe_deleted.go
   ${CMAKE_SOURCE_DIR}/blocking.go
+  ${CMAKE_SOURCE_DIR}/group_updates.go
   ${CMAKE_SOURCE_DIR}/bridge.c
   ${CMAKE_SOURCE_DIR}/bridge.h
   ${CMAKE_SOURCE_DIR}/constants.c

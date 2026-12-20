@@ -37,6 +37,7 @@
     MESSAGE_TYPE(info) \
     MESSAGE_TYPE(blocked) \
     MESSAGE_TYPE(forward_file) \
+    MESSAGE_TYPE(group_update) \
     MESSAGE_TYPE(max) \
 
 #define GENERATE_MESSAGE_ENUM(ENUM) gowhatsapp_message_type_##ENUM,

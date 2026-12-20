@@ -773,3 +773,38 @@ one, say), and to a chat of another account that is open.
   or clicked), which without them is downloaded once more, for forwarding. Only the cache is
   pruned (see P15 there). A transfer cancelled, or failed, is told in the conversation the
   message is in.
+
+## Groups
+
+### G1. Members coming and going
+
+With the test group's conversation open, add a member from the phone (the second account, say),
+remove them, and add them again; have them leave by themselves.
+
+* Each is told in a line of the conversation, and logged: "You added X.", "You removed X.", "X
+  left.", in the names the buddy list has for them.
+* The list of members follows each change, without the conversation being closed and opened
+  again.
+
+Since: a group's members were known only as they were when its conversation was opened.
+
+### G2. Name and description
+
+Rename the test group from the phone, and change its description; then remove the description.
+
+* Each is told in a line: "You renamed the group to „...“.", "You changed the group's
+  description to: ...", "You removed the group's description."
+* The group's entry in the buddy list takes the new name.
+
+### G3. A group's change with its conversation closed
+
+Close the test group's conversation, and add or remove a member from the phone.
+
+* No conversation opens; opened later, the group's list of members is the one it has now.
+
+### G4. Being added to a group
+
+Have the second account create a group with this account in it, or add this account to one.
+
+* The group is in the buddy list at once, as the groups this account was in already are; its
+  conversation, once open, says who added us.
