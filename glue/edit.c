@@ -198,6 +198,7 @@ void gowhatsapp_show_edit(gowhatsapp_message_t *gwamsg) {
     char *when = gwamsg->original_timestamp ? sent_at(gwamsg->original_timestamp) : NULL;
     char *edited = when != NULL ? g_strdup_printf("%s edited the message from %s", escaped_name, when) : g_strdup_printf("%s edited a message", escaped_name);
     // in Pidgin, marked so that the store of messages finds the new text in the log
+    // in Pidgin, marked so that the new text, and the message it is of, are found in the log
     char *notice = purple_strequal(purple_core_get_ui(), "gtk-gaim")
         ? g_strdup_printf("%s: " GOWHATSAPP_TEXT_MARKER "%s" GOWHATSAPP_EDIT_MARKER_START "%s" GOWHATSAPP_LOG_MARKER_END, edited, gwamsg->text, gwamsg->messageId)
         : g_strdup_printf("%s: %s", edited, gwamsg->text);

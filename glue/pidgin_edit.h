@@ -19,6 +19,9 @@
 // where a chat was cleared or deleted on another device: the logs before it are not filled in
 #define GOWHATSAPP_CLEARED_MARKER "<!--gowhatsapp-cleared-->"
 
+// An edit's new HTML, its words compared with the earlier HTML's: those added and removed marked in colours
+char *gowhatsapp_mark_changes(const char *previous_html, const char *html, const char *removed_color, const char *added_color);
+
 // Looks Pidgin up, and follows what its conversation window writes once it can
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin);
 void gowhatsapp_pidgin_edit_uninit(void);
