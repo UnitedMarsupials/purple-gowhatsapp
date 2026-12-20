@@ -26,6 +26,7 @@ add_library(${TARGET_NAME} SHARED
     "pidgin_ui.h"
     "message_store.c"
     "edit.c"
+    "forward.c"
     "pidgin_edit.c"
     "pidgin_edit.h"
     "info.c"

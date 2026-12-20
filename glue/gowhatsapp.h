@@ -51,6 +51,11 @@ void gowhatsapp_deletions_uninit(void);
 void gowhatsapp_add_deny(PurpleConnection *pc, const char *who);
 void gowhatsapp_rem_deny(PurpleConnection *pc, const char *who);
 void gowhatsapp_handle_blocked(gowhatsapp_message_t *gwamsg);
+// forward
+void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char *id);
+void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_forward_init(PurplePlugin *plugin);
+void gowhatsapp_forward_uninit(void);
 
 // message_filtering
 gboolean gowhatsapp_append_message_id_if_not_exists(PurpleAccount *account, char *message_id);

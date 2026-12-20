@@ -66,3 +66,12 @@ char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);
 gboolean gowhatsapp_pidgin_open_info(PurpleAccount *account, const char *name);
 // What WhatsApp told, in HTML, into that tab, if open and asking; dropped if closed since: FALSE without the window (not Pidgin)
 gboolean gowhatsapp_pidgin_info_answer(PurpleAccount *account, const char *name, const char *html);
+
+/*
+ * Asks to pick from the labels, several to be ticked, in a dialog of Pidgin's whose list is
+ * searched by typing; each label's details, if any (details or an item of it NULL for none), are
+ * shown under it, in grey, and searched too; each account's protocol icon, if any, before it; then calls chosen with the indices picked, if any, and destroy with data.
+ * FALSE, without Pidgin's window, and nothing asked.
+ */
+typedef void (*gowhatsapp_chosen_func)(GArray *indices, gpointer data);
+gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy);

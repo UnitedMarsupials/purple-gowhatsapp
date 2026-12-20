@@ -79,6 +79,8 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 		}
 		handler.handle_connected()
 		handler.in_blocklist_order(handler.sync_blocklist)
+		// the kinds of the groups, for the forward dialog
+		go handler.learn_groups()
 	case *events.Disconnected:
 		// TODO: Find out if it would be more sensible to handle this as a non-error disconnect.
 		purple_error(handler.account, "Disconnected.", ERROR_TRANSIENT)
