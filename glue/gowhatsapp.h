@@ -111,6 +111,10 @@ void gowhatsapp_store_logged(PurpleLog *log, PurpleAccount *account, const char 
 void gowhatsapp_store_logged_conv(PurpleConversation *conv, const char *id, gboolean edit);
 // done to a chat on another device (gowhatsapp_message_type_chat_action)
 void gowhatsapp_chat_action(gowhatsapp_message_t *gwamsg);
+// what is known of a contact or a group
+void gowhatsapp_get_info(PurpleConnection *pc, const char *who);
+void gowhatsapp_show_info(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_info_init(PurplePlugin *plugin);
 
 // presence
 void gowhatsapp_handle_presence(PurpleAccount *account, char *remoteJid, char available, time_t last_seen);

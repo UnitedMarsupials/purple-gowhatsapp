@@ -34,6 +34,7 @@
     MESSAGE_TYPE(deletion) \
     MESSAGE_TYPE(history_log) \
     MESSAGE_TYPE(chat_action) \
+    MESSAGE_TYPE(info) \
     MESSAGE_TYPE(max) \
 
 #define GENERATE_MESSAGE_ENUM(ENUM) gowhatsapp_message_type_##ENUM,

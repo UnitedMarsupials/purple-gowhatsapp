@@ -106,6 +106,7 @@ libpurple2_plugin_load(PurplePlugin *plugin)
 {
     gowhatsapp_media_init(plugin);
     gowhatsapp_pidgin_edit_init(plugin);
+    gowhatsapp_info_init(plugin);
     gowhatsapp_deletions_init(plugin);
     return TRUE;
 }
@@ -145,6 +146,7 @@ static PurplePluginProtocolInfo prpl_info = {
     .add_buddy = gowhatsapp_add_buddy,
     .tooltip_text = gowhatsapp_tooltip_text,
     .blist_node_menu = gowhatsapp_blist_node_menu,
+    .get_info = gowhatsapp_get_info,
     // file transfer
     .new_xfer = gowhatsapp_new_xfer,
     .send_typing = gowhatsapp_send_typing,

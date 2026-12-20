@@ -197,6 +197,9 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
         case gowhatsapp_message_type_media_verdict:
             gowhatsapp_media_verdict(gwamsg);
             break;
+        case gowhatsapp_message_type_info:
+            gowhatsapp_show_info(gwamsg);
+            break;
         default:
             purple_debug_info(GOWHATSAPP_NAME, "Handling this message type is not implemented.\n");
             g_free(gwamsg->blob);
