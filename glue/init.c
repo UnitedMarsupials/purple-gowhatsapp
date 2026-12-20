@@ -124,6 +124,7 @@ libpurple2_plugin_unload(PurplePlugin *plugin)
     gowhatsapp_pidgin_edit_uninit();
     gowhatsapp_deletions_uninit();
     gowhatsapp_pidgin_paste_uninit();
+    gowhatsapp_info_uninit();
     return TRUE;
 }
 
