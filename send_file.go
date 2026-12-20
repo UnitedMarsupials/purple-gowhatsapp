@@ -29,11 +29,13 @@ func (handler *Handler) send_file(who string, filename string) string {
 	}
 	// a group's address says it is one, whether the file came through chat_send_file or not
 	isGroup := recipient.Server == types.GroupServer
+	// a reply picked for it, taken whether it is sent or not
+	reply := handler.take_file_reply(recipient)
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return fmt.Sprintf("Failed to open %s: %v", filename, err)
 	}
-	_, err = handler.send_file_bytes(recipient, isGroup, data, filepath.Base(filename), true, "")
+	_, err = handler.send_file_reply(recipient, isGroup, data, filepath.Base(filename), true, "", reply)
 	if err != nil {
 		return err.Error()
 	}
@@ -48,6 +50,11 @@ func (handler *Handler) send_file(who string, filename string) string {
 // TODO: The allowDocument parameter feels whacky. Do that check in the caller.
 // Uploaded, the file's message is sent only if each of may_send, if any, says so.
 func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data []byte, filename string, allowDocument bool, caption string, may_send ...func() bool) (*whatsmeow.SendResponse, error) {
+	return handler.send_file_reply(recipient, isGroup, data, filename, allowDocument, caption, nil, may_send...)
+}
+
+// As send_file_bytes, the message answering the one reply quotes, if any
+func (handler *Handler) send_file_reply(recipient types.JID, isGroup bool, data []byte, filename string, allowDocument bool, caption string, reply *waE2E.ContextInfo, may_send ...func() bool) (*whatsmeow.SendResponse, error) {
 	var err error = nil
 	var msg *waE2E.Message = nil
 	mimetype := http.DetectContentType(data) // Do not trust the server-supplied mime-type. The server may be misconfigured or mistaken.
@@ -109,6 +116,7 @@ func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data 
 			return nil, fmt.Errorf("Cancelled.")
 		}
 	}
+	set_reply_context(msg, reply)
 	send_response, err := handler.client.SendMessage(context.Background(), recipient, msg)
 	if err != nil {
 		// sent, perhaps, without an answer in time: the message's ID kept, for deleting it

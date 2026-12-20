@@ -225,7 +225,8 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 			cover:      cover,
 			variants:   variants,
 		})
-		caption = escape_text(caption)
+		// a reply's quote of what it answers before it (see quote_header)
+		caption = handler.media_quote(source.Chat, message) + escape_text(caption)
 		local_path := ""
 		if data_type == C.gowhatsapp_attachment_type_image || data_type == C.gowhatsapp_attachment_type_sticker {
 			// a picture downloaded before is shown at once, without a stand-in

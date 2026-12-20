@@ -53,6 +53,10 @@ add_library(${TARGET_NAME} SHARED
     "pidgin_member_menu.h"
     "pidgin_tray.c"
     "pidgin_tray.h"
+    "pidgin_reply.c"
+    "pidgin_reply.h"
+    "pidgin_jump.c"
+    "pidgin_jump.h"
 )
 add_dependencies(${TARGET_NAME} libwhatsmeow)
 

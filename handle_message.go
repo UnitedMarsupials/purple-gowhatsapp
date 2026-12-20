@@ -133,6 +133,12 @@ func (handler *Handler) describe_cached_message(id string) string {
 	return quote
 }
 
+func escape_text(text string) string {
+	// WhatsApp is a plain-text protocol (allowing < and >), but Pidgin expects HTML (demanding br and swallowing things which are looking like tags)
+	// and no word joiner, which shows as nothing: one in a message is where its body starts (see quote_header)
+	return strings.ReplaceAll(html.EscapeString(strings.ReplaceAll(text, "\u2060", "")), "\n", "<br>")
+}
+
 func (handler *Handler) handle_message(message *waE2E.Message, info types.MessageInfo, evt *events.Message) {
 	//handler.log.Infof("message: %#v", message)
 	if info.MessageSource.Chat.Server == types.NewsletterServer {
@@ -212,6 +218,7 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 	text += message.GetConversation()
 	// WhatsApp's own invitation to a group: its caption, the invitation told after it
 	text += message.GetGroupInviteMessage().GetCaption()
+	quote := "" // HTML, before the text
 	{
 		etm := message.ExtendedTextMessage
 		if etm != nil {
@@ -219,18 +226,9 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 			// link messages have message.Conversation set to nil anyway
 			// it should be safe to overwrite here
 			// quoted message repeats the text
-			ci := etm.ContextInfo
-			if ci != nil {
-				cm := ci.QuotedMessage
-				// the quoted message may itself be an extended text (a reply, a mention or a link)
-				quoted := cm.GetConversation()
-				if quoted == "" {
-					quoted = cm.GetExtendedTextMessage().GetText()
-				}
-				if quoted != "" {
-					quotelines := strings.Split(quoted, "\n")
-					text = "> " + strings.Join(quotelines, "\n> ") + "\n"
-				}
+			if ci := etm.ContextInfo; ci != nil && ci.QuotedMessage != nil {
+				// a reply: who wrote what it answers, linked to it, over its text
+				quote = handler.quote_header(info.MessageSource.Chat, ci)
 			}
 			if etm.Text != nil {
 				etmText := *etm.Text
@@ -368,7 +366,7 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 		remember_mentioning(info.ID)
 	}
 	if text != "" {
-		text := escape_text(text) + links
+		text := quote + escape_text(text) + links
 		// note: info.PushName always denotes the sender (not the chat)
 		purple_display_text_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, false, info.MessageSource.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, text+note, &info.ID)
 	}
