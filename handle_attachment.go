@@ -218,6 +218,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 		chat := source.Chat.ToNonAD().String()
 		sender := source.Sender.ToNonAD().String()
 		handler.media.put(chat, id, &media_entry{
+			info:       types.MessageInfo{ID: id, MessageSource: source, Timestamp: timestamp},
 			sender:     sender,
 			media_key:  downloadable.GetMediaKey(),
 			media_type: whatsmeow.GetMediaType(downloadable),
