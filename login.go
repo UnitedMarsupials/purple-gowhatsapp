@@ -165,6 +165,7 @@ func login(account *PurpleAccount, purple_user_dir string, username string, cred
 		deferredReceipts: make(map[types.JID]map[types.JID][]types.MessageID),
 		pictureRequests:  make(chan ProfilePictureRequest, 1000), // I hope that no user has more than 1000 contacts
 		historyRequests:  make(map[string]time.Time),
+		user_dir:         purple_user_dir,
 	}
 	handlers[account] = &handler
 	downloaded_media.set_directory(purple_user_dir, account, purple_get_int(account, C.GOWHATSAPP_MEDIA_CACHE_DAYS_OPTION, int(C.GOWHATSAPP_MEDIA_CACHE_DAYS_DEFAULT)))

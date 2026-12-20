@@ -875,3 +875,23 @@ In Finch, with files copied in a file manager, send `?paste`.
 
 * A line says the placeholders, to be written into the message; the files go with it as in F1.
 * Without `xclip` in `PATH`, the line says it is needed.
+
+## Contacts and locations
+
+### C1. A shared contact
+
+From the phone, share a contact with the test group, and then two at once.
+
+* The message says the contact's name and phone numbers, as before, and after them a link to its
+  vCard, saved in `~/.purple/whatsapp-contacts/`, named after the contact and the message.
+* Clicking the link opens the vCard in the desktop's address book, also where the contact's name
+  has spaces or letters beyond ASCII. Each of two contacts shared at once has a link of its own.
+
+### C2. A shared location
+
+From the phone, share a location with the test group.
+
+* The message says the place, its address and the map's address, as before, and after them its
+  coordinates as a link.
+* Clicking the coordinates opens the location in the desktop's map (the program for `geo:` URIs).
+* In Finch, the link is `geo:<latitude>,<longitude>` as written.

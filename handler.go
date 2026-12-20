@@ -36,6 +36,7 @@ type Handler struct {
 	pictureRequests  chan ProfilePictureRequest
 	httpClient       *http.Client // for executing picture requests
 	media            media_store  // media of received messages, until they are fetched
+	user_dir         string       // purple's, where the plug-in keeps its files
 }
 
 /*
