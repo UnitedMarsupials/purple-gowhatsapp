@@ -269,7 +269,8 @@ void gowhatsapp_show_edit(gowhatsapp_message_t *gwamsg) {
     } else {
         html = g_strdup(gwamsg->text);
     }
-    if (gowhatsapp_pidgin_write_edit(conv, gwamsg->messageId, html)) {
+    // a picture's or video's message is written anew from its parts, the caption among them
+    if (gowhatsapp_media_caption_edited(gwamsg) || gowhatsapp_pidgin_write_edit(conv, gwamsg->messageId, html)) {
         // the new text is where the message is: the conversation only says it was edited, the log has the new text too
         gboolean logging = conv->logging;
         conv->logging = FALSE;

@@ -213,14 +213,14 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 			pango_message = strings.Replace(pango_message, strings.TrimSuffix(before, body_text), "", 1)
 		}
 	}
-	if is_reaction, reference, emoji := parse_react_command(body_text); is_reaction {
+	if is_reaction, reference, emoji := parse_react_command(body_text); is_reaction && reply_to == "" {
 		if len(image_ids) > 0 {
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to react: a reaction cannot carry a picture.")
 			return false
 		}
 		return handler.send_reaction(recipient, isGroup, reference, emoji)
 	}
-	if is_deletion, reference := parse_delete_command(body_text); is_deletion {
+	if is_deletion, reference := parse_delete_command(body_text); is_deletion && reply_to == "" {
 		return handler.send_deletion(recipient, isGroup, reference)
 	}
 	// a reply's caption is no command, whatever it starts with
@@ -238,13 +238,20 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	if strings.TrimSpace(body_text) == "?paste" {
 		return handler.paste_from_clipboard(recipient, isGroup)
 	}
-	if parts := handler.split_at_placeholders(recipient.ToNonAD().String(), body_text); parts != nil {
+	if parts := handler.split_at_placeholders(recipient.ToNonAD().String(), strings.TrimPrefix(body_text, "?reply "+reply_to+" ")); parts != nil {
 		if len(image_ids) > 0 {
 			// the picture put into the message would go, and the files not
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to send: a picture put into the message cannot go with files pasted. Paste the picture too, or send it apart.")
 			return false
 		}
-		return handler.send_with_attachments(recipient, isGroup, parts)
+		var reply *waE2E.ContextInfo
+		if reply_to != "" {
+			if reply = handler.reply_context(recipient, reply_to); reply == nil {
+				purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to prepare reply: Quoted message not found in cache.")
+				return false
+			}
+		}
+		return handler.send_with_attachments(recipient, isGroup, parts, reply)
 	}
 	if len(image_ids) > 1 {
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "May only sent one image per message.")

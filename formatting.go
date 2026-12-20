@@ -111,6 +111,8 @@ func format_lines(text string, at_line_start bool) string {
  * ``` are kept as written, in a monospace font.
  */
 func escape_text(text string) string {
+	// no word joiner, which shows as nothing: one in a message is where its body starts (see quote_header)
+	text = strings.ReplaceAll(text, "\u2060", "")
 	var out strings.Builder
 	at_line_start := true
 	for {

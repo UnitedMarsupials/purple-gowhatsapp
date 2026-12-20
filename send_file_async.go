@@ -68,6 +68,8 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 		return C.CString(err.Error())
 	}
 	path := C.GoString(filename)
+	// a reply picked for it, taken now, whether it is sent or not
+	reply := handler.take_file_reply(recipient)
 	sending := &file_sending{handler: handler, recipient: recipient, finished: make(chan struct{})}
 	file_sendings_mutex.Lock()
 	file_sendings[xfer] = sending
@@ -94,7 +96,7 @@ func gowhatsapp_go_send_file_start(account *PurpleAccount, who *C.char, filename
 		var response *whatsmeow.SendResponse
 		if err == nil {
 			// a group's address says it is one
-			response, err = handler.send_file_bytes(recipient, recipient.Server == types.GroupServer, data, filepath.Base(path), true, "", may_send)
+			response, err = handler.send_file_reply(recipient, recipient.Server == types.GroupServer, data, filepath.Base(path), true, "", reply, may_send)
 		}
 		// cancelled before this, it is deleted here; after, by the cancelling
 		sending.mutex.Lock()

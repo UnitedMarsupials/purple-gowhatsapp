@@ -718,6 +718,16 @@ void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, 
     }
 }
 
+void gowhatsapp_pidgin_message_ends_at(PurpleConversation *conv, const char *id, const char *mark_name) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    GtkTextMark *mark = imhtml != NULL ? p_gtk_text_buffer_get_mark(imhtml->text_buffer, mark_name) : NULL;
+    if (mark != NULL && get_mark(imhtml->text_buffer, MARK_END, id) != NULL) {
+        GtkTextIter end;
+        p_gtk_text_buffer_get_iter_at_mark(imhtml->text_buffer, &end, mark);
+        set_mark(imhtml->text_buffer, MARK_END, id, &end);
+    }
+}
+
 // The chat a conversation is with, as Go knows it
 static const char *chat_of(PurpleConversation *conv) {
     if (purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT) {
@@ -4714,14 +4724,22 @@ gboolean gowhatsapp_pidgin_open_info(PurpleAccount *account, const char *name) {
 }
 
 gboolean gowhatsapp_pidgin_info_answer(PurpleAccount *account, const char *name, const char *html) {
+    return FALSE;
+}
+
 gboolean gowhatsapp_pidgin_choose_from_list(const char *title, const char *prompt, const char *const *labels, const char *const *details, PurpleAccount *const *accounts, guint count, gowhatsapp_chosen_func chosen, gpointer data, GDestroyNotify destroy) {
     return FALSE;
 }
 
 gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, const char *const *tooltips, guint count, const char *typed_format, const char *typed, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy) {
     return FALSE;
+}
+
 guint gowhatsapp_pidgin_take_expiration(PurpleConversation *conv) {
     return 0;
+}
+
+void gowhatsapp_pidgin_message_ends_at(PurpleConversation *conv, const char *id, const char *mark_name) {
 }
 
 #endif

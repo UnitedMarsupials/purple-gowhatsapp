@@ -56,6 +56,9 @@ void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, 
 // ...wiped from the logs, but kept: its text replaced by "(deleted)", as a tab filled from the logs shows it
 void gowhatsapp_pidgin_blank_message(PurpleConversation *conv, const char *id);
 
+// The message with this ID, written anew by someone else, ends where the named mark is
+void gowhatsapp_pidgin_message_ends_at(PurpleConversation *conv, const char *id, const char *mark_name);
+
 // The ID of the message being edited in the conversation's input field, if any, ending the edit
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);
 

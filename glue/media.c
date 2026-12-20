@@ -19,6 +19,7 @@
 #include "constants.h"
 #include "libwhatsmeow.h"
 #include "pidgin_ui.h"
+#include "pidgin_edit.h"
 
 #ifdef GOWHATSAPP_PIDGIN_UI
 #include <gdk-pixbuf/gdk-pixbuf.h>
@@ -513,6 +514,15 @@ static media_link *add_link(media_item *item, const char *variant, const char *u
  */
 static char *render(media_item *item, int image_id) {
     GString *html = g_string_new(NULL);
+    const char *caption = item->caption;
+    const char *joiner = caption != NULL ? strstr(caption, "\xe2\x81\xa0") : NULL;
+    if (joiner != NULL) {
+        // the quote, its line ended, and the word joiner marking where the body starts
+        g_string_append_len(html, caption, joiner + 3 - caption);
+        caption = joiner + 3;
+    }
+    // what is shown before the caption, after the quote
+    gsize quote_length = html->len;
     if (image_id) {
         g_string_append_printf(html, "<img id=\"%d\">", image_id);
     }
@@ -539,11 +549,11 @@ static char *render(media_item *item, int image_id) {
         }
         g_string_append(html, link->found->str);
     }
-    if (item->caption != NULL && item->caption[0]) {
-        if (html->len > 0) {
+    if (caption != NULL && caption[0]) {
+        if (html->len > quote_length) {
             g_string_append(html, "<br>");
         }
-        g_string_append(html, item->caption);
+        g_string_append(html, caption);
     }
     return g_string_free(html, FALSE);
 }
@@ -584,12 +594,37 @@ static gboolean rewrite(media_item *item) {
     char *mark = message_mark(item);
     char *html = render(item, item->standin_id);
     item->marked = gowhatsapp_pidgin_replace_message(conv, mark, html);
+    if (item->marked) {
+        // where the line of its reactions goes, after it as written now
+        char *end = g_strconcat(mark, "-end", NULL);
+        gowhatsapp_pidgin_message_ends_at(conv, item->id, end);
+        g_free(end);
+    }
     g_free(html);
     g_free(mark);
     if (item->marked) {
         attach_picture(item, conv);
     }
     return item->marked;
+}
+
+/*
+ * A media message's caption, edited: the message is written anew with the new one.
+ * FALSE if the message is not one shown here.
+ */
+gboolean gowhatsapp_media_caption_edited(gowhatsapp_message_t *gwamsg) {
+    media_item *item = find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
+    if (item == NULL || !item->marked) {
+        return FALSE;
+    }
+    // a reply's quote stays over it
+    const char *joiner = item->caption != NULL ? strstr(item->caption, "\xe2\x81\xa0") : NULL;
+    char *quote = joiner != NULL ? g_strndup(item->caption, joiner + 3 - item->caption) : g_strdup("");
+    const char *text = strstr(gwamsg->text, "\xe2\x81\xa0") != NULL ? strstr(gwamsg->text, "\xe2\x81\xa0") + 3 : gwamsg->text;
+    g_free(item->caption);
+    item->caption = g_strdup_printf("%s%s <font size=\"2\"><i>(edited)</i></font>", quote, text);
+    g_free(quote);
+    return rewrite(item);
 }
 
 /*
@@ -832,6 +867,7 @@ static void log_message(media_item *item, int image_id, PurpleConversation *conv
         for (GList *log = conv->logs; log != NULL; log = log->next) {
             purple_log_write(log->data, item->log_flags, alias, item->timestamp, html);
         }
+        gowhatsapp_store_logged_conv(conv, item->id, FALSE);
         g_free(html);
         g_free(alias);
     }
@@ -1438,6 +1474,10 @@ void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg, gboolean old) 
 }
 
 void gowhatsapp_media_verdict(gowhatsapp_message_t *gwamsg) {
+}
+
+gboolean gowhatsapp_media_caption_edited(gowhatsapp_message_t *gwamsg) {
+    return FALSE;
 }
 
 void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg) {

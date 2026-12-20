@@ -227,7 +227,7 @@ func took_echo(account *PurpleAccount) bool {
  * Sends a message with files pasted into it: its text before the first, if any, then each file
  * with the text after it as its caption. Returns true if all went.
  */
-func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool, parts []message_part) bool {
+func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool, parts []message_part, reply *waE2E.ContextInfo) bool {
 	chat := recipient.ToNonAD().String()
 	fail := func(reason string) bool {
 		purple_display_system_message(handler.account, chat, isGroup, "Unable to send: "+reason)
@@ -254,26 +254,35 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
 	for i, part := range parts {
 		if part.file == nil {
 			// as text, a command or not: the command was the message's, if any
-			if part.text != "" && !handler.send_literal_text(recipient, isGroup, part.text) {
-				return false
+			if part.text != "" {
+				if !handler.send_literal_text(recipient, isGroup, part.text, reply) {
+					return false
+				}
+				// a reply's first part answers the message, the rest go on from it
+				reply = nil
 			}
 			continue
 		}
 		data := datas[i]
 		var response *whatsmeow.SendResponse
 		var err error
-		if part.as_file {
-			response, err = handler.send_document_bytes(recipient, isGroup, data, part.name, part.text)
-		} else {
-			response, err = handler.send_file_bytes(recipient, isGroup, data, part.name, true, part.text)
+		quote := ""
+		if reply != nil {
+			quote = handler.quote_header(recipient, reply)
 		}
+		if part.as_file {
+			response, err = handler.send_document_bytes(recipient, isGroup, data, part.name, part.text, reply)
+		} else {
+			response, err = handler.send_file_reply(recipient, isGroup, data, part.name, true, part.text, reply)
+		}
+		reply = nil
 		if err != nil {
 			return fail(fmt.Sprintf("%s: %v", part.name, err))
 		}
 		// this device gets no echo of what it sends: shown as one sent from the phone is, if it can
 		// be, else told as the file's name, with the caption
 		if handler.shows_sent() && (show_sent_file == nil || !show_sent_file(handler, recipient, isGroup, response.ID, data)) {
-			shown := "<i>" + html_escape(part.name) + "</i>"
+			shown := quote + "<i>" + html_escape(part.name) + "</i>"
 			if part.text != "" {
 				shown += "<br>" + escape_text(part.text)
 			}
@@ -294,10 +303,22 @@ func (handler *Handler) send_with_attachments(recipient types.JID, isGroup bool,
  * Text sent as it is, without a look for commands or placeholders in it: the part of a message
  * before its first file. Shown as sent, as the files after it are.
  */
-func (handler *Handler) send_literal_text(recipient types.JID, isGroup bool, text string) bool {
+func (handler *Handler) send_literal_text(recipient types.JID, isGroup bool, text string, reply *waE2E.ContextInfo) bool {
 	msg := &waE2E.Message{Conversation: &text}
 	if expiration_days := purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0); expiration_days > 0 {
 		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: &waE2E.ContextInfo{Expiration: proto.Uint32(expiration_seconds(expiration_days))}}}
+	}
+	quote := ""
+	if reply != nil {
+		if msg.ExtendedTextMessage == nil {
+			msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text}}
+		}
+		answer := proto.Clone(reply).(*waE2E.ContextInfo)
+		if old := msg.ExtendedTextMessage.ContextInfo; old != nil {
+			answer.Expiration = old.Expiration
+		}
+		msg.ExtendedTextMessage.ContextInfo = answer
+		quote = handler.quote_header(recipient, reply)
 	}
 	response, err := handler.client.SendMessage(context.Background(), recipient, msg)
 	if err != nil {
@@ -306,7 +327,7 @@ func (handler *Handler) send_literal_text(recipient types.JID, isGroup bool, tex
 	}
 	if handler.shows_sent() {
 		id := response.ID
-		purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, response.Timestamp, escape_text(text), &id)
+		purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, response.Timestamp, quote+escape_text(text), &id)
 	}
 	handler.add_to_cache(msg, response.ID, recipient, response.Sender, types.MessageSource{Chat: recipient, Sender: response.Sender, IsFromMe: true, IsGroup: isGroup}, response.Timestamp)
 	return true
@@ -361,7 +382,7 @@ func html_escape(text string) string {
  * Sends the data as a document, whatever its content, as a file pasted is when its placeholder
  * names it.
  */
-func (handler *Handler) send_document_bytes(recipient types.JID, isGroup bool, data []byte, filename string, caption string) (*whatsmeow.SendResponse, error) {
+func (handler *Handler) send_document_bytes(recipient types.JID, isGroup bool, data []byte, filename string, caption string, reply *waE2E.ContextInfo) (*whatsmeow.SendResponse, error) {
 	mimetype := http.DetectContentType(data)
 	// the name as written, its extension kept, as the phone shows it: what the receiving app makes of a name without one is its own guess
 	msg, err := handler.send_file_document(data, mimetype, filename, caption)
@@ -369,6 +390,7 @@ func (handler *Handler) send_document_bytes(recipient types.JID, isGroup bool, d
 		return nil, fmt.Errorf("failed to upload file: %v", err)
 	}
 	handler.expire_file_message(msg)
+	set_reply_context(msg, reply)
 	response, err := handler.client.SendMessage(context.Background(), recipient, msg)
 	if err != nil {
 		return nil, fmt.Errorf("error sending file: %v", err)
