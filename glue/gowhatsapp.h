@@ -56,6 +56,9 @@ void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char
 void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg);
 void gowhatsapp_forward_init(PurplePlugin *plugin);
 void gowhatsapp_forward_uninit(void);
+// wa_links
+void gowhatsapp_links_init(PurplePlugin *plugin);
+void gowhatsapp_handle_invite(PurpleConnection *pc, gowhatsapp_message_t *gwamsg);
 
 // message_filtering
 gboolean gowhatsapp_append_message_id_if_not_exists(PurpleAccount *account, char *message_id);

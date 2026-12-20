@@ -895,3 +895,22 @@ From the phone, share a location with the test group.
   coordinates as a link.
 * Clicking the coordinates opens the location in the desktop's map (the program for `geo:` URIs).
 * In Finch, the link is `geo:<latitude>,<longitude>` as written.
+
+## Links to WhatsApp
+
+### W1. A link to a phone number
+
+With `purple-gowhatsapp-wa-link` installed as the desktop's handler of `whatsapp:` links (its
+`.desktop` file), open `whatsapp://send?phone=<the second account's number>&text=Hello` from a
+web browser, or run `purple-gowhatsapp-wa-link 'whatsapp://send?phone=...&text=Hello'`.
+
+* The conversation with that number opens, or comes to the front, with "Hello" in its input field.
+* Without a WhatsApp account connected, a dialog says so; without libpurple running, a desktop
+  notification.
+
+### W2. A group's invitation
+
+Open a group's invite link as `whatsapp://chat?code=<the code from its https://chat.whatsapp.com/ link>`.
+
+* A dialog asks whether to join the group, named; "Join" joins it, and its conversation opens.
+* An invalid code is told in a dialog.

@@ -111,6 +111,7 @@ libpurple2_plugin_load(PurplePlugin *plugin)
     gowhatsapp_deletions_init(plugin);
     gowhatsapp_forward_init(plugin);
     gowhatsapp_pidgin_paste_init(plugin);
+    gowhatsapp_links_init(plugin);
     return TRUE;
 }
 
