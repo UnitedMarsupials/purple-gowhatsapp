@@ -125,6 +125,9 @@ GList *gowhatsapp_blist_node_menu(PurpleBlistNode *node);
 // send_file
 PurpleXfer * gowhatsapp_new_xfer(PurpleConnection *pc, const char *who);
 void gowhatsapp_send_file(PurpleConnection *pc, const gchar *who, const gchar *filename);
+void gowhatsapp_send_file_cancel_all(PurpleAccount *account);
+// While set, in the main loop, what Go hands over is done at once (bridge.c)
+void gowhatsapp_bridge_at_once(gboolean at_once);
 void gowhatsapp_chat_send_file(PurpleConnection *pc, int id, const char *filename);
 
 // where a message's line is in Pidgin's log, for the store of messages

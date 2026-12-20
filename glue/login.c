@@ -79,6 +79,7 @@ gowhatsapp_close(PurpleConnection *pc)
     PurpleAccount * account = purple_connection_get_account(pc);
     char *username = (char *)purple_account_get_username(account); // cgo does not suport const
     char *user_dir = (char *)purple_user_dir(); // cgo does not suport const
+    gowhatsapp_send_file_cancel_all(account);
     gowhatsapp_go_close(account, user_dir, username);
     gowhatsapp_pidgin_history_forget(account);
     

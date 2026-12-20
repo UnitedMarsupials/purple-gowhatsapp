@@ -135,6 +135,9 @@ extern gboolean gowhatsapp_pidgin_ui_available(void);
 // for releasing the memory of a message struct
 void gowhatsapp_free_message(gowhatsapp_message_t *gwamsg);
 
+// for ending the transfer of a file sent, once its message is sent or not (an empty error)
+extern void gowhatsapp_send_file_done(uintptr_t xfer, char *error);
+
 // for looking up alias locally
 extern const char * gowhatsapp_blist_get_alias(PurpleAccount *account, const char *who);
 
