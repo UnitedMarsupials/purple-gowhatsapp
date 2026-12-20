@@ -808,3 +808,25 @@ Have the second account create a group with this account in it, or add this acco
 
 * The group is in the buddy list at once, as the groups this account was in already are; its
   conversation, once open, says who added us.
+
+## Formatting
+
+### T1. Formatting received
+
+From the phone, send the test group a message using each of WhatsApp's formats: *bold*,
+_italic_, ~strikethrough~, `code`, a block between ``` on lines of its own, and a line starting
+with "> "; and one with marks that are not formatting, as in `2*3*4` or `snake_case_name`.
+
+* Each is shown as such, without its marks: bold, italic, struck through, in a monospace font; the
+  quote's line after a grey bar.
+* The block of code keeps its lines and spaces, and nothing in it is formatted.
+* Marks between letters or digits stay as written.
+
+### T2. Formatting sent
+
+Type a message in Pidgin with its toolbar: a word in bold, one in italic, one struck through, one
+underlined; select a word with the space after it before making it bold.
+
+* The phone shows the bold, italic and struck-through words as such; the underlined one plain.
+* The word selected with its space is bold too: the mark is put before the space.
+* The conversation in Pidgin shows the message as typed.
