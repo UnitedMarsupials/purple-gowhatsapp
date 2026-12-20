@@ -43,6 +43,10 @@ add_library(${TARGET_NAME} SHARED
     "wa_links.c"
     "pidgin_tab_menu.c"
     "pidgin_tab_menu.h"
+    "member_mute.c"
+    "member_mute.h"
+    "pidgin_member_menu.c"
+    "pidgin_member_menu.h"
     "pidgin_tray.c"
     "pidgin_tray.h"
 )
