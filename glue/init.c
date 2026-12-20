@@ -112,6 +112,7 @@ libpurple2_plugin_load(PurplePlugin *plugin)
     gowhatsapp_forward_init(plugin);
     gowhatsapp_pidgin_paste_init(plugin);
     gowhatsapp_links_init(plugin);
+    gowhatsapp_account_removal_init(plugin);
     return TRUE;
 }
 
@@ -125,6 +126,7 @@ libpurple2_plugin_unload(PurplePlugin *plugin)
     gowhatsapp_deletions_uninit();
     gowhatsapp_pidgin_paste_uninit();
     gowhatsapp_info_uninit();
+    gowhatsapp_account_removal_uninit();
     return TRUE;
 }
 
