@@ -463,9 +463,10 @@ of that account, or `?delete <a word of it>` from its client).
 
 Send the test group a message from Pidgin, right-click it, and pick "Delete Message...".
 
-* A dialog asks first; "Cancel" leaves it as it was.
-* "Delete" takes it off every member's device; in Pidgin it is struck out (or taken out), and a
-  notice says we deleted it. Log: `Deleting message <id>`.
+* A dialog asks first, with "Wipe it from the log too" ticked as set for the chat (D4), and
+  "Cancel" as its default: Enter leaves the message as it was, as does "Cancel".
+* "Delete" takes it off every member's device; in Pidgin it shows "(deleted)" in its place (or is
+  taken out), as wiped (D4), and a notice says we deleted a message. Log: `Deleting message <id>`.
 * A message of someone else's has no "Delete Message..." in its menu.
 
 ### D3. Deleted messages as chosen for a chat
@@ -482,6 +483,35 @@ Right-click the test group in the buddy list (or its conversation's tab, or Conv
   deleted messages as the chat has it.
 
 Since: the choice for a chat.
+
+### D4. Deleted messages wiped from the logs
+
+With the account's "Wipe my own deleted messages from the logs, and from the phone" ticked (the
+default), send the test group a message with a picture and a caption from Pidgin, edit its
+caption (E3), and delete it for everyone (D2).
+
+* In the tab, its text and picture give way to "(deleted)"; the notice says "deleted a message."
+  with no text of it, and no "(edited)".
+* Every log of the group since it was sent has blanks where its text, its picture and its edit's
+  new caption were: the file is as long as before, its lines where they were, the time, the
+  sender's name and the `<!--gowhatsapp-message <ID>-->` marker kept. Debug log:
+  `Message <ID> wiped from <n> logs of <group>`. The picture's file beside the log is gone.
+* On the phone, the message is gone, not "You deleted this message". Debug log: `Deleted message
+  <ID> from the phone`.
+* A reply quoting it keeps its quote.
+* Closed and opened, the conversation shows "(deleted)" where the message was.
+
+Have the second account send and delete a message: with "Wipe others' deleted messages" unticked
+(the default), it stays in the log, as D1 has it. Right-click the group and pick "Wipe Others'
+Deleted Messages from the Log", and repeat: now it is wiped (not from anyone's phone), and the menu
+offers "Keep Others' Deleted Messages in the Log". "Keep My Deleted Messages in the Log" likewise
+leaves our own as in D2 before.
+
+Untick "Wipe it from the log too" in the dialog of D2: that message stays in the log, struck out,
+while the chat still wipes the next one. Ticked where the chat keeps them, it is wiped. Typed,
+`?delete <ID> keep` and `?delete <ID> wipe` choose likewise.
+
+Since: a deleted message stayed in the logs, with its pictures, and on the phone.
 
 ## History
 

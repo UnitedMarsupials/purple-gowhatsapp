@@ -39,6 +39,11 @@ static void (*p_gtk_text_view_get_iter_at_position)(GtkTextView *text_view, GtkT
 static void (*p_gtk_widget_get_pointer)(GtkWidget *widget, gint *x, gint *y);
 static void (*p_gtk_widget_modify_base)(GtkWidget *widget, GtkStateType state, const GdkColor *color);
 static void (*p_gtk_widget_grab_focus)(GtkWidget *widget);
+static GList *(*p_gtk_window_list_toplevels)(void);
+static const gchar *(*p_gtk_window_get_role)(GtkWindow *window);
+static GtkWidget *(*p_gtk_dialog_get_action_area)(GtkDialog *dialog);
+static GList *(*p_gtk_container_get_children)(GtkContainer *container);
+static void (*p_gtk_widget_grab_default)(GtkWidget *widget);
 static void (*p_gtk_widget_show_all)(GtkWidget *widget);
 static GtkWidget *(*p_gtk_separator_menu_item_new)(void);
 static GtkWidget *(*p_gtk_menu_item_new_with_mnemonic)(const gchar *label);
@@ -67,6 +72,7 @@ static gchar *(*p_gtk_imhtml_get_markup)(GtkIMHtml *imhtml);
 #define LOOK_UP(module, name) g_module_symbol(module, #name, (gpointer *)&p_##name)
 
 static gboolean ui_available = FALSE;
+static gboolean cancel_by_default = FALSE; // a dialog of fields can be given Cancel as its default
 static guint connect_source = 0;
 static guint popup_signal = 0;
 static gulong popup_hook = 0;
@@ -509,6 +515,73 @@ gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, 
     return TRUE;
 }
 
+// in place of a message wiped from the logs
+#define WIPED_HTML "<font size=\"2\"><i>(deleted)</i></font>"
+
+// Whether another message starts between the two places
+static gboolean other_message_between(GtkTextBuffer *buffer, const GtkTextIter *from, const GtkTextIter *to, const char *id) {
+    char *own_start = g_strconcat(MARK_START, id, NULL);
+    char *own_first = g_strconcat(MARK_FIRST, id, NULL);
+    gboolean found = FALSE;
+    for (GtkTextIter iter = *from; !found && p_gtk_text_iter_compare(&iter, to) < 0; p_gtk_text_iter_forward_char(&iter)) {
+        GSList *marks = p_gtk_text_iter_get_marks(&iter);
+        for (GSList *m = marks; m != NULL && !found; m = m->next) {
+            const char *name = p_gtk_text_mark_get_name(m->data);
+            found = name != NULL && (g_str_has_prefix(name, MARK_START) || g_str_has_prefix(name, MARK_FIRST)) &&
+                !purple_strequal(name, own_start) && !purple_strequal(name, own_first);
+        }
+        g_slist_free(marks);
+    }
+    g_free(own_first);
+    g_free(own_start);
+    return found;
+}
+
+void gowhatsapp_pidgin_blank_message(PurpleConversation *conv, const char *id) {
+    GtkIMHtml *imhtml = get_imhtml(conv);
+    GtkTextBuffer *buffer = imhtml != NULL ? imhtml->text_buffer : NULL;
+    GtkTextMark *body_mark = buffer != NULL ? get_mark(buffer, MARK_BODY, id) : NULL;
+    GtkTextMark *end_mark = buffer != NULL ? get_mark(buffer, MARK_END, id) : NULL;
+    if (body_mark == NULL || end_mark == NULL) {
+        return;
+    }
+    // nor compared with, if edited
+    char *key = g_strconcat(EDITED_KEY, id, NULL);
+    g_object_set_data(G_OBJECT(buffer), key, NULL);
+    g_free(key);
+    GtkTextIter body, end;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &body, body_mark);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+    if (p_gtk_text_iter_compare(&body, &end) >= 0) {
+        // trimmed away: nothing shown to blank
+        return;
+    }
+    // its parts before the last (a picture before its caption), each on lines of its own, taken out
+    // with them, if nothing else came between: the last part's sender and time stand for them all
+    GtkTextMark *first_mark = get_mark(buffer, MARK_FIRST, id);
+    GtkTextMark *start_mark = get_mark(buffer, MARK_START, id);
+    if (first_mark != NULL && start_mark != NULL) {
+        GtkTextIter first, start;
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &first, first_mark);
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &start, start_mark);
+        if (p_gtk_text_iter_compare(&first, &start) < 0 && !other_message_between(buffer, &first, &start, id)) {
+            p_gtk_imhtml_delete(imhtml, &first, &start);
+            p_gtk_text_buffer_get_iter_at_mark(buffer, &start, start_mark);
+            p_gtk_text_buffer_move_mark(buffer, first_mark, &start);
+        }
+    }
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &body, body_mark);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+    // right gravity: after what is written
+    GtkTextMark *after = p_gtk_text_buffer_create_mark(buffer, NULL, &end, FALSE);
+    p_gtk_imhtml_delete(imhtml, &body, &end);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &body, body_mark);
+    p_gtk_imhtml_insert_html_at_iter(imhtml, WIPED_HTML, GTK_IMHTML_NO_SCROLL, &body);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, after);
+    p_gtk_text_buffer_move_mark(buffer, end_mark, &end);
+    p_gtk_text_buffer_delete_mark(buffer, after);
+}
+
 /*
  * A message deleted for everyone: struck out where it stands, or taken out with the line break
  * before it, which Pidgin put there for it, and anything under it (the line of its reactions).
@@ -731,13 +804,17 @@ static void edit_request_free_later(gpointer data) {
 }
 
 /*
- * Asked first, as it cannot be undone. The request is freed by whichever button is picked; a
- * dialog closed by its window, which calls neither, keeps its few bytes.
+ * Asked first, as it cannot be undone, and whether it is wiped from the logs too. The request is
+ * freed by whichever button is picked; a dialog closed by its window, which calls neither, keeps
+ * its few bytes.
  */
-static void deletion_confirmed(gpointer data, int action) {
+#define DELETE_TITLE "Delete Message"
+#define WIPE_FIELD "wipe"
+
+static void deletion_confirmed(gpointer data, PurpleRequestFields *fields) {
     edit_request *request = data;
     if (g_list_find(purple_get_conversations(), request->conv) != NULL) {
-        char *command = g_strdup_printf("?delete %s", request->id);
+        char *command = g_strdup_printf("?delete %s %s", request->id, purple_request_fields_get_bool(fields, WIPE_FIELD) ? "wipe" : "keep");
         purple_debug_info(GOWHATSAPP_NAME, "Deleting message %s.\n", request->id);
         gowhatsapp_go_send_message(purple_conversation_get_account(request->conv), (char *)chat_of(request->conv), command, purple_conversation_get_type(request->conv) == PURPLE_CONV_TYPE_CHAT);
         g_free(command);
@@ -745,8 +822,35 @@ static void deletion_confirmed(gpointer data, int action) {
     edit_request_free_later(request);
 }
 
-static void deletion_cancelled(gpointer data, int action) {
+static void deletion_cancelled(gpointer data, PurpleRequestFields *fields) {
     edit_request_free_later(data);
+}
+
+/*
+ * Cancel the default of the dialog of fields just opened, the newest, as of Pidgin's question asked
+ * with buttons: in a dialog of fields, OK is. Pidgin puts Cancel before OK. Not by its title,
+ * which on Windows is Pidgin's own.
+ */
+static void default_to_cancel(void) {
+    if (!cancel_by_default) {
+        return;
+    }
+    GList *windows = p_gtk_window_list_toplevels();
+    GtkWindow *dialog = NULL;
+    for (GList *w = windows; w != NULL; w = w->next) {
+        if (purple_strequal(p_gtk_window_get_role(w->data), "multifield")) {
+            // the newest, listed last
+            dialog = w->data;
+        }
+    }
+    g_list_free(windows);
+    GtkWidget *actions = dialog != NULL ? p_gtk_dialog_get_action_area((GtkDialog *)(dialog)) : NULL;
+    GList *buttons = actions != NULL ? p_gtk_container_get_children((GtkContainer *)(actions)) : NULL;
+    if (buttons != NULL) {
+        p_gtk_widget_grab_default(buttons->data);
+        p_gtk_widget_grab_focus(buttons->data);
+    }
+    g_list_free(buttons);
 }
 
 static void delete_chosen(GtkWidget *item, gpointer data) {
@@ -758,13 +862,22 @@ static void delete_chosen(GtkWidget *item, gpointer data) {
     edit_request *request = g_new0(edit_request, 1);
     request->conv = chosen->conv;
     request->id = g_strdup(chosen->id);
-    void *handle = purple_request_action(chosen->conv, "Delete Message", "Delete the message for everyone?",
-        "It is taken out of the chat on every member's device.", 1,
-        purple_conversation_get_account(chosen->conv), NULL, chosen->conv, request, 2,
-        "_Delete", PURPLE_CALLBACK(deletion_confirmed), "_Cancel", PURPLE_CALLBACK(deletion_cancelled));
+    PurpleAccount *account = purple_conversation_get_account(chosen->conv);
+    PurpleRequestFields *fields = purple_request_fields_new();
+    PurpleRequestFieldGroup *group = purple_request_field_group_new(NULL);
+    purple_request_fields_add_group(fields, group);
+    // as set for the chat, the message being ours
+    gboolean wipe = gowhatsapp_wipes_deleted(account, chat_of(chosen->conv), purple_conversation_get_type(chosen->conv) == PURPLE_CONV_TYPE_CHAT, TRUE);
+    purple_request_field_group_add_field(group, purple_request_field_bool_new(WIPE_FIELD, "Wipe it from the log too", wipe));
+    void *handle = purple_request_fields(chosen->conv, DELETE_TITLE, "Delete the message for everyone?",
+        "It is taken out of the chat on every member's device.", fields,
+        "_Delete", G_CALLBACK(deletion_confirmed), "_Cancel", G_CALLBACK(deletion_cancelled),
+        account, NULL, chosen->conv, request);
     if (handle == NULL) {
         edit_request_free_later(request);
+        return;
     }
+    default_to_cancel();
 }
 
 
@@ -1244,6 +1357,22 @@ static char *load_logged_images(const char *html, const char *directory, GArray 
     return g_string_free(out, FALSE);
 }
 
+// Whether a logged message's text is all blanks, as wiped, but for line breaks
+static gboolean is_wiped(const char *text) {
+    for (const char *at = text; *at != '\0';) {
+        if (g_ascii_strncasecmp(at, "<br>", 4) == 0) {
+            at += 4;
+        } else if (g_ascii_strncasecmp(at, "<br/>", 5) == 0) {
+            at += 5;
+        } else if (is_space(*at)) {
+            at++;
+        } else {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 // Inserts HTML at the mark, of right gravity, which stays after it
 static void insert_at(GtkIMHtml *imhtml, GtkTextMark *at, const char *html) {
     GtkTextIter where;
@@ -1537,7 +1666,9 @@ static char *write_logged_line(PurpleConversation *conv, GtkIMHtml *imhtml, hist
         g_free(header);
         p_gtk_text_buffer_get_iter_at_mark(buffer, &where, at);
         set_mark(buffer, MARK_BODY, id, &where);
-        insert_at(imhtml, at, marker != NULL ? marker + strlen(BODY_MARKER) : body);
+        const char *text = marker != NULL ? marker + strlen(BODY_MARKER) : body;
+        // wiped, but for its marks: shown as it was when wiped
+        insert_at(imhtml, at, is_wiped(text) ? WIPED_HTML : text);
         p_gtk_text_buffer_get_iter_at_mark(buffer, &where, at);
         set_mark(buffer, MARK_END, id, &where);
     } else {
@@ -3230,6 +3361,12 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_text_buffer_get_line_count) &&
         LOOK_UP(self, gtk_text_buffer_get_iter_at_line) &&
         LOOK_UP(self, gtk_text_view_scroll_to_mark);
+    cancel_by_default = ui_available &&
+        LOOK_UP(self, gtk_window_list_toplevels) &&
+        LOOK_UP(self, gtk_window_get_role) &&
+        LOOK_UP(self, gtk_dialog_get_action_area) &&
+        LOOK_UP(self, gtk_container_get_children) &&
+        LOOK_UP(self, gtk_widget_grab_default);
     info_windows_available = ui_available &&
         LOOK_UP(self, gtk_window_new) &&
         LOOK_UP(self, gtk_notebook_new) &&
@@ -3280,6 +3417,7 @@ void gowhatsapp_pidgin_edit_uninit(void) {
     }
     info_windows_available = FALSE;
     ui_available = FALSE;
+    cancel_by_default = FALSE;
 }
 
 #else
@@ -3329,6 +3467,9 @@ void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, 
 }
 
 void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep) {
+}
+
+void gowhatsapp_pidgin_blank_message(PurpleConversation *conv, const char *id) {
 }
 
 gboolean gowhatsapp_pidgin_open_info(PurpleAccount *account, const char *name) {
