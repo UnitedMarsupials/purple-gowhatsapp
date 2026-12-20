@@ -91,3 +91,6 @@ typedef void (*gowhatsapp_chosen_one_func)(int index, const char *typed, gpointe
 gboolean gowhatsapp_pidgin_choose_one(const char *title, const char *prompt, const char *const *labels, const char *const *details, const char *const *tooltips, guint count, const char *typed_format, const char *typed, gowhatsapp_chosen_one_func chosen, gpointer data, GDestroyNotify destroy);
 // Read on another device of ours: the conversation shows none of its messages as unseen (see read_sync.go)
 void gowhatsapp_pidgin_read_elsewhere(PurpleConversation *conv);
+// How long, in seconds, a message sent from the conversation's input field is to stay, if it is to
+// disappear: 0 for the account's own setting
+guint gowhatsapp_pidgin_take_expiration(PurpleConversation *conv);

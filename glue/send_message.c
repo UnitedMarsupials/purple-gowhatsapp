@@ -11,6 +11,21 @@ send_message(PurpleConnection *pc, const gchar *who, const gchar *message, gbool
 }
 
 /*
+ * A message sent with "Send to Disappear" goes as a request to send it so.
+ */
+static int
+send_message_from(PurpleConnection *pc, PurpleConversation *conv, const gchar *who, const gchar *message, gboolean is_group) {
+    guint expiration = conv != NULL ? gowhatsapp_pidgin_take_expiration(conv) : 0;
+    if (expiration == 0) {
+        return send_message(pc, who, message, is_group);
+    }
+    char *command = g_strdup_printf("?expire %u %s", expiration, message);
+    int sent = send_message(pc, who, command, is_group);
+    g_free(command);
+    return sent;
+}
+
+/*
  * A message sent while one of ours is edited in Pidgin's input field is that message's new text.
  * Nothing is echoed: the edit is shown in the message's place.
  */
@@ -36,7 +51,7 @@ gowhatsapp_send_im(PurpleConnection *pc, const gchar *who, const gchar *message,
     if (is_command(message)) {
         return execute_command(pc, message, who, NULL);
     } else {
-        int sent = send_message(pc, who, message, FALSE);
+        int sent = send_message_from(pc, conv, who, message, FALSE);
         if (sent > 0) {
             // libpurple writes the echo once this returns: marked as the message sent
             char *id = gowhatsapp_go_last_sent_id(purple_connection_get_account(pc));
@@ -61,7 +76,7 @@ gowhatsapp_send_chat(
             if (is_command(message)) {
                 return execute_command(pc, message, who, conv);
             } else {
-                int ret = send_message(pc, who, message, TRUE);
+                int ret = send_message_from(pc, conv, who, message, TRUE);
                 if (ret > 0) {
                     // Group chats need an explicit local echo since the implicit echo is implemented for direct messages only.
                     // See https://keep.imfreedom.org/pidgin/pidgin/file/v2.14.12/libpurple/conversation.c#l191.

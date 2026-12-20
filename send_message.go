@@ -159,7 +159,7 @@ func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_r
  *
  * Returns true on success.
  */
-func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pango_message string) bool {
+func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pango_message string, expiration uint32) bool {
 	body_text, image_ids, err := decompose_html(pango_message)
 	if err != nil {
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, err.Error())
@@ -167,6 +167,19 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	}
 	body_text = command_outside_marks(body_text)
 	handler.log.Infof("After decomposing, message is „%s“ with %d images.", body_text, len(image_ids))
+	if expiration == 0 {
+		// typed with markup, the command shows only now
+		before := body_text
+		expiration, body_text, err = parse_expire_command(body_text)
+		if err != nil {
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, err.Error())
+			return false
+		}
+		if expiration > 0 {
+			// nor is the command echoed
+			pango_message = strings.Replace(pango_message, strings.TrimSuffix(before, body_text), "", 1)
+		}
+	}
 	if is_reaction, reference, emoji := parse_react_command(body_text); is_reaction {
 		if len(image_ids) > 0 {
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to react: a reaction cannot carry a picture.")
@@ -180,6 +193,10 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	if is_edit, reference, new_text := parse_edit_command(body_text); is_edit {
 		if len(image_ids) > 0 {
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to edit: an edit cannot add a picture.")
+			return false
+		}
+		if expiration > 0 {
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to edit: an edit cannot be sent to disappear.")
 			return false
 		}
 		return handler.send_edit(recipient, isGroup, reference, new_text)
@@ -197,6 +214,10 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	}
 	if len(image_ids) > 1 {
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "May only sent one image per message.")
+		return false
+	}
+	if len(image_ids) == 1 && expiration > 0 {
+		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to send: a picture cannot be sent to disappear from here.")
 		return false
 	}
 	if len(image_ids) == 1 {
@@ -222,8 +243,11 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 		return handler.send_poll_vote(recipient, isGroup, poll_reference, choices)
 	}
 	msg := &waE2E.Message{Conversation: &body_text}
-	expiration_days := purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0)
-	expiration_seconds := uint32(expiration_days) * 24 * 60 * 60
+	expiration_seconds := expiration
+	if expiration_seconds == 0 {
+		expiration_days := purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0)
+		expiration_seconds = uint32(expiration_days) * 24 * 60 * 60
+	}
 	if expiration_seconds > 0 {
 		msg = &waE2E.Message{
 			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
@@ -291,6 +315,11 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
  * Returns true on success.
  */
 func (handler *Handler) send_message(who string, message string, isGroup bool) bool {
+	expiration, message, err := parse_expire_command(message)
+	if err != nil {
+		purple_display_system_message(handler.account, who, isGroup, err.Error())
+		return false
+	}
 	recipient, err := parseJID(who)
 	if err != nil {
 		purple_error(handler.account, fmt.Sprintf("%#v", err), ERROR_FATAL)
@@ -303,17 +332,18 @@ func (handler *Handler) send_message(who string, message string, isGroup bool) b
 		if plain, images, err := decompose_html(message); err == nil && len(images) == 0 && handler.is_link_only_message(plain) {
 			message = plain
 		}
-		if handler.is_link_only_message(message) {
+		// a file sent for a link would not disappear
+		if expiration == 0 && handler.is_link_only_message(message) {
 			// this is a link-only message – try to send the linked file, if compatible
 			if handler.send_link_message(recipient, isGroup, message) {
 				return true
 			} else {
 				// sending the link message failed. just send as a normal text message
-				return handler.send_text_message(recipient, isGroup, message)
+				return handler.send_text_message(recipient, isGroup, message, expiration)
 			}
 		} else {
 			// this is a normal message
-			return handler.send_text_message(recipient, isGroup, message)
+			return handler.send_text_message(recipient, isGroup, message, expiration)
 		}
 	}
 }
