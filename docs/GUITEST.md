@@ -914,3 +914,16 @@ Open a group's invite link as `whatsapp://chat?code=<the code from its https://c
 
 * A dialog asks whether to join the group, named; "Join" joins it, and its conversation opens.
 * An invalid code is told in a dialog.
+
+## The buddy list
+
+### L1. A stranger who writes
+
+Have a number that is not in the phone's address book, and not in the buddy list, write to this
+account (the second account, removed from the address book and from the buddy list first, will
+do: a buddy already listed keeps the group it is in).
+
+* They appear in the buddy list under "Whatsapp: not in contacts", by the name they chose.
+* Added to the phone's address book, they move into "Whatsapp" the next time the contacts are
+  fetched (`?contacts`, or the next connection if the account fetches the contacts after logging
+  in); one the user put in another group stays there.
