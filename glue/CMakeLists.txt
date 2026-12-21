@@ -23,6 +23,12 @@ add_library(${TARGET_NAME} SHARED
     "media.c"
     "pidgin_ui.c"
     "pidgin_ui.h"
+    "poll.c"
+    "poll.h"
+    "poll_draft.c"
+    "poll_draft.h"
+    "pidgin_poll_window.c"
+    "pidgin_poll_window.h"
 )
 add_dependencies(${TARGET_NAME} libwhatsmeow)
 
