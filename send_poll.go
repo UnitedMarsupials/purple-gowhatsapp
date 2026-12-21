@@ -55,9 +55,14 @@ func (handler *Handler) send_poll(recipient types.JID, question string, answers 
 	}
 	// this device gets no echo of what it sends: shown as one sent from another of our devices is, unless never
 	setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
-	source := types.MessageSource{Chat: recipient, Sender: response.Sender, IsFromMe: true, IsGroup: isGroup}
+	// ours by our number, as send_message.go has it: the response may name our LID, which libpurple would not take for us
+	own := response.Sender
+	if handler.client.Store.ID != nil {
+		own = handler.client.Store.ID.ToNonAD()
+	}
+	source := types.MessageSource{Chat: recipient, Sender: own, IsFromMe: true, IsGroup: isGroup}
 	if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_NEVER) {
-		handler.add_to_cache(content, response.ID, recipient, response.Sender, source, response.Timestamp)
+		handler.add_to_cache(content, response.ID, recipient, own, source, response.Timestamp)
 		return
 	}
 	info := types.MessageInfo{MessageSource: source, ID: response.ID, Timestamp: response.Timestamp}
