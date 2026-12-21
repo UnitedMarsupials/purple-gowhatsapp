@@ -148,6 +148,11 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 			return
 		}
 	}
+	if llm := message.GetLiveLocationMessage(); llm != nil && message.LocationMessage == nil {
+		// Shown, and forwarded, as the position it was shared from.
+		message.LocationMessage = live_location(llm)
+		message.LiveLocationMessage = nil
+	}
 	text := ""
 	if info.MessageSource.Chat == types.StatusBroadcastJID {
 		if purple_get_bool(handler.account, C.GOWHATSAPP_IGNORE_STATUS_BROADCAST_OPTION, false) {
