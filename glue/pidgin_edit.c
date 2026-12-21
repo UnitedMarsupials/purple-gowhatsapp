@@ -49,6 +49,10 @@ static GSList *(*p_gtk_text_iter_get_tags)(const GtkTextIter *iter);
 static void (*p_gtk_widget_set_has_tooltip)(GtkWidget *widget, gboolean has_tooltip);
 static void (*p_gtk_imhtml_scroll_to_end)(GtkIMHtml *imhtml, gboolean smooth);
 static void (*p_gtk_tooltip_set_text)(GtkTooltip *tooltip, const gchar *text);
+static GtkTextChildAnchor *(*p_gtk_text_buffer_create_child_anchor)(GtkTextBuffer *buffer, GtkTextIter *iter);
+static void (*p_gtk_text_view_add_child_at_anchor)(GtkTextView *text_view, GtkWidget *child, GtkTextChildAnchor *anchor);
+// whether widgets can be put into the conversation, as a poll's
+static gboolean widgets_available = FALSE;
 static void (*p_gtk_imhtml_delete)(GtkIMHtml *imhtml, GtkTextIter *start, GtkTextIter *end);
 static void (*p_gtk_imhtml_insert_html_at_iter)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GtkTextIter *iter);
 static void (*p_gtk_imhtml_append_text_with_images)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GSList *unused);
@@ -69,7 +73,9 @@ static gulong popup_hook = 0;
 #define MARK_START "gowhatsapp-start-"
 #define MARK_BODY "gowhatsapp-body-"
 #define MARK_END "gowhatsapp-end-"
-// the end of the line of its reactions under it, if it has one
+// the end of the lines of widgets after the message, as of a poll, if it has them
+#define MARK_WIDGETS "gowhatsapp-widgets-"
+// the end of the line of its reactions under it, after them, if it has one
 #define MARK_REACTIONS "gowhatsapp-reactions-"
 // put before a message's text as it is written, to find where it starts; gone once found, a word joiner, which shows as nothing, should it stay
 #define BODY_MARKER "\xe2\x81\xa0"
@@ -783,6 +789,70 @@ static gboolean querying_tooltip(GtkWidget *view, gint x, gint y, gboolean keybo
 }
 
 // Writes the line of a message's reactions under it anew, the view left as it is
+// moved to the end of the message's widgets, if they are after it
+static void after_widgets(GtkTextBuffer *buffer, const char *id, GtkTextIter *where) {
+    GtkTextMark *mark = get_mark(buffer, MARK_WIDGETS, id);
+    GtkTextIter widgets_end;
+    if (mark != NULL) {
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &widgets_end, mark);
+        if (p_gtk_text_iter_compare(where, &widgets_end) < 0) {
+            *where = widgets_end;
+        }
+    }
+}
+
+gboolean gowhatsapp_pidgin_can_show_message_widgets(void) {
+    return ui_available && widgets_available;
+}
+
+/*
+ * Puts the widget on a line of its own right after the message, before its reactions, in
+ * place of what was there; into the conversation only, not the log. FALSE, letting go of the
+ * widget, if the message is not shown.
+ */
+gboolean gowhatsapp_pidgin_show_message_widget(PurpleConversation *conv, const char *id, GtkWidget *widget) {
+    GtkIMHtml *imhtml = gowhatsapp_pidgin_can_show_message_widgets() ? get_imhtml(conv) : NULL;
+    GtkTextBuffer *buffer = imhtml != NULL ? imhtml->text_buffer : NULL;
+    GtkTextMark *start_mark = buffer != NULL ? get_mark(buffer, MARK_START, id) : NULL;
+    GtkTextMark *end_mark = buffer != NULL ? get_mark(buffer, MARK_END, id) : NULL;
+    GtkTextIter start, end, widgets_end;
+    if (start_mark != NULL && end_mark != NULL) {
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &start, start_mark);
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+    }
+    if (end_mark == NULL || start_mark == NULL || p_gtk_text_iter_compare(&start, &end) >= 0) {
+        // nowhere to go, as trimmed away by Pidgin: let go of it
+        g_object_ref_sink(widget);
+        g_object_unref(widget);
+        return FALSE;
+    }
+    GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
+    gboolean at_bottom = adjustment != NULL && adjustment->value >= adjustment->upper - adjustment->page_size - 1;
+    GtkTextMark *widgets_mark = get_mark(buffer, MARK_WIDGETS, id);
+    if (widgets_mark != NULL) {
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &widgets_end, widgets_mark);
+        if (p_gtk_text_iter_compare(&end, &widgets_end) < 0) {
+            p_gtk_imhtml_delete(imhtml, &end, &widgets_end);
+            p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+        }
+    }
+    // right gravity only while it goes in: after what is put in
+    GtkTextMark *after = p_gtk_text_buffer_create_mark(buffer, NULL, &end, FALSE);
+    p_gtk_imhtml_insert_html_at_iter(imhtml, "<br>", GTK_IMHTML_NO_SCROLL, &end);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, after);
+    GtkTextChildAnchor *anchor = p_gtk_text_buffer_create_child_anchor(buffer, &end);
+    p_gtk_text_view_add_child_at_anchor((GtkTextView *)imhtml, widget, anchor);
+    p_gtk_widget_show_all(widget);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, after);
+    set_mark(buffer, MARK_WIDGETS, id, &end);
+    p_gtk_text_buffer_delete_mark(buffer, after);
+    // taken out and put back, they left the conversation short of its end, where it was
+    if (at_bottom) {
+        p_gtk_imhtml_scroll_to_end(imhtml, FALSE);
+    }
+    return TRUE;
+}
+
 static void place_reactions(PurpleConversation *conv, GtkIMHtml *imhtml, const char *id, const char *text) {
     GtkTextBuffer *buffer = imhtml->text_buffer;
     GtkTextMark *start_mark = get_mark(buffer, MARK_START, id);
@@ -799,12 +869,15 @@ static void place_reactions(PurpleConversation *conv, GtkIMHtml *imhtml, const c
         // trimmed away by Pidgin, its marks left at the top: no line for it
         return;
     }
+    // after the message's widgets, if it has any
+    after_widgets(buffer, id, &end);
     GtkTextMark *line_mark = get_mark(buffer, MARK_REACTIONS, id);
     if (line_mark != NULL) {
         p_gtk_text_buffer_get_iter_at_mark(buffer, &line_end, line_mark);
         if (p_gtk_text_iter_compare(&end, &line_end) < 0) {
             p_gtk_imhtml_delete(imhtml, &end, &line_end);
             p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+            after_widgets(buffer, id, &end);
         }
         p_gtk_text_buffer_delete_mark(buffer, line_mark);
     }
@@ -981,6 +1054,8 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_widget_set_has_tooltip) &&
         LOOK_UP(self, gtk_imhtml_scroll_to_end) &&
         LOOK_UP(self, gtk_tooltip_set_text);
+    // apart: without them, only polls are not shown as widgets
+    widgets_available = LOOK_UP(self, gtk_text_buffer_create_child_anchor) && LOOK_UP(self, gtk_text_view_add_child_at_anchor);
     g_module_close(self);
     if (!ui_available) {
         purple_debug_warning(GOWHATSAPP_NAME, "Pidgin's functions not found, edits are shown as notices.\n");
@@ -1030,6 +1105,14 @@ char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv) {
 }
 
 void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text) {
+}
+
+gboolean gowhatsapp_pidgin_can_show_message_widgets(void) {
+    return FALSE;
+}
+
+gboolean gowhatsapp_pidgin_show_message_widget(PurpleConversation *conv, const char *id, struct _GtkWidget *widget) {
+    return FALSE;
 }
 
 #endif

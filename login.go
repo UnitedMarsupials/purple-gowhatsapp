@@ -163,6 +163,7 @@ func login(account *PurpleAccount, purple_user_dir string, username string, cred
 	handlers[account] = &handler
 	handler.LoadCachedMessages(filepath.Join(purple_user_dir, username+".json"))
 	handler.load_reactions(db, filepath.Join(purple_user_dir, username+"-reactions.json"))
+	handler.load_poll_votes(db)
 	handler.client.AddEventHandler(handler.eventHandler)
 
 	if proxy_address != "" {

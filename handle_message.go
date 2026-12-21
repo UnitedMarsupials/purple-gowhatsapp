@@ -300,6 +300,11 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 				if err != nil {
 					handler.log.Warnf("Failed to decrypt poll vote: %v", err)
 				} else {
+					hashes := []string{}
+					for _, option_hash := range decrypted.SelectedOptions {
+						hashes = append(hashes, fmt.Sprintf("%X", option_hash))
+					}
+					defer handler.note_vote(info.MessageSource.Chat, info.MessageSource.IsGroup, info.MessageSource.Sender, cached_message.ID, hashes)
 					pcm := GetAnyPollCreationMessage(&cached_message.Message)
 					text = fmt.Sprintf("voted in poll „%s“ for", pcm.GetName())
 					if len(decrypted.SelectedOptions) == 0 {
@@ -351,4 +356,8 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 	handler.handle_attachment(message, info.ID, info.MessageSource, info.Timestamp)
 	// evt.Info still holds the chat and sender as received, before the conversions above
 	handler.add_to_cache(message, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)
+	if GetAnyPollCreationMessage(message) != nil {
+		// its answers to vote for, under it, once it is known
+		handler.show_poll(info.MessageSource.Chat, info.MessageSource.IsGroup, info.ID)
+	}
 }

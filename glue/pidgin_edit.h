@@ -29,5 +29,11 @@ gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, 
 // Writes the line of a message's reactions under it anew; see show_reactions in reactions.go for the text
 void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text);
 
+struct _GtkWidget;
+// Whether widgets, as a poll's, can be put into conversations under their messages
+gboolean gowhatsapp_pidgin_can_show_message_widgets(void);
+// Puts the widget right after the message, in place of any put there before; FALSE, letting go of it, if the message is not shown
+gboolean gowhatsapp_pidgin_show_message_widget(PurpleConversation *conv, const char *id, struct _GtkWidget *widget);
+
 // The ID of the message being edited in the conversation's input field, if any, ending the edit
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);

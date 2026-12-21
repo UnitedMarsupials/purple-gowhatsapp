@@ -1,0 +1,247 @@
+package main
+
+/*
+#include "constants.h"
+#include "bridge.h"
+*/
+import "C"
+
+import (
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types"
+)
+
+/*
+ * The votes in polls, each voter's latest, as WhatsApp tells of them: one message each, kept
+ * nowhere to be asked for later. So they are kept here, in the plug-in's database as reactions
+ * are, one row per voter in a poll, the answers voted for by their hashes (as WhatsApp names
+ * them), hex, tab-separated:
+ *
+ *   gowhatsapp_poll_votes(account, poll_id, voter, options, given)
+ *
+ * A vote for nothing takes the voter's back. The poll is drawn under its message in Pidgin's
+ * window anew with each (see pidgin_poll.c).
+ */
+type vote_store struct {
+	mutex sync.Mutex
+	votes map[types.MessageID]map[types.JID][]string // option hashes in upper-case hex
+	db    *sql.DB
+	owner string
+}
+
+const poll_votes_schema = `CREATE TABLE IF NOT EXISTS gowhatsapp_poll_votes (
+	account TEXT NOT NULL,
+	poll_id TEXT NOT NULL,
+	voter   TEXT NOT NULL,
+	options TEXT NOT NULL,
+	given   BIGINT NOT NULL,
+	PRIMARY KEY (account, poll_id, voter)
+)`
+
+var votes_by_account = struct {
+	sync.Mutex
+	stores map[*PurpleAccount]*vote_store
+}{stores: map[*PurpleAccount]*vote_store{}}
+
+func (handler *Handler) vote_store() *vote_store {
+	votes_by_account.Lock()
+	defer votes_by_account.Unlock()
+	store, ok := votes_by_account.stores[handler.account]
+	if !ok {
+		store = &vote_store{votes: map[types.MessageID]map[types.JID][]string{}}
+		votes_by_account.stores[handler.account] = store
+	}
+	return store
+}
+
+func (handler *Handler) load_poll_votes(db *sql.DB) {
+	if _, err := db.Exec(poll_votes_schema); err != nil {
+		handler.log.Errorf("Failed to make the table of poll votes: %v", err)
+		return
+	}
+	store := handler.vote_store()
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	store.db = db
+	store.owner = handler.username
+	rows, err := db.Query(`SELECT poll_id, voter, options FROM gowhatsapp_poll_votes WHERE account = $1`, handler.username)
+	if err != nil {
+		handler.log.Errorf("Failed to read the poll votes: %v", err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, voter, options string
+		if rows.Scan(&id, &voter, &options) != nil {
+			continue
+		}
+		jid, err := types.ParseJID(voter)
+		if err != nil {
+			continue
+		}
+		if store.votes[id] == nil {
+			store.votes[id] = map[types.JID][]string{}
+		}
+		store.votes[id][jid] = strings.Split(options, "\t")
+	}
+}
+
+// the hashes, as WhatsApp names a poll's answers, of those answers
+func option_hashes(names []string) []string {
+	hashes := []string{}
+	for _, hash := range whatsmeow.HashPollOptions(names) {
+		hashes = append(hashes, strings.ToUpper(hex.EncodeToString(hash)))
+	}
+	return hashes
+}
+
+/*
+ * A voter's vote in a poll, replacing any earlier one of theirs, or taking it back (no
+ * answers), kept; the poll is drawn anew.
+ */
+func (handler *Handler) note_vote(chat types.JID, isGroup bool, voter types.JID, poll_id types.MessageID, hashes []string) {
+	if handler.is_own(voter) && handler.client.Store.ID != nil {
+		// ours by our anonymous id (@lid) too, from another device: one voter, by our number
+		voter = *handler.client.Store.ID
+	}
+	voter = voter.ToNonAD()
+	store := handler.vote_store()
+	store.mutex.Lock()
+	if store.votes[poll_id] == nil {
+		store.votes[poll_id] = map[types.JID][]string{}
+	}
+	if len(hashes) == 0 {
+		delete(store.votes[poll_id], voter)
+	} else {
+		store.votes[poll_id][voter] = hashes
+	}
+	if store.db != nil {
+		var err error
+		if len(hashes) == 0 {
+			_, err = store.db.Exec(`DELETE FROM gowhatsapp_poll_votes WHERE account = $1 AND poll_id = $2 AND voter = $3`, store.owner, poll_id, voter.String())
+		} else {
+			_, err = store.db.Exec(`INSERT INTO gowhatsapp_poll_votes (account, poll_id, voter, options, given) VALUES ($1, $2, $3, $4, $5)
+				ON CONFLICT (account, poll_id, voter) DO UPDATE SET options = excluded.options, given = excluded.given`,
+				store.owner, poll_id, voter.String(), strings.Join(hashes, "\t"), time.Now().UnixNano())
+		}
+		if err != nil {
+			handler.log.Errorf("Failed to keep the vote in poll %s: %v", poll_id, err)
+		}
+	}
+	store.mutex.Unlock()
+	handler.show_poll(chat, isGroup, poll_id)
+}
+
+/*
+ * The poll as pidgin_poll.c draws it: a first line of whether several answers may be chosen
+ * ("1" or "0"), whether we voted, and what it says under it; then a line for each answer, its
+ * number (1 for the first), its votes, their percentage, whether ours is among them, and its
+ * text, all tab-separated. Empty if the poll is not known.
+ */
+func (handler *Handler) poll_text(poll_id types.MessageID) string {
+	cached := handler.lookup_cached_message_by_id(poll_id)
+	if cached == nil {
+		return ""
+	}
+	pcm := GetAnyPollCreationMessage(&cached.Message)
+	if pcm == nil {
+		return ""
+	}
+	store := handler.vote_store()
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	votes := map[string]int{}
+	ours := map[string]bool{}
+	voters := 0
+	for voter, hashes := range store.votes[poll_id] {
+		voters++
+		for _, hash := range hashes {
+			votes[hash]++
+			if handler.is_own(voter) {
+				ours[hash] = true
+			}
+		}
+	}
+	multiple := "0"
+	if pcm.GetSelectableOptionsCount() != 1 {
+		multiple = "1"
+	}
+	voted := "0"
+	if len(ours) > 0 {
+		voted = "1"
+	}
+	status := "No votes yet"
+	if voters == 1 {
+		status = "1 voted"
+	} else if voters > 1 {
+		status = fmt.Sprintf("%d voted", voters)
+	}
+	lines := []string{fmt.Sprintf("%s\t%s\t%s", multiple, voted, status)}
+	names := []string{}
+	for _, option := range pcm.GetOptions() {
+		names = append(names, option.GetOptionName())
+	}
+	for i, hash := range option_hashes(names) {
+		percent := 0
+		if voters > 0 {
+			percent = votes[hash] * 100 / voters
+		}
+		chosen := "0"
+		if ours[hash] {
+			chosen = "1"
+		}
+		lines = append(lines, fmt.Sprintf("%d\t%d\t%d\t%s\t%s", i+1, votes[hash], percent, chosen, line_field(names[i])))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Draws the poll under its message anew, in Pidgin's window
+func (handler *Handler) show_poll(chat types.JID, isGroup bool, poll_id types.MessageID) {
+	if text := handler.poll_text(poll_id); text != "" {
+		purple_show_poll(handler.account, chat.ToNonAD().String(), isGroup, poll_id, text)
+	}
+}
+
+func purple_show_poll(account *PurpleAccount, remoteJid string, isGroup bool, id string, text string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_poll),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
+		text:      C.CString(text),
+		isGroup:   bool_to_Cchar(isGroup),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * A vote given in a poll drawn in Pidgin's window: for those answers, by their numbers (1 for
+ * the first), or none, taking ours back. Sent in the background.
+ */
+//export gowhatsapp_go_poll_vote
+func gowhatsapp_go_poll_vote(account *PurpleAccount, who *C.char, isGroup C.int, poll_id *C.char, choices *C.int, count C.int) {
+	handler, ok := handlers[account]
+	if !ok {
+		return
+	}
+	recipient, err := parseJID(C.GoString(who))
+	if err != nil {
+		return
+	}
+	numbers := []int{}
+	if count > 0 {
+		for _, choice := range unsafe.Slice(choices, int(count)) {
+			numbers = append(numbers, int(choice))
+		}
+	}
+	id := C.GoString(poll_id)
+	go handler.send_poll_vote(recipient, isGroup != 0, id, numbers)
+}

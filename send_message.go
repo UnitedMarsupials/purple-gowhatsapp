@@ -139,7 +139,13 @@ func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_r
 	_, err = handler.client.SendMessage(context.TODO(), recipient, vote)
 	if err != nil {
 		report(fmt.Sprintf("Error sending vote: %v", err))
+		// drawn again as it stands, over what was ticked
+		handler.show_poll(recipient, isGroup, cached_message.ID)
 		return false
+	}
+	if own := handler.client.Store.ID; own != nil {
+		// no echo of it comes to this device
+		handler.note_vote(recipient, isGroup, *own, cached_message.ID, option_hashes(option_names))
 	}
 	if len(option_names) == 0 {
 		report(fmt.Sprintf("Removed your vote in poll „%s“.", pcm.GetName()))
