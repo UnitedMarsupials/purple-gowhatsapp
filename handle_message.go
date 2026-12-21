@@ -342,6 +342,10 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 	if !isEdit { // edited messages contain the changed texts, but attachments are absent since they cannot be changed
 		handler.handle_attachment(message, info.ID, info.MessageSource, info.Timestamp)
 	}
+	if unhandled := describe_unhandled(message); unhandled != "" {
+		handler.log.Warnf("Message %s has parts not handled: %s", info.ID, unhandled)
+		purple_display_system_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, escape_text(unhandled))
+	}
 	// evt.Info still holds the chat and sender as received, before the conversions above
 	handler.add_to_cache(message, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)
 }
