@@ -88,6 +88,7 @@ typedef struct {
     gboolean shown; // the stand-in has been written over
     gboolean has_cover; // a video or document has a bigger cover to download
     gboolean cover_shown;
+    char *target; // what clicking a picture a message carries opens (see embedded_picture.go), NULL if nothing
     char *path; // where the file goes
     char *name; // its name, for "Save Image..."
     char *sha256_hex;
@@ -149,6 +150,7 @@ static void media_item_free(gpointer data) {
         g_ptr_array_free(item->links, TRUE);
     }
     g_free(item->caption);
+    g_free(item->target);
     g_free(item->chat);
     g_free(item->id);
     g_free(item->path);
@@ -415,6 +417,15 @@ static void picture_action(gpointer data, gowhatsapp_picture_action action) {
     media_item *item = g_hash_table_lookup(items, key);
     const char *problem = NULL;
     char *reason = NULL;
+    if (item != NULL && item->type == gowhatsapp_attachment_type_preview) {
+        // a picture of what the message tells of, no file: it opens what it shows, if anything
+        if (action == GOWHATSAPP_PICTURE_OPEN && item->target != NULL) {
+            purple_notify_uri(NULL, item->target);
+        } else if (action == GOWHATSAPP_PICTURE_DRAG) {
+            gowhatsapp_pidgin_drag_file(key, NULL, NULL);
+        }
+        return;
+    }
     if (item == NULL) {
         problem = "This message's media are no longer known. They are remembered only for the most recent messages, while Pidgin runs.";
     } else if (!purple_account_is_connected(item->account)) {
@@ -875,7 +886,10 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     gboolean shown_only = (item->type == gowhatsapp_attachment_type_image || item->type == gowhatsapp_attachment_type_sticker) &&
         purple_strequal(purple_account_get_string(account, GOWHATSAPP_HANDLE_IMAGES_OPTION, GOWHATSAPP_HANDLE_IMAGES_CHOICE_BOTH), GOWHATSAPP_HANDLE_IMAGES_CHOICE_INLINE);
     const char *template = NULL;
-    if (!shown_only && (template = purple_account_get_string(account, GOWHATSAPP_ATTACHMENT_PATH_TEMPLATE_OPTION, GOWHATSAPP_ATTACHMENT_PATH_TEMPLATE_DEFAULT)) && template[0]) {
+    if (item->type == gowhatsapp_attachment_type_preview) {
+        // no file: the field names what clicking the picture opens
+        item->target = gwamsg->filename && gwamsg->filename[0] ? g_strdup(gwamsg->filename) : NULL;
+    } else if (!shown_only && (template = purple_account_get_string(account, GOWHATSAPP_ATTACHMENT_PATH_TEMPLATE_OPTION, GOWHATSAPP_ATTACHMENT_PATH_TEMPLATE_DEFAULT)) && template[0]) {
         item->template = g_strdup(template);
         item->timestamp = gwamsg->timestamp;
         item->filename = g_strdup(gwamsg->filename);
@@ -887,7 +901,7 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
         // no file-transfer dialog asking where each file goes: they go into the plug-in's own directory
         template = GOWHATSAPP_MEDIA_PATH_TEMPLATE_DEFAULT;
     }
-    item->path = gowhatsapp_attachment_fill_template(template, gwamsg->timestamp, gwamsg->hash_hex, gwamsg->filename, gwamsg->extension, gwamsg->remoteJid, gwamsg->senderJid, chat_alias, buddy_alias, gwamsg->messageId, item->flags);
+    item->path = item->type == gowhatsapp_attachment_type_preview ? NULL : gowhatsapp_attachment_fill_template(template, gwamsg->timestamp, gwamsg->hash_hex, gwamsg->filename, gwamsg->extension, gwamsg->remoteJid, gwamsg->senderJid, chat_alias, buddy_alias, gwamsg->messageId, item->flags);
     if (item->path != NULL) {
         // for a later form's link, should it be followed after the conversation is closed
         gowhatsapp_go_media_path(account, gwamsg->remoteJid, gwamsg->messageId, item->path);
@@ -914,7 +928,7 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
         set_shown(item, still, animation);
     }
     // the stand-in, of a picture to come or shown over it, or a video's cover, or a document's preview, such as its first page, if its sender's app made one
-    if (picture || item->type == gowhatsapp_attachment_type_video || (item->type == gowhatsapp_attachment_type_document && gwamsg->blob != NULL)) {
+    if (picture || item->type == gowhatsapp_attachment_type_video || ((item->type == gowhatsapp_attachment_type_document || item->type == gowhatsapp_attachment_type_preview) && gwamsg->blob != NULL)) {
         GdkPixbuf *thumbnail = pixbuf_from_rgba(gwamsg->blob, gwamsg->blobsize, gwamsg->thumbnailWidth, gwamsg->thumbnailHeight);
         item->standin_id = make_standin(conv, thumbnail, gwamsg->width, gwamsg->height, picture,
             picture || item->type == gowhatsapp_attachment_type_video, item->type == gowhatsapp_attachment_type_sticker);
