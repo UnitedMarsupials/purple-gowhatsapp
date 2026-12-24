@@ -16,6 +16,7 @@ import (
 	"unsafe"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -27,14 +28,20 @@ import (
  *
  *   gowhatsapp_poll_votes(account, poll_id, voter, options, given)
  *
- * A vote for nothing takes the voter's back. The poll is drawn under its message in Pidgin's
+ * A vote for nothing takes the voter's back, and is kept as one for no answers: a vote given
+ * before another may come after it, and is told by when it was given. The poll is drawn under its message in Pidgin's
  * window anew with each (see pidgin_poll.c).
  */
 type vote_store struct {
 	mutex sync.Mutex
-	votes map[types.MessageID]map[types.JID][]string // option hashes in upper-case hex
+	votes map[types.MessageID]map[types.JID]poll_vote
 	db    *sql.DB
 	owner string
+}
+
+type poll_vote struct {
+	hashes []string  // of the answers voted for, in upper-case hex; none if taken back
+	given  time.Time // by the voter's clock
 }
 
 const poll_votes_schema = `CREATE TABLE IF NOT EXISTS gowhatsapp_poll_votes (
@@ -56,7 +63,7 @@ func (handler *Handler) vote_store() *vote_store {
 	defer votes_by_account.Unlock()
 	store, ok := votes_by_account.stores[handler.account]
 	if !ok {
-		store = &vote_store{votes: map[types.MessageID]map[types.JID][]string{}}
+		store = &vote_store{votes: map[types.MessageID]map[types.JID]poll_vote{}}
 		votes_by_account.stores[handler.account] = store
 	}
 	return store
@@ -67,31 +74,95 @@ func (handler *Handler) load_poll_votes(db *sql.DB) {
 		handler.log.Errorf("Failed to make the table of poll votes: %v", err)
 		return
 	}
-	store := handler.vote_store()
+	if err := handler.vote_store().load(db, handler.username); err != nil {
+		handler.log.Errorf("Failed to read the poll votes: %v", err)
+	}
+}
+
+func (store *vote_store) load(db *sql.DB, owner string) error {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	store.db = db
-	store.owner = handler.username
-	rows, err := db.Query(`SELECT poll_id, voter, options FROM gowhatsapp_poll_votes WHERE account = $1`, handler.username)
+	store.owner = owner
+	rows, err := db.Query(`SELECT poll_id, voter, options, given FROM gowhatsapp_poll_votes WHERE account = $1`, owner)
 	if err != nil {
-		handler.log.Errorf("Failed to read the poll votes: %v", err)
-		return
+		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id, voter, options string
-		if rows.Scan(&id, &voter, &options) != nil {
-			continue
+		var given int64
+		if err := rows.Scan(&id, &voter, &options, &given); err != nil {
+			return err
 		}
 		jid, err := types.ParseJID(voter)
 		if err != nil {
 			continue
 		}
-		if store.votes[id] == nil {
-			store.votes[id] = map[types.JID][]string{}
+		vote := poll_vote{given: time.Unix(0, given)}
+		if options != "" {
+			vote.hashes = strings.Split(options, "\t")
 		}
-		store.votes[id][jid] = strings.Split(options, "\t")
+		if store.votes[id] == nil {
+			store.votes[id] = map[types.JID]poll_vote{}
+		}
+		store.votes[id][jid] = vote
 	}
+	return rows.Err()
+}
+
+/*
+ * A voter's vote kept in place of the one before it; FALSE if it is itself the one before: given
+ * earlier than the one kept, only come later.
+ */
+func (store *vote_store) keep(poll_id types.MessageID, voter types.JID, vote poll_vote) (bool, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	if last, voted := store.votes[poll_id][voter]; voted && vote.given.Before(last.given) {
+		return false, nil
+	}
+	if store.votes[poll_id] == nil {
+		store.votes[poll_id] = map[types.JID]poll_vote{}
+	}
+	store.votes[poll_id][voter] = vote
+	if store.db == nil {
+		return true, nil
+	}
+	_, err := store.db.Exec(`INSERT INTO gowhatsapp_poll_votes (account, poll_id, voter, options, given) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (account, poll_id, voter) DO UPDATE SET options = excluded.options, given = excluded.given`,
+		store.owner, poll_id, voter.String(), strings.Join(vote.hashes, "\t"), vote.given.UnixNano())
+	return true, err
+}
+
+// a poll's votes for each answer, by its hash, and how many voted; those taken back do not count
+func (store *vote_store) count(poll_id types.MessageID, is_own func(types.JID) bool) (votes map[string]int, ours map[string]bool, voters int) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	votes = map[string]int{}
+	ours = map[string]bool{}
+	for voter, vote := range store.votes[poll_id] {
+		if len(vote.hashes) > 0 {
+			voters++
+		}
+		for _, hash := range vote.hashes {
+			votes[hash]++
+			if is_own(voter) {
+				ours[hash] = true
+			}
+		}
+	}
+	return votes, ours, voters
+}
+
+/*
+ * When a vote was given: as the voter's device says, to the millisecond, else when its message
+ * was sent
+ */
+func vote_given(message *waE2E.PollUpdateMessage, sent time.Time) time.Time {
+	if at := message.GetSenderTimestampMS(); at > 0 {
+		return time.UnixMilli(at)
+	}
+	return sent
 }
 
 // the hashes, as WhatsApp names a poll's answers, of those answers
@@ -104,39 +175,22 @@ func option_hashes(names []string) []string {
 }
 
 /*
- * A voter's vote in a poll, replacing any earlier one of theirs, or taking it back (no
- * answers), kept; the poll is drawn anew.
+ * A voter's vote in a poll, replacing any given earlier, or taking it back (no answers), kept;
+ * the poll is drawn anew.
  */
-func (handler *Handler) note_vote(chat types.JID, isGroup bool, voter types.JID, poll_id types.MessageID, hashes []string) {
+func (handler *Handler) note_vote(chat types.JID, isGroup bool, voter types.JID, poll_id types.MessageID, hashes []string, given time.Time) {
 	if handler.is_own(voter) && handler.client.Store.ID != nil {
 		// ours by our anonymous id (@lid) too, from another device: one voter, by our number
 		voter = *handler.client.Store.ID
 	}
-	voter = voter.ToNonAD()
-	store := handler.vote_store()
-	store.mutex.Lock()
-	if store.votes[poll_id] == nil {
-		store.votes[poll_id] = map[types.JID][]string{}
+	kept, err := handler.vote_store().keep(poll_id, voter.ToNonAD(), poll_vote{hashes: hashes, given: given})
+	if err != nil {
+		handler.log.Errorf("Failed to keep the vote in poll %s: %v", poll_id, err)
 	}
-	if len(hashes) == 0 {
-		delete(store.votes[poll_id], voter)
-	} else {
-		store.votes[poll_id][voter] = hashes
+	if !kept {
+		handler.log.Infof("A vote in poll %s given before the one kept, dropped.", poll_id)
+		return
 	}
-	if store.db != nil {
-		var err error
-		if len(hashes) == 0 {
-			_, err = store.db.Exec(`DELETE FROM gowhatsapp_poll_votes WHERE account = $1 AND poll_id = $2 AND voter = $3`, store.owner, poll_id, voter.String())
-		} else {
-			_, err = store.db.Exec(`INSERT INTO gowhatsapp_poll_votes (account, poll_id, voter, options, given) VALUES ($1, $2, $3, $4, $5)
-				ON CONFLICT (account, poll_id, voter) DO UPDATE SET options = excluded.options, given = excluded.given`,
-				store.owner, poll_id, voter.String(), strings.Join(hashes, "\t"), time.Now().UnixNano())
-		}
-		if err != nil {
-			handler.log.Errorf("Failed to keep the vote in poll %s: %v", poll_id, err)
-		}
-	}
-	store.mutex.Unlock()
 	handler.show_poll(chat, isGroup, poll_id)
 }
 
@@ -155,21 +209,7 @@ func (handler *Handler) poll_text(poll_id types.MessageID) string {
 	if pcm == nil {
 		return ""
 	}
-	store := handler.vote_store()
-	store.mutex.Lock()
-	defer store.mutex.Unlock()
-	votes := map[string]int{}
-	ours := map[string]bool{}
-	voters := 0
-	for voter, hashes := range store.votes[poll_id] {
-		voters++
-		for _, hash := range hashes {
-			votes[hash]++
-			if handler.is_own(voter) {
-				ours[hash] = true
-			}
-		}
-	}
+	votes, ours, voters := handler.vote_store().count(poll_id, handler.is_own)
 	multiple := "0"
 	if pcm.GetSelectableOptionsCount() != 1 {
 		multiple = "1"

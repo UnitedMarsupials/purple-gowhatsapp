@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -145,7 +146,7 @@ func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_r
 	}
 	if own := handler.client.Store.ID; own != nil {
 		// no echo of it comes to this device
-		handler.note_vote(recipient, isGroup, *own, cached_message.ID, option_hashes(option_names))
+		handler.note_vote(recipient, isGroup, *own, cached_message.ID, option_hashes(option_names), vote_given(vote.GetPollUpdateMessage(), time.Now()))
 	}
 	if len(option_names) == 0 {
 		report(fmt.Sprintf("Removed your vote in poll „%s“.", pcm.GetName()))

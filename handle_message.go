@@ -304,7 +304,7 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 					for _, option_hash := range decrypted.SelectedOptions {
 						hashes = append(hashes, fmt.Sprintf("%X", option_hash))
 					}
-					defer handler.note_vote(info.MessageSource.Chat, info.MessageSource.IsGroup, info.MessageSource.Sender, cached_message.ID, hashes)
+					defer handler.note_vote(info.MessageSource.Chat, info.MessageSource.IsGroup, info.MessageSource.Sender, cached_message.ID, hashes, vote_given(pum, info.Timestamp))
 					pcm := GetAnyPollCreationMessage(&cached_message.Message)
 					text = fmt.Sprintf("voted in poll „%s“ for", pcm.GetName())
 					if len(decrypted.SelectedOptions) == 0 {
