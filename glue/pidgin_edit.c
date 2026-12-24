@@ -70,6 +70,7 @@ static void (*p_gtk_text_view_scroll_to_mark)(GtkTextView *text_view, GtkTextMar
 static void (*p_gtk_widget_set_sensitive)(GtkWidget *widget, gboolean sensitive);
 static gint (*p_gtk_text_buffer_get_char_count)(GtkTextBuffer *buffer);
 static void (*p_gtk_imhtml_delete)(GtkIMHtml *imhtml, GtkTextIter *start, GtkTextIter *end);
+static char *(*p_gtk_imhtml_get_text)(GtkIMHtml *imhtml, GtkTextIter *start, GtkTextIter *stop);
 static void (*p_gtk_imhtml_insert_html_at_iter)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GtkTextIter *iter);
 static void (*p_gtk_imhtml_append_text_with_images)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GSList *unused);
 static gchar *(*p_gtk_imhtml_get_markup)(GtkIMHtml *imhtml);
@@ -284,9 +285,22 @@ static gboolean writing_first = FALSE;
 // libpurple's echo of an IM sent is written after the sending returns: the ID goes with the next message written only
 static gboolean echo_pending = FALSE;
 
+// no echo came (not to be shown, or held back by another plug-in): the ID is not the next message's
+static gboolean echo_over(gpointer data) {
+    if (echo_pending) {
+        echo_pending = FALSE;
+        gowhatsapp_pidgin_writing_message(NULL);
+    }
+    return FALSE;
+}
+
 void gowhatsapp_pidgin_echo_message(const char *id) {
     gowhatsapp_pidgin_writing_message(id);
     echo_pending = writing_id != NULL;
+    if (echo_pending) {
+        // the echo is written at once, before anything else is
+        g_timeout_add(0, echo_over, NULL);
+    }
 }
 
 /*
@@ -635,10 +649,11 @@ gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, 
         // trimmed away
         return FALSE;
     }
-    // compared with the text as last edited, or as the conversation shows it
+    // compared with the text as last edited, or as the conversation shows it: its smileys, shown
+    // as pictures, as the text they stand for
     char *key = g_strconcat(EDITED_KEY, id, NULL);
     const char *edited = g_object_get_data(G_OBJECT(buffer), key);
-    char *previous = edited != NULL ? plain_text(edited) : p_gtk_text_buffer_get_text(buffer, &body, &end, FALSE);
+    char *previous = edited != NULL ? plain_text(edited) : p_gtk_imhtml_get_text(imhtml, &body, &end);
     char *removed_color = tint_background((GtkWidget *)(imhtml), 0xFFFF, 0, 0);
     char *added_color = tint_background((GtkWidget *)(imhtml), 0, 0xC0C0, 0);
     char *marked = mark_changes(previous, html, removed_color, added_color);
@@ -4702,6 +4717,7 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
         LOOK_UP(self, gtk_widget_set_sensitive) &&
         LOOK_UP(self, gtk_text_buffer_get_char_count) &&
         LOOK_UP(self, gtk_imhtml_delete) &&
+        LOOK_UP(self, gtk_imhtml_get_text) &&
         LOOK_UP(self, gtk_imhtml_insert_html_at_iter) &&
         LOOK_UP(self, gtk_imhtml_append_text_with_images) &&
         LOOK_UP(self, gtk_imhtml_get_markup) &&
