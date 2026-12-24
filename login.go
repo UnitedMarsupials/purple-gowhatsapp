@@ -277,6 +277,7 @@ func (handler *Handler) close(account *PurpleAccount, purple_user_dir string, us
 	// a file cancelled by the closing has its message deleted while still connected
 	handler.wait_file_sendings(5 * time.Second)
 	handler.client.Disconnect()
+	handler.forget_groups()
 	delete(handlers, account)
 	handler.close_message_store()
 }
