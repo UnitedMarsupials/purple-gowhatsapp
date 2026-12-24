@@ -9,8 +9,10 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 )
 
 /*
@@ -29,6 +32,8 @@ var history_to_log sync.Map
 
 type history_past_logs struct {
 	logs_start time.Time // zero if not known
+	start_ids  string    // the IDs of the messages logged in that second, a space before and after each
+	start_sure bool      // whether they are all of them: a line there may have no ID
 	anchor     time.Time // the oldest the phone was asked before, zero if the newest it knows
 	rounds     int
 	count      int
@@ -36,6 +41,9 @@ type history_past_logs struct {
 	token      uint64 // the request's own, which a request made since has another of
 	target     string // the conversation asking, as Pidgin names it, which the answer goes to
 }
+
+// compared as a whole as a request fails (sync.Map's CompareAndDelete), which panics with a map, a slice or a function in it
+var _ map[history_past_logs]struct{}
 
 var history_tokens atomic.Uint64
 
@@ -49,10 +57,12 @@ const history_round_count = 50
 
 /*
  * Asks the phone for the messages before the oldest of Pidgin's logs: the anchor is that message,
- * its ID, whether ours and when, as the logs have it; with no ID, as request_history does.
+ * its ID, whether ours and when, as the logs have it; with no ID, as request_history does. With
+ * when the logs start, and the IDs of the messages logged in that second, spaces between them
+ * (NULL if one there has none).
  */
 //export gowhatsapp_go_request_history_before
-func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, id *C.char, from_me C.int, timestamp C.long, logs_start C.long, count C.int) C.ulonglong {
+func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, id *C.char, from_me C.int, timestamp C.long, logs_start C.long, start_ids *C.char, count C.int) C.ulonglong {
 	handler, ok := handlers[account]
 	if !ok || handler.client.Store.ID == nil {
 		return 0
@@ -68,6 +78,10 @@ func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, 
 	}
 	if logs_start > 0 {
 		past.logs_start = time.Unix(int64(logs_start), 0)
+		if start_ids != nil {
+			past.start_ids = " " + C.GoString(start_ids) + " "
+			past.start_sure = true
+		}
 	}
 	// kept under the phone number, as the answer is looked for (and under the other, see handle_history_sync)
 	history_to_log.Store(account_chat(account, handler.lidToPn(jid, "history request")), past)
@@ -136,6 +150,20 @@ var history_clears = map[string]int{}
 
 // the chats asked about as their conversations opened (elsewhere than in Pidgin), by account and chat, as cleared then
 var history_open_requests sync.Map
+
+/*
+ * Whether a chat was cleared since asked about as its conversation opened, under any of the keys
+ * (its phone number may have become known since); the request is over. Under history_clear_mutex.
+ */
+func history_open_cleared(keys []string) bool {
+	cleared := false
+	for _, key := range keys {
+		if asked_clears, asked := history_open_requests.LoadAndDelete(key); asked && history_clears[key] != asked_clears.(int) {
+			cleared = true
+		}
+	}
+	return cleared
+}
 
 type history_pending_kept int
 
@@ -372,7 +400,12 @@ func (handler *Handler) history_entries_from_cache(chat types.JID, seen map[stri
 		if seen[cached.ID] || cached.Timestamp.Before(notBefore) {
 			continue
 		}
-		text := history_text(&cached.Message)
+		// nor one not known whether deleted since, or its text edited, or not to be read now
+		message := handler.settled(cached)
+		if message == nil || message.unread {
+			continue
+		}
+		text := history_text(&message.Message)
 		if text == "" {
 			continue
 		}
@@ -393,6 +426,81 @@ type historyEntry struct {
 	timestamp time.Time
 	text      string
 	pushName  string
+	edited    bool      // the text is an edit's
+	written   time.Time // when the text was: the edit's time
+}
+
+/*
+ * An entry of the phone's answer added, or put together with that of the same message, which an
+ * edit is given under the ID of: the text last written, whichever the phone gives first, where
+ * the message was sent.
+ */
+func add_history_entry(entries []historyEntry, entry historyEntry) []historyEntry {
+	for i := range entries {
+		if entries[i].id != entry.id {
+			continue
+		}
+		sent := entries[i].timestamp
+		if entry.timestamp.Before(sent) {
+			sent = entry.timestamp
+		}
+		if entry.written.After(entries[i].written) || entry.written.Equal(entries[i].written) && (entry.edited || !entries[i].edited) {
+			entries[i] = entry
+		}
+		entries[i].timestamp = sent
+		return entries
+	}
+	return append(entries, entry)
+}
+
+/*
+ * When an edit was made, to the millisecond, as the editor's device has it, for two in one second
+ * to be told apart; else when its message was sent. And whether it is an edit.
+ */
+func edit_written(message *waE2E.Message, sent time.Time) (time.Time, bool) {
+	edit := (&events.Message{RawMessage: message}).UnwrapRaw().Message.GetProtocolMessage()
+	if edit.GetType() != waE2E.ProtocolMessage_MESSAGE_EDIT {
+		return sent, false
+	}
+	if ms := edit.GetTimestampMS(); ms > 0 {
+		return time.UnixMilli(ms), true
+	}
+	return sent, true
+}
+
+// in the order sent: those of one second as the phone gave them, turned if it gave the newest first
+func sort_history_entries(entries []historyEntry) {
+	if len(entries) > 1 && entries[0].timestamp.After(entries[len(entries)-1].timestamp) {
+		slices.Reverse(entries)
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		return entries[i].timestamp.Before(entries[j].timestamp)
+	})
+}
+
+// the entries not deleted, as may have been told of since the phone gave them
+func (handler *Handler) not_deleted_since(entries []historyEntry) []historyEntry {
+	kept := entries[:0]
+	for _, entry := range entries {
+		if handler.stored_deletion(entry.id) == not_deleted {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
+}
+
+/*
+ * The entries the logs do not have, which start where past says: those sent before, and those of
+ * that very second not logged, if it is known which are
+ */
+func (past *history_past_logs) not_logged(entries []historyEntry) []historyEntry {
+	kept := entries[:0]
+	for _, entry := range entries {
+		if entry.timestamp.Before(past.logs_start) || entry.timestamp.Equal(past.logs_start) && past.start_sure && !strings.Contains(past.start_ids, " "+entry.id+" ") {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 /*
@@ -486,27 +594,19 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 				unshowable++
 				continue
 			}
-			/* An edited message is parsed under the id of the message it edits,
-			 * which is the right id to carry but would put two lines on the page
-			 * claiming to be the same message. The later one wins. */
-			if seen[evt.Info.ID] {
-				for i := range entries {
-					if entries[i].id == evt.Info.ID {
-						entries = append(entries[:i], entries[i+1:]...)
-						break
-					}
-				}
-			}
 			if oldest == nil || evt.Info.Timestamp.Before(oldest.Timestamp) {
 				info := evt.Info
 				oldest = &info
 			}
-			entries = append(entries, historyEntry{
+			written, edited := edit_written(webMsg.GetMessage(), evt.Info.Timestamp)
+			entries = add_history_entry(entries, historyEntry{
 				id:        evt.Info.ID,
 				sender:    sender,
 				timestamp: evt.Info.Timestamp,
 				text:      text,
 				pushName:  evt.Info.PushName,
+				edited:    edited,
+				written:   written,
 			})
 			seen[evt.Info.ID] = true
 			if evt.Info.Timestamp.After(newestFromPhone) {
@@ -570,16 +670,11 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 			}
 			if !past.logs_start.IsZero() {
 				// the logs have these already, written before they had IDs
-				kept := entries[:0]
-				for _, entry := range entries {
-					if entry.timestamp.Before(past.logs_start) {
-						kept = append(kept, entry)
-					}
+				given := len(entries)
+				entries = past.not_logged(entries)
+				if len(entries) < given {
+					handler.log.Infof("History for %s: %d of the answer the logs have already, from %s on.", chat, given-len(entries), past.logs_start)
 				}
-				if len(kept) < len(entries) {
-					handler.log.Infof("History for %s: %d of the answer the logs have already, from %s on.", chat, len(entries)-len(kept), past.logs_start)
-				}
-				entries = kept
 			}
 			if len(entries) == 0 && oldest != nil && !past.anchor.IsZero() && !oldest.Timestamp.Before(past.anchor) {
 				/* The phone answers in chunks, and repeats what it told before: a chunk that
@@ -613,12 +708,7 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 			}
 		}
 
-		by_time := func() {
-			sort.SliceStable(entries, func(i, j int) bool {
-				return entries[i].timestamp.Before(entries[j].timestamp)
-			})
-		}
-		by_time()
+		sort_history_entries(entries)
 		// the user asked for a number of messages, so show that many of the phone's, the newest
 		if wanted := purple_get_int(handler.account, C.GOWHATSAPP_FETCH_HISTORY_OPTION, 0); wanted > 0 && len(entries) > wanted {
 			entries = entries[len(entries)-wanted:]
@@ -626,7 +716,7 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 		// and the cache's from where the phone's end on, which they do not take the room of
 		if len(entries) > 0 && !to_log {
 			entries = append(entries, handler.history_entries_from_cache(chat, seen, newestFromPhone)...)
-			by_time()
+			sort_history_entries(entries)
 		}
 
 		if to_log {
@@ -655,12 +745,12 @@ func (handler *Handler) handle_history_sync(data *waHistorySync.HistorySync) {
 		}
 		// shown as the chat was when asked, before a clearing passed on since
 		history_clear_mutex.Lock()
-		if asked_clears, asked := history_open_requests.LoadAndDelete(account_chat(handler.account, chat)); asked && history_clears[account_chat(handler.account, chat)] != asked_clears.(int) {
+		if history_open_cleared(handler.history_keys(given, chat)) {
 			history_clear_mutex.Unlock()
 			handler.log.Infof("History for %s: the chat was cleared since it was asked about, dropped.", chat)
 			continue
 		}
-		for _, entry := range entries {
+		for _, entry := range handler.not_deleted_since(entries) {
 			var pushName *string
 			if entry.pushName != "" {
 				name := entry.pushName
@@ -722,11 +812,11 @@ func history_text(message *waE2E.Message) string {
 		if label == "" {
 			label = "Shared location"
 		}
-		return fmt.Sprintf("%s: https://www.openstreetmap.org/?mlat=%f&mlon=%f", label,
+		return fmt.Sprintf("%s: geo:%.6f,%.6f", label,
 			m.GetDegreesLatitude(), m.GetDegreesLongitude())
 	}
 	if m := message.GetLiveLocationMessage(); m != nil {
-		return fmt.Sprintf("Shared live location (last position: https://www.openstreetmap.org/?mlat=%f&mlon=%f)",
+		return fmt.Sprintf("Shared a live location, of which only the initial position can be shown: geo:%.6f,%.6f",
 			m.GetDegreesLatitude(), m.GetDegreesLongitude())
 	}
 	if m := GetAnyPollCreationMessage(message); m != nil {
