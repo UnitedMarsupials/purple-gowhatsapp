@@ -76,7 +76,7 @@ func (handler *Handler) send_deletion(recipient types.JID, isGroup bool, referen
 	// taken from the cache before the send, which another deletion coming meanwhile may rearrange
 	id := cached_message.ID
 	sent := cached_message.Timestamp
-	described := handler.describe_cached_message(id)
+	described := handler.describe_cached_message(recipient, id)
 	note := handler.versions_note(recipient, id)
 	_, err := handler.client.SendMessage(context.TODO(), recipient, handler.client.BuildRevoke(recipient, types.EmptyJID, id))
 	if err != nil {

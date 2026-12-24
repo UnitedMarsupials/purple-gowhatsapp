@@ -86,6 +86,7 @@ func (handler *Handler) show_edit(chat types.JID, isGroup bool, sender types.JID
 		original = cached_message.Timestamp
 		set_message_text(&cached_message.Message, message_text(edited))
 	}
+	handler.store_edit(id, message_text(edited))
 	// its deletion's notice leads to its versions, cached or not
 	edited_messages.Store(edited_key(handler.account, id), true)
 	purple_display_edit(handler.account, chat.ToNonAD().String(), isGroup, sender.ToNonAD().String(), pushName, timestamp, original, escape_text(text), id)
@@ -108,16 +109,26 @@ func parse_edit_command(text string) (bool, string, string) {
 }
 
 /*
- * The most recent message of ours in the chat containing the needle.
+ * The most recent message of ours in the chat containing the needle: in the cache, else among
+ * those kept (see find_in_chat).
  */
 func (handler *Handler) lookup_own_message_by_substring(chat types.JID, needle string) *CachedMessage {
-	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
-		cached_message := &handler.cachedMessages[i]
-		if cached_message.Source.IsFromMe && cached_message.Chat.ToNonAD() == chat.ToNonAD() && strings.Contains(message_text(&cached_message.Message), needle) {
-			return cached_message
-		}
+	return handler.find_in_chat(chat, func(cached_message *CachedMessage) bool {
+		return cached_message.Source.IsFromMe && strings.Contains(message_text(&cached_message.Message), needle)
+	})
+}
+
+// why a message of ours cannot be edited, "" if it can
+func edit_refusal(cached_message *CachedMessage) string {
+	switch {
+	case time.Since(cached_message.Timestamp) > whatsmeow.EditWindow:
+		return fmt.Sprintf("a message can be edited only within %v of being sent.", whatsmeow.EditWindow)
+	case cached_message.unread:
+		return "its text is in a log of Pidgin which cannot be read now."
+	case !has_message_text(&cached_message.Message):
+		return "the message has neither a text nor a caption."
 	}
-	return nil
+	return ""
 }
 
 /*
@@ -129,7 +140,7 @@ func (handler *Handler) lookup_editable_message(chat types.JID, id string) *Cach
 	if cached_message == nil || !cached_message.Source.IsFromMe || cached_message.Chat.ToNonAD() != chat.ToNonAD() {
 		return nil
 	}
-	if time.Since(cached_message.Timestamp) > whatsmeow.EditWindow || !has_message_text(&cached_message.Message) {
+	if edit_refusal(cached_message) != "" {
 		return nil
 	}
 	return cached_message
@@ -159,8 +170,8 @@ func (handler *Handler) send_edit(recipient types.JID, isGroup bool, reference s
 	if cached_message == nil {
 		return fail("no message of ours found in the cache.")
 	}
-	if time.Since(cached_message.Timestamp) > whatsmeow.EditWindow {
-		return fail(fmt.Sprintf("a message can be edited only within %v of being sent.", whatsmeow.EditWindow))
+	if reason := edit_refusal(cached_message); reason != "" {
+		return fail(reason)
 	}
 	// the message as sent, but for the text: a reply's quote and a picture stay; a medium's file
 	// name, which the cache keeps as its text, is no part of it

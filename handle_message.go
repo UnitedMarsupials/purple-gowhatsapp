@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -91,11 +92,12 @@ func format_contact(display_name string, vcard string) string {
 /*
  * Describes a message by looking it up in the message cache,
  * e.g. for telling which message a reaction or a deletion refers to.
+ * Only one of the chat told about it is described: no other's text shown there.
  */
-func (handler *Handler) describe_cached_message(id string) string {
+func (handler *Handler) describe_cached_message(chat types.JID, id string) string {
 	quote := fmt.Sprintf("unknown message with ID %s", id)
 	cached_message := handler.lookup_cached_message_by_id(id)
-	if cached_message != nil {
+	if cached_message != nil && slices.Contains(handler.chat_addresses(chat), cached_message.Chat.ToNonAD()) {
 		//handler.log.Infof("Lookup yielded message: %#v", &cached_message.Message)
 		text := cached_message.Message.GetConversation()
 		if cached_message.Message.ExtendedTextMessage != nil {
@@ -197,7 +199,7 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 				// the sender deleted a message for everyone
 				// Type must be checked for presence since REVOKE is the enum's zero value
 				deleted_id := pm.GetKey().GetID()
-				described := handler.describe_cached_message(deleted_id)
+				described := handler.describe_cached_message(info.MessageSource.Chat, deleted_id)
 				versions := handler.versions_note(info.MessageSource.Chat, deleted_id)
 				// struck out, or taken out, where it stands; wiped, nothing of it told any more
 				if handler.show_deletion(info.MessageSource.Chat, info.MessageSource.IsGroup, handler.deleted_is_own(info.MessageSource.IsFromMe, pm.GetKey()), deleted_id, handler.sent_at(deleted_id), wipe_as_set) {
@@ -247,7 +249,7 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 	{
 		rm := message.GetReactionMessage()
 		if rm != nil && rm.Text != nil && rm.Key != nil && rm.Key.ID != nil {
-			quote := handler.describe_cached_message(rm.Key.GetID())
+			quote := handler.describe_cached_message(info.MessageSource.Chat, rm.Key.GetID())
 			if *rm.Text == "" {
 				text += fmt.Sprintf("removed their reaction to %s.", quote)
 			} else {
