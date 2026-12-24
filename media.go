@@ -865,6 +865,10 @@ func (handler *Handler) download_variant(file *os.File, entry *media_entry, vari
 			destination = unpreallocated_file{file}
 		}
 		original := entry.original
+		if on_start != nil {
+			// its start inspected as that of the first was to be
+			destination = new_inspecting_file(destination, original.GetMediaKey(), entry.media_type, on_start)
+		}
 		return handler.client.DownloadMediaWithPathToFile(context.TODO(), direct_path, original.GetFileEncSHA256(), original.GetFileSHA256(), original.GetMediaKey(), entry.media_type, "", false, destination)
 	}
 	// another encoding of a video: the message gives its path and hash only, not keys of its own
