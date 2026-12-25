@@ -165,6 +165,7 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, err.Error())
 		return false
 	}
+	body_text = command_outside_marks(body_text)
 	handler.log.Infof("After decomposing, message is „%s“ with %d images.", body_text, len(image_ids))
 	if len(image_ids) > 1 {
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "May only sent one image per message.")
@@ -266,18 +267,16 @@ func (handler *Handler) send_message(who string, message string, isGroup bool) b
 		// I am interacting with this recipient. Mark all messages they have sent as "read".
 		handler.mark_read_if_on_answer(recipient)
 		// now do the actual sending
-		if handler.is_link_only_message(message) {
+		// Pidgin, writing HTML, sends a link as an anchor: its text is the URL, as the check wants it
+		plain, images, err := decompose_html(message)
+		if err == nil && len(images) == 0 && handler.is_link_only_message(plain) {
 			// this is a link-only message – try to send the linked file, if compatible
-			if handler.send_link_message(recipient, isGroup, message) {
+			if handler.send_link_message(recipient, isGroup, plain) {
 				return true
-			} else {
-				// sending the link message failed. just send as a normal text message
-				return handler.send_text_message(recipient, isGroup, message)
 			}
-		} else {
-			// this is a normal message
-			return handler.send_text_message(recipient, isGroup, message)
+			// sending the link message failed. just send as a normal text message, as it was written
 		}
+		return handler.send_text_message(recipient, isGroup, message)
 	}
 }
 
@@ -353,7 +352,8 @@ func (handler *Handler) send_link_message(recipient types.JID, isGroup bool, lin
 }
 
 func decompose_html(htmldata string) (string, []int, error) {
-	var plaintext strings.Builder
+	// formatting as WhatsApp's marks
+	var plaintext marked_text
 	var image_ids []int
 	var err error
 	tokenizer := html.NewTokenizer(strings.NewReader(htmldata))
@@ -382,17 +382,15 @@ func decompose_html(htmldata string) (string, []int, error) {
 					}
 				}
 			case strings.EqualFold(token.Data, "br"):
-				plaintext.WriteString("\n")
-			case strings.EqualFold(token.Data, "b"):
-				// TODO
-			case strings.EqualFold(token.Data, "i"):
-				// TODO
+				plaintext.write("\n")
+			default:
+				plaintext.open(token.Data)
 			}
 		case next == html.EndTagToken:
-			// TODO
+			plaintext.close(tokenizer.Token().Data)
 		case next == html.TextToken:
 			token := tokenizer.Token()
-			plaintext.WriteString(token.Data)
+			plaintext.write(token.Data)
 		}
 	}
 }
