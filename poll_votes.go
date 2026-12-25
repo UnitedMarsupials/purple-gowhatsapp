@@ -243,6 +243,23 @@ func (handler *Handler) poll_text(poll_id types.MessageID) string {
 	return strings.Join(lines, "\n")
 }
 
+/*
+ * The poll as poll_text writes it, for a message written from the logs: NULL if it is not known.
+ * The caller frees it.
+ */
+//export gowhatsapp_go_poll_text
+func gowhatsapp_go_poll_text(account *PurpleAccount, id *C.char) *C.char {
+	handler, ok := handlers[account]
+	if !ok {
+		return nil
+	}
+	text := handler.poll_text(types.MessageID(C.GoString(id)))
+	if text == "" {
+		return nil
+	}
+	return C.CString(text)
+}
+
 // Draws the poll under its message anew, in Pidgin's window
 func (handler *Handler) show_poll(chat types.JID, isGroup bool, poll_id types.MessageID) {
 	if text := handler.poll_text(poll_id); text != "" {

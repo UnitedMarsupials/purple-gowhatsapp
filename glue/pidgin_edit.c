@@ -108,6 +108,8 @@ static GtkIMHtml *get_imhtml(PurpleConversation *conv) {
     return gtkconv != NULL ? (GtkIMHtml *)(gtkconv->imhtml) : NULL;
 }
 
+static void take_out_widgets(GtkIMHtml *imhtml, const char *id);
+
 static GtkTextMark *get_mark(GtkTextBuffer *buffer, const char *kind, const char *id) {
     char *name = g_strconcat(kind, id, NULL);
     GtkTextMark *mark = p_gtk_text_buffer_get_mark(buffer, name);
@@ -447,6 +449,8 @@ void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, 
     if (start_mark == NULL || body_mark == NULL || end_mark == NULL) {
         return;
     }
+    // a poll deleted is voted in no more
+    take_out_widgets(imhtml, id);
     GtkTextIter from, body, to;
     p_gtk_text_buffer_get_iter_at_mark(buffer, &body, body_mark);
     p_gtk_text_buffer_get_iter_at_mark(buffer, &to, end_mark);
@@ -938,6 +942,23 @@ static void after_widgets(GtkTextBuffer *buffer, const char *id, GtkTextIter *wh
     }
 }
 
+// Takes out the message's widgets, as of a poll, with the line break before them
+static void take_out_widgets(GtkIMHtml *imhtml, const char *id) {
+    GtkTextBuffer *buffer = imhtml->text_buffer;
+    GtkTextMark *end_mark = get_mark(buffer, MARK_END, id);
+    GtkTextMark *widgets_mark = get_mark(buffer, MARK_WIDGETS, id);
+    if (end_mark == NULL || widgets_mark == NULL) {
+        return;
+    }
+    GtkTextIter end, widgets_end;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &widgets_end, widgets_mark);
+    if (p_gtk_text_iter_compare(&end, &widgets_end) < 0) {
+        p_gtk_imhtml_delete(imhtml, &end, &widgets_end);
+    }
+    p_gtk_text_buffer_delete_mark(buffer, widgets_mark);
+}
+
 gboolean gowhatsapp_pidgin_can_show_message_widgets(void) {
     return ui_available && widgets_available;
 }
@@ -952,7 +973,7 @@ gboolean gowhatsapp_pidgin_show_message_widget(PurpleConversation *conv, const c
     GtkTextBuffer *buffer = imhtml != NULL ? imhtml->text_buffer : NULL;
     GtkTextMark *start_mark = buffer != NULL ? get_mark(buffer, MARK_START, id) : NULL;
     GtkTextMark *end_mark = buffer != NULL ? get_mark(buffer, MARK_END, id) : NULL;
-    GtkTextIter start, end, widgets_end;
+    GtkTextIter start, end;
     if (start_mark != NULL && end_mark != NULL) {
         p_gtk_text_buffer_get_iter_at_mark(buffer, &start, start_mark);
         p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
@@ -965,14 +986,8 @@ gboolean gowhatsapp_pidgin_show_message_widget(PurpleConversation *conv, const c
     }
     GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
     gboolean at_bottom = adjustment != NULL && adjustment->value >= adjustment->upper - adjustment->page_size - 1;
-    GtkTextMark *widgets_mark = get_mark(buffer, MARK_WIDGETS, id);
-    if (widgets_mark != NULL) {
-        p_gtk_text_buffer_get_iter_at_mark(buffer, &widgets_end, widgets_mark);
-        if (p_gtk_text_iter_compare(&end, &widgets_end) < 0) {
-            p_gtk_imhtml_delete(imhtml, &end, &widgets_end);
-            p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
-        }
-    }
+    take_out_widgets(imhtml, id);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
     // right gravity only while it goes in: after what is put in
     GtkTextMark *after = p_gtk_text_buffer_create_mark(buffer, NULL, &end, FALSE);
     p_gtk_imhtml_insert_html_at_iter(imhtml, "<br>", GTK_IMHTML_NO_SCROLL, &end);
@@ -1503,6 +1518,22 @@ static char *write_logged_line(GtkIMHtml *imhtml, history_state *state, const ta
     return id;
 }
 
+// Whether the message tells of a poll, as handle_message.go writes it: only such are looked up as polls
+static gboolean is_poll(GtkTextBuffer *buffer, const char *id) {
+    GtkTextMark *body_mark = get_mark(buffer, MARK_BODY, id);
+    GtkTextMark *end_mark = get_mark(buffer, MARK_END, id);
+    if (body_mark == NULL || end_mark == NULL) {
+        return FALSE;
+    }
+    GtkTextIter body, end;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &body, body_mark);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+    char *text = p_gtk_text_buffer_get_text(buffer, &body, &end, FALSE);
+    gboolean found = strstr(text, "[POLL] ") != NULL;
+    g_free(text);
+    return found;
+}
+
 // The lines, newest first, written at the mark, oldest first, line breaks between
 static void write_lines(PurpleConversation *conv, GtkIMHtml *imhtml, history_state *state, GPtrArray *lines, gboolean newest_first_order, GtkTextMark *at, gboolean break_before_first, gboolean break_after_last) {
     GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
@@ -1514,6 +1545,14 @@ static void write_lines(PurpleConversation *conv, GtkIMHtml *imhtml, history_sta
         char *id = write_logged_line(imhtml, state, g_ptr_array_index(lines, i), at, !first || break_before_first ? "<br>" : NULL, last && break_after_last ? "<br>" : NULL, image_ids);
         if (id != NULL) {
             g_ptr_array_add(ids, id);
+        }
+    }
+    // the polls' answers, to vote by, as they stand now
+    for (guint i = 0; i < ids->len; i++) {
+        if (is_poll(imhtml->text_buffer, g_ptr_array_index(ids, i))) {
+            char *poll = gowhatsapp_go_poll_text(purple_conversation_get_account(conv), g_ptr_array_index(ids, i));
+            gowhatsapp_pidgin_show_poll(conv, g_ptr_array_index(ids, i), poll);
+            g_free(poll);
         }
     }
     // the reactions the plug-in keeps, under the messages they are to: the logs have none
@@ -1579,6 +1618,10 @@ static void take_out(GtkIMHtml *imhtml, history_state *state, GtkTextIter *from,
             const char *name = p_gtk_text_mark_get_name(m->data);
             // where the cut starts, the end of the message kept before it, and its reactions', are its own
             if (at_cut && name != NULL && (g_str_has_prefix(name, MARK_END) || g_str_has_prefix(name, MARK_REACTIONS))) {
+                continue;
+            }
+            // so is its widgets' end
+            if (at_cut && name != NULL && g_str_has_prefix(name, MARK_WIDGETS)) {
                 continue;
             }
             if (line_mark_of(m->data) != NULL || m->data == state->live_mark || (name != NULL && g_str_has_prefix(name, "gowhatsapp-") && !g_str_has_prefix(name, EDIT_NOTICE))) {
