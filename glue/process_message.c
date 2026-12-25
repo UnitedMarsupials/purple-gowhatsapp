@@ -119,6 +119,7 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
             }
             break;
         case gowhatsapp_message_type_deletion:
+            gowhatsapp_hide_poll(gwamsg);
             gowhatsapp_show_deletion(gwamsg);
             break;
         case gowhatsapp_message_type_reactions:

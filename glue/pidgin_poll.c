@@ -304,3 +304,11 @@ void gowhatsapp_show_poll(gowhatsapp_message_t *gwamsg) {
         gowhatsapp_pidgin_show_poll(conv, gwamsg->messageId, gwamsg->text);
     }
 }
+
+// A message deleted, if a poll, is voted in no more, however the deletion is shown
+void gowhatsapp_hide_poll(gowhatsapp_message_t *gwamsg) {
+    PurpleConversation *conv = purple_find_conversation_with_account(gwamsg->isGroup ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, gwamsg->account);
+    if (conv != NULL) {
+        gowhatsapp_pidgin_remove_message_widget(conv, gwamsg->messageId);
+    }
+}

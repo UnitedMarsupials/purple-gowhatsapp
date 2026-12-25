@@ -38,6 +38,8 @@ struct _GtkWidget;
 gboolean gowhatsapp_pidgin_can_show_message_widgets(void);
 // Puts the widget right after the message, in place of any put there before; FALSE, letting go of it, if the message is not shown
 gboolean gowhatsapp_pidgin_show_message_widget(PurpleConversation *conv, const char *id, struct _GtkWidget *widget);
+// ...and takes it out, if there is one
+void gowhatsapp_pidgin_remove_message_widget(PurpleConversation *conv, const char *id);
 // Shows the poll's answers under its message, to vote by; see poll_text in poll_votes.go for the text, NULL for nothing
 void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const char *text);
 

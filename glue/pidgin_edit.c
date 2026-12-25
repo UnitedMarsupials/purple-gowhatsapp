@@ -963,6 +963,13 @@ gboolean gowhatsapp_pidgin_can_show_message_widgets(void) {
     return ui_available && widgets_available;
 }
 
+void gowhatsapp_pidgin_remove_message_widget(PurpleConversation *conv, const char *id) {
+    GtkIMHtml *imhtml = gowhatsapp_pidgin_can_show_message_widgets() ? get_imhtml(conv) : NULL;
+    if (imhtml != NULL && imhtml->text_buffer != NULL) {
+        take_out_widgets(imhtml, id);
+    }
+}
+
 /*
  * Puts the widget on a line of its own right after the message, before its reactions, in
  * place of what was there; into the conversation only, not the log. FALSE, letting go of the
@@ -2174,6 +2181,9 @@ void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, 
 
 gboolean gowhatsapp_pidgin_can_show_message_widgets(void) {
     return FALSE;
+}
+
+void gowhatsapp_pidgin_remove_message_widget(PurpleConversation *conv, const char *id) {
 }
 
 gboolean gowhatsapp_pidgin_show_message_widget(PurpleConversation *conv, const char *id, struct _GtkWidget *widget) {
