@@ -192,6 +192,9 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 				// the sender deleted a message for everyone
 				// Type must be checked for presence since REVOKE is the enum's zero value
 				text += fmt.Sprintf("deleted %s.", handler.describe_cached_message(pm.GetKey().GetID()))
+				// struck out, or taken out, where it stands
+				purple_show_deletion(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, pm.GetKey().GetID())
+				handler.forget_cached_message(pm.GetKey().GetID())
 			}
 		}
 	}
@@ -300,6 +303,11 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 				if err != nil {
 					handler.log.Warnf("Failed to decrypt poll vote: %v", err)
 				} else {
+					hashes := []string{}
+					for _, option_hash := range decrypted.SelectedOptions {
+						hashes = append(hashes, fmt.Sprintf("%X", option_hash))
+					}
+					defer handler.note_vote(info.MessageSource.Chat, info.MessageSource.IsGroup, info.MessageSource.Sender, cached_message.ID, hashes, vote_given(pum, info.Timestamp))
 					pcm := GetAnyPollCreationMessage(&cached_message.Message)
 					text = fmt.Sprintf("voted in poll „%s“ for", pcm.GetName())
 					if len(decrypted.SelectedOptions) == 0 {
@@ -351,4 +359,8 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 	handler.handle_attachment(message, info.ID, info.MessageSource, info.Timestamp)
 	// evt.Info still holds the chat and sender as received, before the conversions above
 	handler.add_to_cache(message, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)
+	if GetAnyPollCreationMessage(message) != nil {
+		// its answers to vote for, under it, once it is known
+		handler.show_poll(info.MessageSource.Chat, info.MessageSource.IsGroup, info.ID)
+	}
 }
