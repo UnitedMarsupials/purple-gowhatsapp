@@ -28,3 +28,7 @@ gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, 
 
 // The ID of the message being edited in the conversation's input field, if any, ending the edit
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);
+
+// How long, in seconds, a message sent from the conversation's input field is to stay, if it is to
+// disappear: 0 for the account's own setting
+guint gowhatsapp_pidgin_take_expiration(PurpleConversation *conv);
