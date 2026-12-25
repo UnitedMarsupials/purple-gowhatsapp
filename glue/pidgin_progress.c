@@ -141,6 +141,19 @@ static gboolean find_place(progress *p, GtkTextBuffer *buffer, GtkTextIter *wher
     return end != NULL;
 }
 
+// Whether it is said: not yet, or gone with its message, written anew meanwhile, or taken off for now
+static gboolean is_said(progress *p, GtkTextBuffer *buffer) {
+    GtkTextMark *start_mark = get_mark(buffer, p->own_name, "-start");
+    GtkTextMark *end_mark = get_mark(buffer, p->own_name, "-end");
+    if (start_mark == NULL || end_mark == NULL) {
+        return FALSE;
+    }
+    GtkTextIter start, end;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &start, start_mark);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+    return p_gtk_text_iter_compare(&start, &end) < 0;
+}
+
 /*
  * Takes off what is said, leaving where it was. FALSE if there was nothing: not said yet, or gone
  * with its message, written anew meanwhile.
@@ -220,7 +233,13 @@ static void progress_free(gpointer data) {
 static gboolean turn(gpointer key, gpointer value, gpointer data) {
     progress *p = value;
     if (!p->spins) {
-        return --p->turns_left <= 0;
+        if (--p->turns_left <= 0) {
+            return TRUE;
+        }
+        if (p->imhtml != NULL && !is_said(p, ((GtkIMHtml *)p->imhtml)->text_buffer)) {
+            say(p);
+        }
+        return FALSE;
     }
     if (++p->step >= TURNS_BEFORE_SHOWN) {
         say(p);
