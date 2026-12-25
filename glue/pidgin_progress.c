@@ -27,7 +27,11 @@ FRONT_END_FUNCTION(gtk_text_iter_compare);
 FRONT_END_FUNCTION(gtk_text_iter_forward_to_tag_toggle);
 FRONT_END_FUNCTION(gtk_text_iter_get_offset);
 FRONT_END_FUNCTION(gtk_text_iter_get_toggled_tags);
+FRONT_END_FUNCTION(gtk_text_iter_get_tags);
+FRONT_END_FUNCTION(gtk_text_view_get_iter_at_location);
 FRONT_END_FUNCTION(gtk_text_view_scroll_to_mark);
+FRONT_END_FUNCTION(gtk_text_view_window_to_buffer_coords);
+FRONT_END_FUNCTION(gtk_widget_get_pointer);
 
 // the spinner of tdlib-purple, back and forth through its frames
 static const char *const frames[] = {"\u00b7", "\u2722", "\u2733", "\u2736", "\u273b", "\u273d"};
@@ -67,7 +71,9 @@ static gboolean look_up(void) {
                 LOOK_UP(self, gtk_text_buffer_get_iter_at_offset) && LOOK_UP(self, gtk_text_buffer_get_mark) &&
                 LOOK_UP(self, gtk_text_iter_backward_to_tag_toggle) && LOOK_UP(self, gtk_text_iter_compare) &&
                 LOOK_UP(self, gtk_text_iter_forward_to_tag_toggle) && LOOK_UP(self, gtk_text_iter_get_offset) &&
-                LOOK_UP(self, gtk_text_iter_get_toggled_tags) && LOOK_UP(self, gtk_text_view_scroll_to_mark);
+                LOOK_UP(self, gtk_text_iter_get_toggled_tags) && LOOK_UP(self, gtk_text_view_scroll_to_mark) &&
+                LOOK_UP(self, gtk_text_iter_get_tags) && LOOK_UP(self, gtk_text_view_get_iter_at_location) &&
+                LOOK_UP(self, gtk_text_view_window_to_buffer_coords) && LOOK_UP(self, gtk_widget_get_pointer);
             g_module_close(self);
         }
     }
@@ -256,9 +262,28 @@ static gboolean turn_all(gpointer data) {
     return FALSE;
 }
 
+// The link under the pointer
+static GtkTextTag *pointed_link(GtkIMHtml *imhtml) {
+    int x, y;
+    GtkTextIter where;
+    GtkTextTag *link = NULL;
+    p_gtk_widget_get_pointer((GtkWidget *)imhtml, &x, &y);
+    p_gtk_text_view_window_to_buffer_coords((GtkTextView *)imhtml, GTK_TEXT_WINDOW_WIDGET, x, y, &x, &y);
+    p_gtk_text_view_get_iter_at_location((GtkTextView *)imhtml, &where, x, y);
+    GSList *tags = p_gtk_text_iter_get_tags(&where);
+    for (GSList *tag = tags; tag != NULL && link == NULL; tag = tag->next) {
+        if (g_object_get_data(G_OBJECT(tag->data), "link_url") != NULL) {
+            link = tag->data;
+        }
+    }
+    g_slist_free(tags);
+    return link;
+}
+
 void gowhatsapp_pidgin_progress_link(GtkIMHtml *imhtml, GtkTextTag *link) {
     link_imhtml = imhtml;
-    link_tag = link;
+    // Pidgin tells which one it is from the link's menu only, not on a click
+    link_tag = link != NULL || imhtml == NULL || !look_up() ? link : pointed_link(imhtml);
 }
 
 void gowhatsapp_pidgin_progress_start(PurpleConversation *conv, const char *key, const char *url, const char *mark_name, const char *text) {
@@ -273,7 +298,7 @@ void gowhatsapp_pidgin_progress_start(PurpleConversation *conv, const char *key,
     progress *p = g_new0(progress, 1);
     p->imhtml = imhtml;
     g_object_add_weak_pointer(G_OBJECT(imhtml), &p->imhtml);
-    p->link = link_tag != NULL ? g_object_ref(link_tag) : NULL;
+    p->link = link_tag != NULL && purple_strequal(g_object_get_data(G_OBJECT(link_tag), "link_url"), url) ? g_object_ref(link_tag) : NULL;
     p->url = g_strdup(url);
     p->mark_name = g_strdup(mark_name);
     p->own_name = g_strdup_printf("gowhatsapp-progress-%u", count++);
