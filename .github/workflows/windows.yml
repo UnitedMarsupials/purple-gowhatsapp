@@ -37,7 +37,7 @@ jobs:
       run: cmake -DCMAKE_TOOLCHAIN_FILE="${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake" -DCMAKE_BUILD_TYPE=Debug -DVCPKG_TARGET_TRIPLET=x86-mingw-static -DVCPKG_MANIFEST_MODE=OFF -S . -B build -G "MSYS Makefiles"
 
     - name: Build
-      run: cmake --build build
+      run: cmake --build build -- -k
 
     - name: Copy Binary with Debug Symbols
       run: cp build/glue/libwhatsmeow.dll libwhatsmeow-debug.dll
