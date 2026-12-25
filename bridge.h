@@ -29,6 +29,7 @@
     MESSAGE_TYPE(edit) \
     MESSAGE_TYPE(reactions) \
     MESSAGE_TYPE(deletion) \
+    MESSAGE_TYPE(info) \
     MESSAGE_TYPE(max) \
 
 #define GENERATE_MESSAGE_ENUM(ENUM) gowhatsapp_message_type_##ENUM,
