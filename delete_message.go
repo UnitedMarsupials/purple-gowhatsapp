@@ -80,6 +80,7 @@ func (handler *Handler) send_deletion(recipient types.JID, isGroup bool, referen
 	if err != nil {
 		return fail(err.Error())
 	}
+	handler.forget_edited(id)
 	// this device gets no echo of what it sends: told as a deletion received is
 	if handler.show_deletion(recipient, isGroup, true, id, sent, choice) {
 		described, note = "a message", ""
