@@ -136,6 +136,8 @@ func (handler *Handler) describe_cached_message(id string) string {
 
 func escape_text(text string) string {
 	// WhatsApp is a plain-text protocol (allowing < and >), but Pidgin expects HTML (demanding br and swallowing things which are looking like tags)
+	// no word joiner, which shows as nothing: one in a message is where its body starts (see BODY_MARKER in glue/pidgin_edit.c)
+	text = strings.ReplaceAll(text, "\u2060", "")
 	return strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")
 }
 
@@ -192,6 +194,9 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 				// the sender deleted a message for everyone
 				// Type must be checked for presence since REVOKE is the enum's zero value
 				text += fmt.Sprintf("deleted %s.", handler.describe_cached_message(pm.GetKey().GetID()))
+				// struck out, or taken out, where it stands
+				purple_show_deletion(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, pm.GetKey().GetID())
+				handler.forget_cached_message(pm.GetKey().GetID())
 			}
 		}
 	}
@@ -335,6 +340,11 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 			}
 		}
 	}
+	if !isEdit && is_forwarded(message) {
+		// said before the message, as the phone does: a line of its own, the message's own after it;
+		// its first part, under its ID, so taken out with it, while its body is the next part
+		purple_display_text_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, false, info.MessageSource.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, "<i>Forwarded</i>", &info.ID)
+	}
 	if isEdit {
 		// the edited message's new text or caption; its attachments cannot change
 		if text == "" {
@@ -349,6 +359,9 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 		purple_display_text_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, false, info.MessageSource.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, text, &info.ID)
 	}
 	handler.handle_attachment(message, info.ID, info.MessageSource, info.Timestamp)
+	if evt.IsViewOnce {
+		mark_view_once(message)
+	}
 	// evt.Info still holds the chat and sender as received, before the conversions above
 	handler.add_to_cache(message, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)
 }

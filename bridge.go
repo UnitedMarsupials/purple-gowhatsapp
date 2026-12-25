@@ -237,6 +237,7 @@ func gowhatsapp_go_query_groups(account *PurpleAccount) {
 				purple_error(account, fmt.Sprintf("Unable to get list of groups: %#v", err), ERROR_FATAL)
 			} else {
 				for _, group := range groups {
+					handler.learn_group(group, false) // for the forward dialog, fresh
 					group.Participants = handler.groupChatParticipantsLidToPn(group.Participants, "group chat query")
 					purple_update_group(account, group)
 				}
@@ -463,6 +464,20 @@ func purple_show_reactions(account *PurpleAccount, remoteJid string, isGroup boo
 		remoteJid: C.CString(remoteJid),
 		messageId: C.CString(id),
 		text:      C.CString(text),
+		isGroup:   bool_to_Cchar(isGroup),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * This will strike out, or take out, a message deleted for everyone, where Pidgin's window shows it.
+ */
+func purple_show_deletion(account *PurpleAccount, remoteJid string, isGroup bool, id string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_deletion),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
 		isGroup:   bool_to_Cchar(isGroup),
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)
