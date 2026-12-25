@@ -203,6 +203,12 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	}
 	body_text, image_ids, err := decompose_html(pango_message)
 	if err != nil {
+		if is_edit, _, _ := parse_edit_command(body_text); is_edit {
+			// a picture amid the text: the text told is all of it, not what comes before the picture
+			whole, _, _ := decompose_html(without_images(pango_message))
+			_, _, new_text := parse_edit_command(whole)
+			return handler.edit_refused(recipient, isGroup, "an edit cannot add a picture.", new_text)
+		}
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, err.Error())
 		return false
 	}
@@ -318,17 +324,16 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 		return handler.send_poll_vote(recipient, isGroup, poll_reference, choices)
 	}
 	msg := &waE2E.Message{Conversation: &body_text}
-	expiration_seconds := expiration
-	if expiration_seconds == 0 {
-		expiration_days := purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0)
-		expiration_seconds = uint32(expiration_days) * 24 * 60 * 60
+	expires_in := expiration
+	if expires_in == 0 {
+		expires_in = expiration_seconds(max(purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0), 0))
 	}
-	if expiration_seconds > 0 {
+	if expires_in > 0 {
 		msg = &waE2E.Message{
 			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 				Text: &body_text,
 				ContextInfo: &waE2E.ContextInfo{
-					Expiration: proto.Uint32(expiration_seconds),
+					Expiration: proto.Uint32(expires_in),
 				},
 			},
 		}
@@ -350,8 +355,8 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 					},
 				},
 			}
-			if expiration_seconds > 0 {
-				msg.ExtendedTextMessage.ContextInfo.Expiration = proto.Uint32(expiration_seconds)
+			if expires_in > 0 {
+				msg.ExtendedTextMessage.ContextInfo.Expiration = proto.Uint32(expires_in)
 			}
 		}
 	}
@@ -411,22 +416,16 @@ func (handler *Handler) send_message(who string, message string, isGroup bool) b
 		handler.mark_read_if_on_answer(recipient)
 		// now do the actual sending
 		// Pidgin, writing HTML, sends a link as an anchor: its text is the URL, as the check wants it
-		if plain, images, err := decompose_html(message); err == nil && len(images) == 0 && handler.is_link_only_message(plain) {
-			message = plain
-		}
+		plain, images, err := decompose_html(message)
 		// a file sent for a link would not disappear
-		if expiration == 0 && handler.is_link_only_message(message) {
+		if expiration == 0 && err == nil && len(images) == 0 && handler.is_link_only_message(plain) {
 			// this is a link-only message – try to send the linked file, if compatible
-			if handler.send_link_message(recipient, isGroup, message) {
+			if handler.send_link_message(recipient, isGroup, plain) {
 				return true
-			} else {
-				// sending the link message failed. just send as a normal text message
-				return handler.send_text_message(recipient, isGroup, message, expiration)
 			}
-		} else {
-			// this is a normal message
-			return handler.send_text_message(recipient, isGroup, message, expiration)
+			// sending the link message failed. just send as a normal text message, as it was written
 		}
+		return handler.send_text_message(recipient, isGroup, message, expiration)
 	}
 }
 
@@ -500,6 +499,19 @@ func (handler *Handler) send_link_message(recipient types.JID, isGroup bool, lin
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, fmt.Sprintf("%s has been forwarded.", link)) // TODO: specify whether image, video, audio or document message has been chosen
 		return true
 	}
+}
+
+// The markup without the pictures in it
+func without_images(htmldata string) string {
+	var rest strings.Builder
+	tokenizer := html.NewTokenizer(strings.NewReader(htmldata))
+	for tokenizer.Next() != html.ErrorToken {
+		raw := string(tokenizer.Raw()) // before Token(), which goes on from there
+		if token := tokenizer.Token(); !strings.EqualFold(token.Data, "img") || token.Type == html.TextToken {
+			rest.WriteString(raw)
+		}
+	}
+	return rest.String()
 }
 
 func decompose_html(htmldata string) (string, []int, error) {
