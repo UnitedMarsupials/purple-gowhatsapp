@@ -7,7 +7,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func TestLinkTarget(t *testing.T) {
+func TestPreviewTarget(t *testing.T) {
 	for address, want := range map[string]string{
 		"https://example.com/a": "https://example.com/a",
 		"HTTP://example.com":    "HTTP://example.com",
@@ -18,7 +18,7 @@ func TestLinkTarget(t *testing.T) {
 		"javascript:alert(1)":   "https://javascript:alert(1)",
 		"":                      "",
 	} {
-		if got := link_target(address); got != want {
+		if got := preview_target(address); got != want {
 			t.Errorf("%q: got %q, want %q", address, got, want)
 		}
 	}

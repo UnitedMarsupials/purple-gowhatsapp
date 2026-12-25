@@ -36,7 +36,7 @@ func find_embedded_picture(message *waE2E.Message) *embedded_picture {
 		return &embedded_picture{thumbnail: m.GetJPEGThumbnail(), target: geo_target(m.GetDegreesLatitude(), m.GetDegreesLongitude())}
 	}
 	if m := message.GetExtendedTextMessage(); m != nil && (len(m.GetJPEGThumbnail()) > 0 || m.GetThumbnailDirectPath() != "") {
-		picture := &embedded_picture{thumbnail: m.GetJPEGThumbnail(), target: link_target(m.GetMatchedText())}
+		picture := &embedded_picture{thumbnail: m.GetJPEGThumbnail(), target: preview_target(m.GetMatchedText())}
 		if m.GetThumbnailDirectPath() != "" {
 			picture.cover = &media_cover{m.GetThumbnailDirectPath(), m.GetThumbnailSHA256(), m.GetThumbnailEncSHA256(), whatsmeow.MediaLinkThumbnail, "thumbnail-link"}
 			picture.media_key = m.GetMediaKey()
@@ -61,7 +61,7 @@ func find_embedded_picture(message *waE2E.Message) *embedded_picture {
 }
 
 // the address of a link's preview, which its sender chose: only one of the web is opened
-func link_target(address string) string {
+func preview_target(address string) string {
 	lower := strings.ToLower(address)
 	switch {
 	case strings.HasPrefix(lower, "https://"), strings.HasPrefix(lower, "http://"):
