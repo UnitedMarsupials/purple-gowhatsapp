@@ -210,3 +210,63 @@ Right-click the test group in the buddy list (or its conversation's tab, or Conv
   deleted messages as the chat has it.
 
 Since: the choice for a chat.
+
+## History
+
+Before these: the conversations logged, as HTML (Preferences, Logging: "HTML", conversations
+logged), as only those logs are read back; the account's "Number of messages to cache" above zero
+(say 100), so that a message shown can be reacted to, edited and deleted; and the test group with
+well over 100 lines logged (send or receive them, or keep its logs from earlier tests), so that H2
+and H3 reach past one page and past the window: in two logs at least (a restart of Pidgin begins
+another), each with a picture in it. The menus of messages need them in the cache, which a restart
+empties: send one or two after the last restart, and try the menus on those.
+
+### H1. A conversation opened
+
+Close the test group's conversation, or restart Pidgin, and have a message come to it (or open it
+from the buddy list).
+
+* The conversation opens with its latest 50 lines from its logs, as logged, pictures and all, and
+  then the message that came; the debug log says `Filled the conversation with <chat> with <n>
+  lines of its log`. Nothing is logged twice: the log has the new message only.
+* It opens at its end, the newest line at the bottom, not at the top of the lines written.
+* A message from those lines that the plug-in wrote, with its ID in the log (a comment the
+  conversation does not show), has its menu: it can be reacted to, and, if ours and recent, edited
+  and deleted, as one shown since.
+* A message from those lines with reactions kept by the plug-in (R6) has its line of reactions
+  under it, as one shown since; going back (H2) writes those of earlier messages too.
+* With Pidgin's own History plugin loaded, its lines come too: leave it off.
+
+### H2. Going back
+
+Scroll the test group's conversation, filled as in H1, to its top; then turn the mouse wheel up
+there, until both logs' pictures have been seen.
+
+* The next 50 older lines of its logs come above, the line read before staying where it was in
+  the window; the debug log says `Filled the conversation with <chat> with <n> earlier lines of its
+  log`. Again, at the top, until the logs have no more.
+* Lines from more than one log, across days and restarts, come in their order, each picture with
+  its own log's.
+
+### H3. Kept to a window
+
+With Pidgin's scrollback (`/pidgin/conversations/scrollback_lines` in `prefs.xml`) set low for the
+test, say 120 lines, so that the window is 100, go back as in H2 past 100 lines. Pidgin reads that
+file as it starts only, and writes it as it goes: quit Pidgin, note the value and change it, then
+start Pidgin again; the same to put it back.
+
+* The newest lines go off the end, whole messages, as earlier ones come above (debug log: `Taking
+  the lines from <n> of <m> off the conversation's end`); a message coming meanwhile is logged, not
+  shown.
+* Scrolled to the end, the next 50 lines come from the logs, the earliest going off the top, until
+  the newest, the message that came among them (`... later lines of its log, up to the newest`);
+  what comes after that is shown at once again.
+* Sending a message while it stops short takes the conversation to the newest, the message sent
+  last, once.
+* A message coming meanwhile, with another tab or window in front, marks the tab as having unseen
+  messages, as one shown does; looking at the tab clears that.
+* With logging turned off for the conversation (its menu Options), a message received, and logging
+  turned on again, going back and sending take nothing off: that message, in no log, stays.
+* A message read back is reacted to, edited and deleted from its menu as any other.
+
+Put the scrollback back afterwards, with Pidgin not running.
