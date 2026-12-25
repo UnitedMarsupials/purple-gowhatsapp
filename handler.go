@@ -8,6 +8,7 @@ import "C"
 import (
 	"fmt"
 	"net/http"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
@@ -121,15 +122,13 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 			purple_error(handler.account, "Logged out. Please link again.", ERROR_FATAL)
 		}
 	case *events.TemporaryBan:
-		purple_error(handler.account, evt.String()+".", ERROR_FATAL)
+		purple_error(handler.account, ban_text(evt, time.Now()), ERROR_FATAL)
 	case *events.ClientOutdated:
 		purple_error(handler.account, "WhatsApp rejects this version of whatsmeow as outdated. The plug-in needs to be built with a newer whatsmeow.", ERROR_FATAL)
 	case *events.ConnectFailure:
 		purple_error(handler.account, fmt.Sprintf("WhatsApp refused the connection (%s).", evt.Reason), ERROR_TRANSIENT)
 	case *events.IdentityChange:
-		// as the phone tells it, in a conversation with them that is open
-		contact := handler.lidToPn(evt.JID, "handling identity change")
-		purple_display_notice_if_open(handler.account, contact.ToNonAD().String(), "Your security code with this contact changed: they may have reinstalled WhatsApp or changed phones.")
+		handler.handle_identity_change(evt)
 	case *events.QR:
 		handler.handle_qrcode(evt.Codes)
 	case *events.PairSuccess:
@@ -162,9 +161,9 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 	case *events.CallTerminate:
 		// related to calls. ignore silently.
 	case *events.CallAccept:
-		handler.call_handled_elsewhere(evt.BasicCallMeta, "answered")
+		handler.call_taken_elsewhere(evt.BasicCallMeta, "answered")
 	case *events.CallReject:
-		handler.call_handled_elsewhere(evt.BasicCallMeta, "declined")
+		handler.call_taken_elsewhere(evt.BasicCallMeta, "declined")
 	//case *events.JoinedGroup:
 	// TODO
 	// received when being added to a group directly
@@ -193,18 +192,4 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 	default:
 		log.Warnf("Event type not handled: %#v", rawEvt)
 	}
-}
-
-/*
- * A call to us answered or declined on another of our devices, told where its offer was, if that
- * conversation is open. One of ours, made elsewhere, is not told of.
- */
-func (handler *Handler) call_handled_elsewhere(bcm types.BasicCallMeta, how string) {
-	creator := handler.lidToPn(bcm.CallCreator, "handling call "+how)
-	own := handler.client.Store.ID
-	if own != nil && creator.User == own.User {
-		return
-	}
-	chat := handler.lidToPn(bcm.From, "handling call "+how)
-	purple_display_notice_if_open(handler.account, chat.ToNonAD().String(), "The call was "+how+" on another device.")
 }
