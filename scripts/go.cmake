@@ -99,6 +99,7 @@ set(GO_SRCS
   ${CMAKE_SOURCE_DIR}/expire_message.go
   ${CMAKE_SOURCE_DIR}/reply_message.go
   ${CMAKE_SOURCE_DIR}/groups.go
+  ${CMAKE_SOURCE_DIR}/forward.go
   ${CMAKE_SOURCE_DIR}/media.go
   ${CMAKE_SOURCE_DIR}/inspect.go
   ${CMAKE_SOURCE_DIR}/identify.go
