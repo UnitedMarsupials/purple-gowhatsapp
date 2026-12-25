@@ -116,6 +116,7 @@ older video.
 * Right after the link clicked (the video's own, if its cover was), it says in grey what is being
   done, with a spinner: "Downloading…", unless the file is here already, then "Launching the
   viewer…", then for three seconds "Handed to the viewer". None of it stays, nor is it in the log.
+  The same goes for a link in the log's window, or in that of the information about a chat.
   If the download fails, a dialog says so; if `xdg-open` does, a line in the conversation. A viewer
   that fails after `xdg-open` left is not known of here.
 * Its file is named after the caption, or `VID-<date>-<message id>.mp4`; another encoding gets

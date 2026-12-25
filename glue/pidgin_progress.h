@@ -2,14 +2,19 @@
 
 #include <purple.h>
 
+struct _GtkIMHtml; // Pidgin's, without needing its headers here
+struct _GtkTextTag;
+
 /*
- * In Pidgin's conversation window, what is being done with a link clicked, said in grey right
- * after it, with a spinner, and taken off again. It is said on the screen only, never logged.
- * Each is known by a key of the caller's; one not known, as where there is no such window or
- * link, or NULL, is passed over by all but the first of these.
+ * In Pidgin's windows, what is being done with a link clicked, said in grey right after it, with
+ * a spinner, and taken off again. It is said on the screen only, never logged.
+ * Each is known by a key of the caller's; one not known, as where there is no such window, or
+ * NULL, is passed over by all but the first two of these.
  */
 
-// Begun: shown after the link, or else at the end of the message so marked, once it lasts long enough to be read
+// The link being acted on, wherever it is shown, as in a window of the log's: what is begun meanwhile is said after it; NULL once it is not
+void gowhatsapp_pidgin_progress_link(struct _GtkIMHtml *imhtml, struct _GtkTextTag *link);
+// Begun, once it lasts long enough to be read: shown after the link being acted on, or, if there is none, or it is gone, after one to the URL, or else at the end of the message so marked in the conversation
 void gowhatsapp_pidgin_progress_start(PurpleConversation *conv, const char *key, const char *url, const char *mark_name, const char *text);
 // Gone on to something else, said at once
 void gowhatsapp_pidgin_progress_say(const char *key, const char *text);
