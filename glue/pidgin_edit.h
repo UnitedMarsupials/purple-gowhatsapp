@@ -10,6 +10,10 @@
  * Without Pidgin (or built without its headers), all of this does nothing.
  */
 
+// The comment after a message logged, saying which message it is: <!--gowhatsapp-message ID-->
+#define GOWHATSAPP_LOG_MARKER_START "<!--gowhatsapp-message "
+#define GOWHATSAPP_LOG_MARKER_END "-->"
+
 // Looks Pidgin up, and follows what its conversation window writes once it can
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin);
 void gowhatsapp_pidgin_edit_uninit(void);
@@ -34,6 +38,8 @@ struct _GtkWidget;
 gboolean gowhatsapp_pidgin_can_show_message_widgets(void);
 // Puts the widget right after the message, in place of any put there before; FALSE, letting go of it, if the message is not shown
 gboolean gowhatsapp_pidgin_show_message_widget(PurpleConversation *conv, const char *id, struct _GtkWidget *widget);
+// A message deleted for everyone: struck out where it stands if kept, else taken out
+void gowhatsapp_pidgin_delete_message(PurpleConversation *conv, const char *id, gboolean keep);
 
 // The ID of the message being edited in the conversation's input field, if any, ending the edit
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);
