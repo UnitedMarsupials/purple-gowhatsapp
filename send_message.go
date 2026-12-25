@@ -232,6 +232,10 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 		return handler.send_reaction(recipient, isGroup, reference, emoji)
 	}
 	if is_deletion, reference := parse_delete_command(body_text); is_deletion && reply_to == "" {
+		if len(image_ids) > 0 {
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to delete: a deletion cannot carry a picture.")
+			return false
+		}
 		return handler.send_deletion(recipient, isGroup, reference)
 	}
 	// a reply's caption is no command, whatever it starts with
