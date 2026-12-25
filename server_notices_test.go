@@ -25,12 +25,12 @@ func TestBanText(t *testing.T) {
 	ban := &events.TemporaryBan{Code: events.TempBanBlockedByUsers, Expire: time.Hour}
 	want := "WhatsApp has banned this account temporarily (102: too many people blocked you)." +
 		" The ban ends on Fri, 1 Jan 2027, at 00:30."
-	if got := ban_text(ban, now); got != want {
+	if got := ban_text_at(ban, now); got != want {
 		t.Errorf("%q", got)
 	}
 	ban.Expire = 0
 	want = "WhatsApp has banned this account temporarily (102: too many people blocked you)."
-	if got := ban_text(ban, now); got != want {
+	if got := ban_text_at(ban, now); got != want {
 		t.Errorf("without its end: %q", got)
 	}
 }

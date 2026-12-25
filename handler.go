@@ -8,7 +8,6 @@ import "C"
 import (
 	"fmt"
 	"net/http"
-	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
@@ -122,7 +121,7 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 			purple_error(handler.account, "Logged out. Please link again.", ERROR_FATAL)
 		}
 	case *events.TemporaryBan:
-		purple_error(handler.account, ban_text(evt, time.Now()), ERROR_FATAL)
+		purple_error(handler.account, ban_text(evt), ERROR_FATAL)
 	case *events.ClientOutdated:
 		purple_error(handler.account, "WhatsApp rejects this version of whatsmeow as outdated. The plug-in needs to be built with a newer whatsmeow.", ERROR_FATAL)
 	case *events.ConnectFailure:
@@ -156,14 +155,14 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 		sender := handler.lidToPn(bcm.CallCreator, "handling call offer notice")
 		text := "This contact is trying to make you notice a call, but whatsmeow does not support calls."
 		purple_display_text_message(handler.account, chat.ToNonAD().String(), true, false, sender.ToNonAD().String(), nil, bcm.Timestamp, text, nil)
-	case *events.CallRelayLatency:
-		// related to calls. ignore silently.
-	case *events.CallTerminate:
-		// related to calls. ignore silently.
 	case *events.CallAccept:
 		handler.call_taken_elsewhere(evt.BasicCallMeta, "answered")
 	case *events.CallReject:
 		handler.call_taken_elsewhere(evt.BasicCallMeta, "declined")
+	case *events.CallRelayLatency:
+		// related to calls. ignore silently.
+	case *events.CallTerminate:
+		// related to calls. ignore silently.
 	//case *events.JoinedGroup:
 	// TODO
 	// received when being added to a group directly

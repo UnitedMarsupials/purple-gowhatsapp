@@ -12,7 +12,11 @@ import (
  * A temporary ban with its reason, and the time it ends: the text stays with the account for as
  * long as it is offline, so "in 24 hours" would soon be wrong.
  */
-func ban_text(ban *events.TemporaryBan, now time.Time) string {
+func ban_text(ban *events.TemporaryBan) string {
+	return ban_text_at(ban, time.Now())
+}
+
+func ban_text_at(ban *events.TemporaryBan, now time.Time) string {
 	text := fmt.Sprintf("WhatsApp has banned this account temporarily (%s).", ban.Code)
 	if ban.Expire > 0 {
 		text += now.Add(ban.Expire).Format(" The ban ends on Mon, 2 Jan 2006, at 15:04.")
