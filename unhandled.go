@@ -37,10 +37,16 @@ var handled_parts = map[protoreflect.Name]bool{
 	"secretEncryptedMessage":       true,
 	"senderKeyDistributionMessage": true,
 	"messageContextInfo":           true,
+	// of the protocol, or telling only of messages that come on their own
+	"fastRatchetKeySenderKeyDistributionMessage": true,
+	"groupRootKeyShare":                          true,
+	"rootSecretDistributeMessage":                true,
+	"stickerSyncRmrMessage":                      true,
+	"albumMessage":                               true,
 }
 
 // Bytes longer than this (previews, keys, hashes) are left out of what is shown.
-const unhandled_bytes_limit = 64
+const unhandled_bytes_limit = 16
 
 // Clears the long byte fields of a message, and of the messages in it.
 func drop_long_bytes(m protoreflect.Message) {
