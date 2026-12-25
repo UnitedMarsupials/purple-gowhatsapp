@@ -113,6 +113,11 @@ older video.
   sent in HD has two: see P10.
 * Clicking a link, or the cover, downloads that form, with no dialog asking where, and opens it in
   the desktop's player. Clicking again opens the same file, without downloading it again.
+* Right after the link clicked (the video's own, if its cover was), it says in grey what is being
+  done, with a spinner: "Downloading…", unless the file is here already, then "Launching the
+  viewer…", then for three seconds "Handed to the viewer". None of it stays, nor is it in the log.
+  If the download fails, a dialog says so; if `xdg-open` does, a line in the conversation. A viewer
+  that fails after `xdg-open` left is not known of here.
 * Its file is named after the caption, or `VID-<date>-<message id>.mp4`; another encoding gets
   its quality and height added to the name.
 

@@ -13,6 +13,8 @@ add_library(${TARGET_NAME} SHARED
     "blist.c"
     "send_message.c"
     "handle_attachment.c"
+    "pidgin_progress.c"
+    "pidgin_progress.h"
     "send_file.c"
     "presence.c"
     "options.c"

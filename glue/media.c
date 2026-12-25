@@ -18,6 +18,7 @@
 #include "gowhatsapp.h"
 #include "constants.h"
 #include "libwhatsmeow.h"
+#include "pidgin_progress.h"
 #include "pidgin_ui.h"
 
 #ifdef GOWHATSAPP_PIDGIN_UI
@@ -218,8 +219,10 @@ static gboolean downloads_media(PurpleAccount *account, const char *chat, gboole
 }
 
 static media_link *find_link(media_item *item, const char *variant);
+static char *message_mark(media_item *item);
 
-static void fetch(PurpleAccount *account, const char *chat, const char *id, const char *variant, const char *path, const char *sha256_hex, int what) {
+// the link to it, if known, is where its progress is said, when it was asked for
+static void fetch(PurpleAccount *account, const char *chat, const char *id, const char *variant, const char *path, const char *sha256_hex, const char *url, int what) {
     if (what & FETCH_GIVES) {
         // asked for again after a warning: one said while the file came, after it was asked for, is not heeded yet
         media_item *item = find_item(account, chat, id);
@@ -232,12 +235,19 @@ static void fetch(PurpleAccount *account, const char *chat, const char *id, cons
     what |= GPOINTER_TO_INT(g_hash_table_lookup(fetches, key));
     // a variant being fetched already is not fetched twice: its outcome serves both
     g_hash_table_replace(fetches, key, GINT_TO_POINTER(what));
+    if (what & FETCH_ASKED) {
+        media_item *item = find_item(account, chat, id);
+        char *mark = item != NULL ? message_mark(item) : NULL;
+        gowhatsapp_pidgin_progress_start(purple_find_conversation_with_account(PURPLE_CONV_TYPE_ANY, chat, account), key, url, mark, "Downloading\u2026");
+        g_free(mark);
+    }
     purple_debug_info(GOWHATSAPP_NAME, "Fetching medium %s of message %s%s.\n", variant, id, (what & FETCH_ASKED) ? ", as asked" : "");
     gowhatsapp_go_fetch_media(account, (char *)chat, (char *)id, (char *)variant, (char *)(path ? path : ""), (char *)(sha256_hex ? sha256_hex : ""));
 }
 
 static void fetch_item(media_item *item, const char *variant, int what) {
-    fetch(item->account, item->chat, item->id, variant, item->path, item->sha256_hex, what);
+    media_link *link = find_link(item, variant);
+    fetch(item->account, item->chat, item->id, variant, item->path, item->sha256_hex, link ? link->url : NULL, what);
 }
 
 /*
@@ -259,6 +269,7 @@ typedef struct {
     PurpleAccount *account;
     char *chat;
     char *name;
+    char *progress; // the key of what is said of it by the link clicked
 } opening;
 
 static void redirect_errors(gpointer data) {
@@ -287,7 +298,11 @@ static void open_failed(PurpleAccount *account, const char *chat, const char *na
 static void opener_exited(GPid pid, gint status, gpointer data) {
     opening *o = data;
     g_spawn_close_pid(pid);
-    if (!(WIFEXITED(status) && WEXITSTATUS(status) == 0)) {
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        // no more is known: xdg-open may leave before the viewer it started is up, or fails to be
+        gowhatsapp_pidgin_progress_end(o->progress, "Handed to the viewer");
+    } else {
+        gowhatsapp_pidgin_progress_end(o->progress, NULL);
         // the start of what it wrote, as much as a line holds
         char buffer[512];
         ssize_t size = pread(o->errors, buffer, sizeof(buffer), 0);
@@ -319,11 +334,12 @@ static void opener_exited(GPid pid, gint status, gpointer data) {
     close(o->errors);
     g_free(o->chat);
     g_free(o->name);
+    g_free(o->progress);
     g_free(o);
 }
 
 // TRUE if the opener was started, its outcome to be told; FALSE if the front-end is to open it
-static gboolean open_with_xdg_open(const char *uri, const char *name, PurpleAccount *account, const char *chat) {
+static gboolean open_with_xdg_open(const char *uri, const char *name, PurpleAccount *account, const char *chat, const char *progress) {
     if (!gowhatsapp_pidgin_ui_available()) {
         return FALSE;
     }
@@ -359,13 +375,15 @@ static gboolean open_with_xdg_open(const char *uri, const char *name, PurpleAcco
     o->account = account;
     o->chat = g_strdup(chat);
     o->name = g_strdup(name);
+    o->progress = g_strdup(progress);
+    gowhatsapp_pidgin_progress_say(progress, "Launching the viewer\u2026");
     g_child_watch_add(pid, opener_exited, o);
     return TRUE;
 }
 #endif
 
-// the conversation it was asked for in, if any, told if it cannot be opened
-static void open_file(const char *path, PurpleAccount *account, const char *chat) {
+// the conversation it was asked for in, if any, told if it cannot be opened, and the key of what is said of its progress there
+static void open_file(const char *path, PurpleAccount *account, const char *chat, const char *progress) {
     // a file-naming template may give a path relative to the working directory
     char *here = g_get_current_dir();
     char *absolute = g_path_is_absolute(path) ? g_strdup(path) : g_build_filename(here, path, NULL);
@@ -375,7 +393,7 @@ static void open_file(const char *path, PurpleAccount *account, const char *chat
     g_free(here);
     if (uri != NULL) {
 #ifndef _WIN32
-        if (!open_with_xdg_open(uri, name, account, chat))
+        if (!open_with_xdg_open(uri, name, account, chat, progress))
 #endif
         purple_notify_uri(NULL, uri);
         g_free(uri);
@@ -386,7 +404,7 @@ static void open_file(const char *path, PurpleAccount *account, const char *chat
 void gowhatsapp_open_media_cache(void) {
     char *directory = g_build_filename(purple_user_dir(), "whatsapp-media", NULL);
     g_mkdir_with_parents(directory, 0700);
-    open_file(directory, NULL, NULL);
+    open_file(directory, NULL, NULL, NULL);
     g_free(directory);
 }
 
@@ -676,7 +694,7 @@ static void media_link_clicked(const char *url) {
             what |= FETCH_SHOW;
         }
         // a message from before the plug-in was last started is found by its hash only
-        fetch(account, chat, id, variant, item ? item->path : NULL, sha256_hex, what);
+        fetch(account, chat, id, variant, item ? item->path : NULL, sha256_hex, url, what);
     }
     g_free(username);
     g_free(chat);
@@ -1080,6 +1098,7 @@ void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg) {
     char *key = fetch_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, gwamsg->filename);
     int what = GPOINTER_TO_INT(g_hash_table_lookup(fetches, key));
     g_hash_table_remove(fetches, key);
+    gowhatsapp_pidgin_progress_end(key, NULL);
     g_free(key);
     if (what & FETCH_DRAG) {
         char *dragged = item_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
@@ -1103,6 +1122,7 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
     char *key = fetch_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, variant);
     int what = GPOINTER_TO_INT(g_hash_table_lookup(fetches, key));
     g_hash_table_remove(fetches, key);
+    gowhatsapp_pidgin_progress_end(key, NULL);
     g_free(key);
     media_item *item = find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
 
@@ -1219,7 +1239,9 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
         g_free(dragged);
     }
     if (gives && (what & FETCH_OPEN)) {
-        open_file(path, gwamsg->account, gwamsg->remoteJid);
+        char *progress = fetch_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, variant);
+        open_file(path, gwamsg->account, gwamsg->remoteJid, progress);
+        g_free(progress);
     }
     if (gives && (what & FETCH_COPY)) {
         gowhatsapp_pidgin_copy_file(path, mimetype);
@@ -1428,6 +1450,7 @@ void gowhatsapp_media_uninit(void) {
         g_source_remove(connect_source);
         connect_source = 0;
     }
+    gowhatsapp_pidgin_progress_uninit();
     gowhatsapp_pidgin_ui_uninit();
 }
 

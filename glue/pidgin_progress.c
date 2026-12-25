@@ -1,0 +1,301 @@
+#include "pidgin_progress.h"
+
+#ifdef GOWHATSAPP_PIDGIN_UI
+
+#include <gmodule.h>
+#include "gowhatsapp.h"
+#include "pidgin_ui.h"
+// Pidgin 2 is built on GTK 2, whose headers use what GLib has deprecated since
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+#include <gtkconv.h>
+#include <gtkimhtml.h>
+G_GNUC_END_IGNORE_DEPRECATIONS
+
+#define FRONT_END_FUNCTION(name) static __typeof__(&name) p_##name
+#define LOOK_UP(module, name) g_module_symbol(module, #name, (gpointer *)&p_##name)
+
+FRONT_END_FUNCTION(gtk_imhtml_delete);
+FRONT_END_FUNCTION(gtk_imhtml_insert_html_at_iter);
+FRONT_END_FUNCTION(gtk_text_buffer_create_mark);
+FRONT_END_FUNCTION(gtk_text_buffer_delete_mark);
+FRONT_END_FUNCTION(gtk_text_buffer_get_end_iter);
+FRONT_END_FUNCTION(gtk_text_buffer_get_iter_at_mark);
+FRONT_END_FUNCTION(gtk_text_buffer_get_iter_at_offset);
+FRONT_END_FUNCTION(gtk_text_buffer_get_mark);
+FRONT_END_FUNCTION(gtk_text_iter_backward_to_tag_toggle);
+FRONT_END_FUNCTION(gtk_text_iter_compare);
+FRONT_END_FUNCTION(gtk_text_iter_forward_to_tag_toggle);
+FRONT_END_FUNCTION(gtk_text_iter_get_offset);
+FRONT_END_FUNCTION(gtk_text_iter_get_toggled_tags);
+FRONT_END_FUNCTION(gtk_text_view_scroll_to_mark);
+
+// the spinner of tdlib-purple, back and forth through its frames
+static const char *const frames[] = {"\u00b7", "\u2722", "\u2733", "\u2736", "\u273b", "\u273d"};
+#define TURN_MS 120
+// what is over sooner is not said to have begun: it could not be read
+#define TURNS_BEFORE_SHOWN 2
+// the last word stays so long
+#define TURNS_OF_LAST_WORD (3000 / TURN_MS)
+
+typedef struct {
+    PurpleConversation *conv;
+    char *url;
+    char *mark_name; // of the message
+    char *own_name; // of the marks around what is said here
+    char *text; // NULL if nothing is said (any more)
+    gboolean spins;
+    int turns_left; // until it is taken off, once over
+    unsigned step;
+} progress;
+
+static GHashTable *all = NULL; // of progress, by key
+static guint timer = 0;
+
+static gboolean look_up(void) {
+    static gboolean looked = FALSE, found = FALSE;
+    if (!looked) {
+        looked = TRUE;
+        GModule *self = g_module_open(NULL, 0);
+        if (self != NULL) {
+            found = LOOK_UP(self, gtk_imhtml_delete) && LOOK_UP(self, gtk_imhtml_insert_html_at_iter) &&
+                LOOK_UP(self, gtk_text_buffer_create_mark) && LOOK_UP(self, gtk_text_buffer_delete_mark) &&
+                LOOK_UP(self, gtk_text_buffer_get_end_iter) && LOOK_UP(self, gtk_text_buffer_get_iter_at_mark) &&
+                LOOK_UP(self, gtk_text_buffer_get_iter_at_offset) && LOOK_UP(self, gtk_text_buffer_get_mark) &&
+                LOOK_UP(self, gtk_text_iter_backward_to_tag_toggle) && LOOK_UP(self, gtk_text_iter_compare) &&
+                LOOK_UP(self, gtk_text_iter_forward_to_tag_toggle) && LOOK_UP(self, gtk_text_iter_get_offset) &&
+                LOOK_UP(self, gtk_text_iter_get_toggled_tags) && LOOK_UP(self, gtk_text_view_scroll_to_mark);
+            g_module_close(self);
+        }
+    }
+    return found;
+}
+
+static GtkIMHtml *get_imhtml(PurpleConversation *conv) {
+    // the conversation may have been closed meanwhile
+    if (!gowhatsapp_pidgin_ui_available() || g_list_find(purple_get_conversations(), conv) == NULL) {
+        return NULL;
+    }
+    PidginConversation *gtkconv = PIDGIN_CONVERSATION(conv);
+    return gtkconv != NULL ? (GtkIMHtml *)gtkconv->imhtml : NULL;
+}
+
+static GtkTextMark *get_mark(GtkTextBuffer *buffer, const char *name, const char *suffix) {
+    char *full = g_strconcat(name, suffix, NULL);
+    GtkTextMark *mark = p_gtk_text_buffer_get_mark(buffer, full);
+    g_free(full);
+    return mark;
+}
+
+static void delete_mark(GtkTextBuffer *buffer, const char *name, const char *suffix) {
+    GtkTextMark *mark = get_mark(buffer, name, suffix);
+    if (mark != NULL) {
+        p_gtk_text_buffer_delete_mark(buffer, mark);
+    }
+}
+
+static GtkTextMark *put_mark(GtkTextBuffer *buffer, const char *name, const char *suffix, int offset, gboolean left_gravity) {
+    GtkTextIter where;
+    delete_mark(buffer, name, suffix);
+    p_gtk_text_buffer_get_iter_at_offset(buffer, &where, offset);
+    char *full = g_strconcat(name, suffix, NULL);
+    GtkTextMark *mark = p_gtk_text_buffer_create_mark(buffer, full, &where, left_gravity);
+    g_free(full);
+    return mark;
+}
+
+// where the last link to the URL ends: the one clicked may be anywhere in the conversation
+static gboolean find_link_end(GtkTextBuffer *buffer, const char *url, GtkTextIter *where) {
+    p_gtk_text_buffer_get_end_iter(buffer, where);
+    while (p_gtk_text_iter_backward_to_tag_toggle(where, NULL)) {
+        GSList *tags = p_gtk_text_iter_get_toggled_tags(where, TRUE);
+        GtkTextTag *link = NULL;
+        for (GSList *tag = tags; tag != NULL && link == NULL; tag = tag->next) {
+            if (purple_strequal(g_object_get_data(G_OBJECT(tag->data), "link_url"), url)) {
+                link = tag->data;
+            }
+        }
+        g_slist_free(tags);
+        if (link != NULL) {
+            return p_gtk_text_iter_forward_to_tag_toggle(where, link);
+        }
+    }
+    return FALSE;
+}
+
+static gboolean find_place(progress *p, GtkTextBuffer *buffer, GtkTextIter *where) {
+    if (p->url != NULL && find_link_end(buffer, p->url, where)) {
+        return TRUE;
+    }
+    GtkTextMark *end = p->mark_name != NULL ? get_mark(buffer, p->mark_name, "-end") : NULL;
+    if (end != NULL) {
+        p_gtk_text_buffer_get_iter_at_mark(buffer, where, end);
+    }
+    return end != NULL;
+}
+
+/*
+ * Takes off what is said, leaving where it was. FALSE if there was nothing: not said yet, or gone
+ * with its message, written anew meanwhile.
+ */
+static gboolean take_off(progress *p, GtkIMHtml *imhtml, GtkTextIter *where) {
+    GtkTextBuffer *buffer = imhtml->text_buffer;
+    GtkTextMark *start_mark = get_mark(buffer, p->own_name, "-start");
+    GtkTextMark *end_mark = get_mark(buffer, p->own_name, "-end");
+    if (start_mark == NULL || end_mark == NULL) {
+        return FALSE;
+    }
+    GtkTextIter end;
+    p_gtk_text_buffer_get_iter_at_mark(buffer, where, start_mark);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+    gboolean there = p_gtk_text_iter_compare(where, &end) < 0;
+    if (there) {
+        p_gtk_imhtml_delete(imhtml, where, &end);
+        p_gtk_text_buffer_get_iter_at_mark(buffer, where, end_mark);
+    }
+    delete_mark(buffer, p->own_name, "-start");
+    delete_mark(buffer, p->own_name, "-end");
+    return there;
+}
+
+static gboolean at_bottom(GtkIMHtml *imhtml) {
+    GtkAdjustment *scroll = ((GtkTextView *)imhtml)->vadjustment;
+    return scroll != NULL && scroll->value + scroll->page_size >= scroll->upper - 1;
+}
+
+// Says it anew, as it is now; FALSE if there is no place for it
+static gboolean say(progress *p) {
+    GtkIMHtml *imhtml = get_imhtml(p->conv);
+    if (imhtml == NULL) {
+        return FALSE;
+    }
+    GtkTextBuffer *buffer = imhtml->text_buffer;
+    GtkTextIter where;
+    gboolean follow = at_bottom(imhtml);
+    if (!take_off(p, imhtml, &where) && p->text != NULL && !find_place(p, buffer, &where)) {
+        return FALSE;
+    }
+    if (p->text == NULL) {
+        return TRUE;
+    }
+    const int last = G_N_ELEMENTS(frames) - 1;
+    int frame = p->step % (2 * last);
+    // the spinner keeps to the last word, where the line is broken
+    char *html = g_strdup_printf("<font color=\"#777777\"> %s%s%s</font>", p->text, p->spins ? "\u00a0" : "",
+        p->spins ? frames[frame <= last ? frame : 2 * last - frame] : "");
+    int start = p_gtk_text_iter_get_offset(&where);
+    p_gtk_imhtml_insert_html_at_iter(imhtml, html, GTK_IMHTML_NO_SCROLL, &where);
+    g_free(html);
+    // what others insert at either end stays out, so that it is not taken off with this
+    int end = p_gtk_text_iter_get_offset(&where);
+    put_mark(buffer, p->own_name, "-start", start, FALSE);
+    GtkTextMark *end_mark = put_mark(buffer, p->own_name, "-end", end, TRUE);
+    if (follow) {
+        // it may have taken another line
+        p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, end_mark, 0.0, FALSE, 0.0, 0.0);
+    }
+    return TRUE;
+}
+
+static void progress_free(gpointer data) {
+    progress *p = data;
+    GtkTextIter where;
+    GtkIMHtml *imhtml = get_imhtml(p->conv);
+    if (imhtml != NULL) {
+        take_off(p, imhtml, &where);
+    }
+    g_free(p->url);
+    g_free(p->mark_name);
+    g_free(p->own_name);
+    g_free(p->text);
+    g_free(p);
+}
+
+static gboolean turn(gpointer key, gpointer value, gpointer data) {
+    progress *p = value;
+    if (!p->spins) {
+        return --p->turns_left <= 0;
+    }
+    p->step++;
+    return p->step >= TURNS_BEFORE_SHOWN && !say(p);
+}
+
+static gboolean turn_all(gpointer data) {
+    g_hash_table_foreach_remove(all, turn, NULL);
+    if (g_hash_table_size(all) > 0) {
+        return TRUE;
+    }
+    timer = 0;
+    return FALSE;
+}
+
+void gowhatsapp_pidgin_progress_start(PurpleConversation *conv, const char *key, const char *url, const char *mark_name, const char *text) {
+    if (key == NULL || !look_up() || get_imhtml(conv) == NULL) {
+        return;
+    }
+    if (all == NULL) {
+        all = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, progress_free);
+    }
+    static unsigned count = 0;
+    progress *p = g_new0(progress, 1);
+    p->conv = conv;
+    p->url = g_strdup(url);
+    p->mark_name = g_strdup(mark_name);
+    p->own_name = g_strdup_printf("gowhatsapp-progress-%u", count++);
+    p->text = g_strdup(text);
+    p->spins = TRUE;
+    // one begun before, as by another click, is taken off
+    g_hash_table_replace(all, g_strdup(key), p);
+    if (timer == 0) {
+        timer = g_timeout_add(TURN_MS, turn_all, NULL);
+    }
+}
+
+static void change(const char *key, const char *text, gboolean spins) {
+    progress *p = all != NULL && key != NULL ? g_hash_table_lookup(all, key) : NULL;
+    if (p == NULL) {
+        return;
+    }
+    g_free(p->text);
+    p->text = g_strdup(text);
+    p->spins = spins;
+    p->turns_left = text != NULL ? TURNS_OF_LAST_WORD : 0;
+    p->step = MAX(p->step, TURNS_BEFORE_SHOWN);
+    if (!say(p)) {
+        g_hash_table_remove(all, key);
+    }
+}
+
+void gowhatsapp_pidgin_progress_say(const char *key, const char *text) {
+    change(key, text, TRUE);
+}
+
+void gowhatsapp_pidgin_progress_end(const char *key, const char *text) {
+    change(key, text, FALSE);
+}
+
+void gowhatsapp_pidgin_progress_uninit(void) {
+    if (timer != 0) {
+        g_source_remove(timer);
+        timer = 0;
+    }
+    if (all != NULL) {
+        g_hash_table_destroy(all);
+        all = NULL;
+    }
+}
+
+#else
+
+void gowhatsapp_pidgin_progress_start(PurpleConversation *conv, const char *key, const char *url, const char *mark_name, const char *text) {
+}
+
+void gowhatsapp_pidgin_progress_say(const char *key, const char *text) {
+}
+
+void gowhatsapp_pidgin_progress_end(const char *key, const char *text) {
+}
+
+void gowhatsapp_pidgin_progress_uninit(void) {
+}
+
+#endif
