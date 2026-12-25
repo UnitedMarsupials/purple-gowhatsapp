@@ -52,8 +52,20 @@ func (handler *Handler) prepare_reply(chat types.JID, text string) (bool, *Cache
 	parts := strings.Split(text, " ")
 	if len(parts) >= 3 && (parts[0] == "?reply" || parts[0] == "?r") {
 		cached_message := handler.lookup_cached_message_by_id(parts[1])
-		if cached_message == nil {
+		if cached_message == nil || cached_message.Chat.ToNonAD() != chat.ToNonAD() {
+			// a message of another chat is none to answer here
 			cached_message = handler.lookup_cached_message_by_substring(chat, parts[1])
+		}
+		if cached_message != nil && text_lost(&cached_message.Message) {
+			// or one the cache has not whole (a location, a contact), the store has
+			cached_message = handler.stored_message(cached_message.ID)
+			if cached_message != nil && cached_message.Chat.ToNonAD() != chat.ToNonAD() {
+				cached_message = nil
+			}
+		}
+		if cached_message != nil && (cached_message.unread || text_lost(&cached_message.Message)) {
+			// nothing to quote; reacted to or deleted by its ID, it still can be
+			cached_message = nil
 		}
 		text = strings.Join(parts[2:], " ")
 		return true, cached_message, text
