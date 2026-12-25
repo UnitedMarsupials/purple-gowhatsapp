@@ -324,17 +324,16 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 		return handler.send_poll_vote(recipient, isGroup, poll_reference, choices)
 	}
 	msg := &waE2E.Message{Conversation: &body_text}
-	expiration_seconds := expiration
-	if expiration_seconds == 0 {
-		expiration_days := purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0)
-		expiration_seconds = uint32(expiration_days) * 24 * 60 * 60
+	expires_in := expiration
+	if expires_in == 0 {
+		expires_in = expiration_seconds(max(purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0), 0))
 	}
-	if expiration_seconds > 0 {
+	if expires_in > 0 {
 		msg = &waE2E.Message{
 			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 				Text: &body_text,
 				ContextInfo: &waE2E.ContextInfo{
-					Expiration: proto.Uint32(expiration_seconds),
+					Expiration: proto.Uint32(expires_in),
 				},
 			},
 		}
@@ -356,8 +355,8 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 					},
 				},
 			}
-			if expiration_seconds > 0 {
-				msg.ExtendedTextMessage.ContextInfo.Expiration = proto.Uint32(expiration_seconds)
+			if expires_in > 0 {
+				msg.ExtendedTextMessage.ContextInfo.Expiration = proto.Uint32(expires_in)
 			}
 		}
 	}
