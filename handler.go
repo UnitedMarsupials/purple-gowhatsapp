@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -25,6 +26,7 @@ import (
  */
 type Handler struct {
 	account          *PurpleAccount
+	closed           atomic.Bool // the account signed off: "handlers" is not to be read in the background
 	username         string
 	proxy_address    string // the account's proxy, if any
 	log              waLog.Logger

@@ -2320,6 +2320,16 @@ static char *write_logged_line(PurpleConversation *conv, GtkIMHtml *imhtml, hist
 
 // The lines, newest first, written at the mark, oldest first, line breaks between
 static void write_lines(PurpleConversation *conv, GtkIMHtml *imhtml, history_state *state, GPtrArray *lines, gboolean newest_first_order, GtkTextMark *at, gboolean break_before_first, gboolean break_after_last) {
+    if (break_after_last && lines->len > 0) {
+        // written first: a sender's name right before another in the same color would be one with
+        // it, and the text that goes in between them would take the color too
+        GtkTextIter where;
+        insert_at(imhtml, at, "<br>");
+        p_gtk_text_buffer_get_iter_at_mark(imhtml->text_buffer, &where, at);
+        p_gtk_text_iter_backward_char(&where);
+        p_gtk_text_buffer_move_mark(imhtml->text_buffer, at, &where);
+        break_after_last = FALSE;
+    }
     GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
     GPtrArray *ids = g_ptr_array_new_with_free_func(g_free);
     GPtrArray *placed = g_ptr_array_new(); // each one's line mark, the last one written
@@ -4210,7 +4220,8 @@ static gboolean read_info_logs(gpointer data) {
     GtkIMHtml *imhtml = (GtkIMHtml *)reading->window->texts[reading->tab];
     p_gtk_imhtml_delete(imhtml, NULL, NULL);
     // at its top, the newest: not scrolled to the end, as GtkIMHtml does an empty one written to
-    p_gtk_imhtml_append_text_with_images(imhtml, html->str, GTK_IMHTML_NO_SCROLL, NULL);
+    // nor with the comments, which have the messages' IDs for the logs, and which it would show
+    p_gtk_imhtml_append_text_with_images(imhtml, html->str, GTK_IMHTML_NO_SCROLL | GTK_IMHTML_NO_COMMENTS, NULL);
     // GtkIMHtml holds its own references by now
     for (guint i = 0; i < reading->image_ids->len; i++) {
         purple_imgstore_unref_by_id(g_array_index(reading->image_ids, int, i));
