@@ -159,6 +159,7 @@ func login(account *PurpleAccount, purple_user_dir string, username string, cred
 	handler := Handler{
 		account:          account,
 		username:         username,
+		proxy_address:    proxy_address,
 		container:        container,
 		log:              log,
 		client:           whatsmeow.NewClient(device, PurpleLogger(account, "Client")),
