@@ -416,22 +416,16 @@ func (handler *Handler) send_message(who string, message string, isGroup bool) b
 		handler.mark_read_if_on_answer(recipient)
 		// now do the actual sending
 		// Pidgin, writing HTML, sends a link as an anchor: its text is the URL, as the check wants it
-		if plain, images, err := decompose_html(message); err == nil && len(images) == 0 && handler.is_link_only_message(plain) {
-			message = plain
-		}
+		plain, images, err := decompose_html(message)
 		// a file sent for a link would not disappear
-		if expiration == 0 && handler.is_link_only_message(message) {
+		if expiration == 0 && err == nil && len(images) == 0 && handler.is_link_only_message(plain) {
 			// this is a link-only message – try to send the linked file, if compatible
-			if handler.send_link_message(recipient, isGroup, message) {
+			if handler.send_link_message(recipient, isGroup, plain) {
 				return true
-			} else {
-				// sending the link message failed. just send as a normal text message
-				return handler.send_text_message(recipient, isGroup, message, expiration)
 			}
-		} else {
-			// this is a normal message
-			return handler.send_text_message(recipient, isGroup, message, expiration)
+			// sending the link message failed. just send as a normal text message, as it was written
 		}
+		return handler.send_text_message(recipient, isGroup, message, expiration)
 	}
 }
 
