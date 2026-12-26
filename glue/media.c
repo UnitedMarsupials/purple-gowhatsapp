@@ -270,6 +270,7 @@ typedef struct {
     char *chat;
     char *name;
     char *progress; // the key of what is said of it by the link clicked
+    unsigned click; // the one it was started for: by the next, the same key is said of another opener
 } opening;
 
 static void redirect_errors(gpointer data) {
@@ -298,11 +299,12 @@ static void open_failed(PurpleAccount *account, const char *chat, const char *na
 static void opener_exited(GPid pid, gint status, gpointer data) {
     opening *o = data;
     g_spawn_close_pid(pid);
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+    gboolean handed = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    if (o->click != 0) {
         // no more is known: xdg-open may leave before the viewer it started is up, or fails to be
-        gowhatsapp_pidgin_progress_end(o->progress, "Handed to the viewer");
-    } else {
-        gowhatsapp_pidgin_progress_end(o->progress, NULL);
+        gowhatsapp_pidgin_progress_end(o->progress, o->click, handed ? "Handed to the viewer" : NULL);
+    }
+    if (!handed) {
         // the start of what it wrote, as much as a line holds
         char buffer[512];
         ssize_t size = pread(o->errors, buffer, sizeof(buffer), 0);
@@ -376,7 +378,7 @@ static gboolean open_with_xdg_open(const char *uri, const char *name, PurpleAcco
     o->chat = g_strdup(chat);
     o->name = g_strdup(name);
     o->progress = g_strdup(progress);
-    gowhatsapp_pidgin_progress_say(progress, "Launching the viewer\u2026");
+    o->click = gowhatsapp_pidgin_progress_say(progress, "Launching the viewer\u2026");
     g_child_watch_add(pid, opener_exited, o);
     return TRUE;
 }
@@ -1098,7 +1100,7 @@ void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg) {
     char *key = fetch_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, gwamsg->filename);
     int what = GPOINTER_TO_INT(g_hash_table_lookup(fetches, key));
     g_hash_table_remove(fetches, key);
-    gowhatsapp_pidgin_progress_end(key, NULL);
+    gowhatsapp_pidgin_progress_end(key, 0, NULL);
     g_free(key);
     if (what & FETCH_DRAG) {
         char *dragged = item_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
@@ -1122,7 +1124,7 @@ void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg) {
     char *key = fetch_key(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId, variant);
     int what = GPOINTER_TO_INT(g_hash_table_lookup(fetches, key));
     g_hash_table_remove(fetches, key);
-    gowhatsapp_pidgin_progress_end(key, NULL);
+    gowhatsapp_pidgin_progress_end(key, 0, NULL);
     g_free(key);
     media_item *item = find_item(gwamsg->account, gwamsg->remoteJid, gwamsg->messageId);
 

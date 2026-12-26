@@ -38,7 +38,7 @@ static const char *const frames[] = {"\u00b7", "\u2722", "\u2733", "\u2736", "\u
 #define TURN_MS 120
 // what is over sooner is not said to have begun: it could not be read
 #define TURNS_BEFORE_SHOWN 2
-// the last word stays so long
+// the last word stays so long, counted from when it is first said, whether or not there is a place for it all the while
 #define TURNS_OF_LAST_WORD (3000 / TURN_MS)
 
 typedef struct {
@@ -47,6 +47,7 @@ typedef struct {
     char *url;
     char *mark_name; // of the message
     char *own_name; // of the marks around what is said here
+    unsigned number; // of the click it is said for
     char *text; // NULL if nothing is said (any more)
     gboolean spins;
     int turns_left; // until it is taken off, once over
@@ -112,28 +113,41 @@ static GtkTextMark *put_mark(GtkTextBuffer *buffer, const char *name, const char
     return mark;
 }
 
-// where the link clicked ends, or, its message written anew since, the last one to the same URL: anywhere in the window
+/*
+ * Where the link clicked ends. Its message written anew since, that is the last one to the same URL
+ * in the message, or, the message not being marked, the only one in the window: of several, any may
+ * be another message's.
+ */
 static gboolean find_link_end(progress *p, GtkTextBuffer *buffer, GtkTextIter *where) {
-    GtkTextIter iter;
+    GtkTextIter iter, start, end;
     GtkTextTag *link = NULL;
+    int found = 0;
+    GtkTextMark *start_mark = p->mark_name != NULL ? get_mark(buffer, p->mark_name, "-start") : NULL;
+    GtkTextMark *end_mark = p->mark_name != NULL ? get_mark(buffer, p->mark_name, "-end") : NULL;
+    gboolean marked = start_mark != NULL && end_mark != NULL;
+    if (marked) {
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &start, start_mark);
+        p_gtk_text_buffer_get_iter_at_mark(buffer, &end, end_mark);
+    }
     p_gtk_text_buffer_get_end_iter(buffer, &iter);
-    while (link == NULL || link != p->link) {
-        if (!p_gtk_text_iter_backward_to_tag_toggle(&iter, NULL)) {
-            break;
-        }
+    while ((link == NULL || link != p->link) && p_gtk_text_iter_backward_to_tag_toggle(&iter, NULL)) {
+        gboolean within = !marked || (p_gtk_text_iter_compare(&iter, &start) >= 0 && p_gtk_text_iter_compare(&iter, &end) < 0);
         GSList *tags = p_gtk_text_iter_get_toggled_tags(&iter, TRUE);
         for (GSList *tag = tags; tag != NULL; tag = tag->next) {
-            if (tag->data == p->link || (link == NULL && purple_strequal(g_object_get_data(G_OBJECT(tag->data), "link_url"), p->url))) {
+            if (tag->data == p->link) {
+                link = tag->data;
+                *where = iter;
+                found = 1;
+                break;
+            }
+            if (within && purple_strequal(g_object_get_data(G_OBJECT(tag->data), "link_url"), p->url) && found++ == 0) {
                 link = tag->data;
                 *where = iter;
             }
         }
         g_slist_free(tags);
-        if (link != NULL && p->link == NULL) {
-            break;
-        }
     }
-    return link != NULL && p_gtk_text_iter_forward_to_tag_toggle(where, link);
+    return link != NULL && (marked || found == 1) && p_gtk_text_iter_forward_to_tag_toggle(where, link);
 }
 
 static gboolean find_place(progress *p, GtkTextBuffer *buffer, GtkTextIter *where) {
@@ -212,10 +226,13 @@ static void say(progress *p) {
     // what others insert at either end stays out, so that it is not taken off with this
     int end = p_gtk_text_iter_get_offset(&where);
     put_mark(buffer, p->own_name, "-start", start, FALSE);
-    GtkTextMark *end_mark = put_mark(buffer, p->own_name, "-end", end, TRUE);
+    put_mark(buffer, p->own_name, "-end", end, TRUE);
     if (follow) {
-        // it may have taken another line
-        p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, end_mark, 0.0, FALSE, 0.0, 0.0);
+        // it may have taken another line; the link itself may be far above
+        p_gtk_text_buffer_get_end_iter(buffer, &where);
+        GtkTextMark *bottom = put_mark(buffer, p->own_name, "-bottom", p_gtk_text_iter_get_offset(&where), FALSE);
+        p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, bottom, 0.0, FALSE, 0.0, 0.0);
+        p_gtk_text_buffer_delete_mark(buffer, bottom);
     }
 }
 
@@ -301,7 +318,8 @@ void gowhatsapp_pidgin_progress_start(PurpleConversation *conv, const char *key,
     p->link = link_tag != NULL && purple_strequal(g_object_get_data(G_OBJECT(link_tag), "link_url"), url) ? g_object_ref(link_tag) : NULL;
     p->url = g_strdup(url);
     p->mark_name = g_strdup(mark_name);
-    p->own_name = g_strdup_printf("gowhatsapp-progress-%u", count++);
+    p->number = ++count;
+    p->own_name = g_strdup_printf("gowhatsapp-progress-%u", p->number);
     p->text = g_strdup(text);
     p->spins = TRUE;
     // one begun before, as by another click, is taken off
@@ -311,10 +329,11 @@ void gowhatsapp_pidgin_progress_start(PurpleConversation *conv, const char *key,
     }
 }
 
-static void change(const char *key, const char *text, gboolean spins) {
+// the number of the click it was changed for, 0 if none was
+static unsigned change(const char *key, unsigned number, const char *text, gboolean spins) {
     progress *p = all != NULL && key != NULL ? g_hash_table_lookup(all, key) : NULL;
-    if (p == NULL) {
-        return;
+    if (p == NULL || (number != 0 && number != p->number)) {
+        return 0;
     }
     g_free(p->text);
     p->text = g_strdup(text);
@@ -322,14 +341,15 @@ static void change(const char *key, const char *text, gboolean spins) {
     p->turns_left = text != NULL ? TURNS_OF_LAST_WORD : 0;
     p->step = MAX(p->step, TURNS_BEFORE_SHOWN);
     say(p);
+    return p->number;
 }
 
-void gowhatsapp_pidgin_progress_say(const char *key, const char *text) {
-    change(key, text, TRUE);
+unsigned gowhatsapp_pidgin_progress_say(const char *key, const char *text) {
+    return change(key, 0, text, TRUE);
 }
 
-void gowhatsapp_pidgin_progress_end(const char *key, const char *text) {
-    change(key, text, FALSE);
+void gowhatsapp_pidgin_progress_end(const char *key, unsigned number, const char *text) {
+    change(key, number, text, FALSE);
 }
 
 void gowhatsapp_pidgin_progress_uninit(void) {
@@ -351,10 +371,11 @@ void gowhatsapp_pidgin_progress_link(struct _GtkIMHtml *imhtml, struct _GtkTextT
 void gowhatsapp_pidgin_progress_start(PurpleConversation *conv, const char *key, const char *url, const char *mark_name, const char *text) {
 }
 
-void gowhatsapp_pidgin_progress_say(const char *key, const char *text) {
+unsigned gowhatsapp_pidgin_progress_say(const char *key, const char *text) {
+    return 0;
 }
 
-void gowhatsapp_pidgin_progress_end(const char *key, const char *text) {
+void gowhatsapp_pidgin_progress_end(const char *key, unsigned number, const char *text) {
 }
 
 void gowhatsapp_pidgin_progress_uninit(void) {
