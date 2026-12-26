@@ -48,6 +48,24 @@ func is_taken_elsewhere(from types.JID, creator types.JID, group types.JID, own 
 }
 
 /*
+ * The conversations a contact may have: by the address known now, and by the one an event gives. A
+ * conversation begun before a LID's number was known keeps the LID.
+ */
+func notice_conversations(known types.JID, given types.JID) []string {
+	conversations := []string{known.ToNonAD().String()}
+	if !is_same_user(known, given) {
+		conversations = append(conversations, given.ToNonAD().String())
+	}
+	return conversations
+}
+
+func (handler *Handler) display_notice(known types.JID, given types.JID, text string) {
+	for _, conversation := range notice_conversations(known, given) {
+		purple_display_notice_if_open(handler.account, conversation, text)
+	}
+}
+
+/*
  * A call to us answered or declined on another of our devices, told where its offer was, if that
  * conversation is open.
  */
@@ -56,7 +74,7 @@ func (handler *Handler) call_taken_elsewhere(call types.BasicCallMeta, how strin
 	from := handler.lidToPn(call.From, "handling call "+how)
 	creator := handler.lidToPn(call.CallCreator, "handling call "+how)
 	if is_taken_elsewhere(from, creator, call.GroupJID, own) {
-		purple_display_notice_if_open(handler.account, creator.ToNonAD().String(), "The call was "+how+" on another device.")
+		handler.display_notice(creator, call.CallCreator, "The call was "+how+" on another device.")
 	}
 }
 
@@ -67,6 +85,6 @@ func (handler *Handler) handle_identity_change(evt *events.IdentityChange) {
 	store := handler.client.Store
 	contact := handler.lidToPn(evt.JID, "handling identity change")
 	if is_new_phone(contact, store.GetJID(), store.GetLID()) {
-		purple_display_notice_if_open(handler.account, contact.ToNonAD().String(), "Your security code with this contact changed: they may have reinstalled WhatsApp or changed phones.")
+		handler.display_notice(contact, evt.JID, "Your security code with this contact changed: they may have reinstalled WhatsApp or changed phones.")
 	}
 }

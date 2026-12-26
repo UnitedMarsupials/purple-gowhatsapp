@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -66,6 +67,23 @@ func TestTakenElsewhere(t *testing.T) {
 		{"a group's call", notice_caller, notice_caller, group, false},
 	} {
 		if got := is_taken_elsewhere(test.from, test.creator, test.group, notice_own); got != test.want {
+			t.Errorf("%s: %v", test.what, got)
+		}
+	}
+}
+
+func TestNoticeConversations(t *testing.T) {
+	number, lid := notice_caller.String(), notice_own_lid.String()
+	for _, test := range []struct {
+		what         string
+		known, given types.JID
+		want         []string
+	}{
+		{"by the number", notice_caller, on_device(notice_caller, 2), []string{number}},
+		{"by a LID, its number not known", notice_own_lid, on_device(notice_own_lid, 2), []string{lid}},
+		{"by a LID, its number known since", notice_caller, on_device(notice_own_lid, 2), []string{number, lid}},
+	} {
+		if got := notice_conversations(test.known, test.given); !slices.Equal(got, test.want) {
 			t.Errorf("%s: %v", test.what, got)
 		}
 	}
