@@ -1,4 +1,5 @@
 #include "pidgin_ui.h"
+#include "pidgin_progress.h"
 #include "gowhatsapp.h"
 
 void gowhatsapp_fit_size(int *width, int *height, int max_width, int max_height) {
@@ -33,6 +34,7 @@ struct scalable_data {
 
 static gboolean (*p_gtk_imhtml_class_register_protocol)(const char *name, gboolean (*activate)(GtkIMHtml *, GtkIMHtmlLink *), gboolean (*context_menu)(GtkIMHtml *, GtkIMHtmlLink *, GtkWidget *));
 static const char *(*p_gtk_imhtml_link_get_url)(GtkIMHtmlLink *link);
+static const GtkTextTag *(*p_gtk_imhtml_link_get_text_tag)(GtkIMHtmlLink *link);
 static void (*p_gtk_imhtml_image_scale)(GtkIMHtmlScalable *scale, int width, int height);
 static void (*p_gtk_image_set_from_pixbuf)(GtkImage *image, GdkPixbuf *pixbuf);
 static void (*p_gtk_image_set_from_animation)(GtkImage *image, GdkPixbufAnimation *animation);
@@ -66,7 +68,10 @@ static gowhatsapp_link_clicked_cb link_clicked_handler = NULL;
 static gboolean media_link_activated(GtkIMHtml *imhtml, GtkIMHtmlLink *link) {
     const char *url = p_gtk_imhtml_link_get_url(link);
     if (url != NULL && link_clicked_handler != NULL) {
+        // in this window, which is not always a conversation's
+        gowhatsapp_pidgin_progress_link(imhtml, (GtkTextTag *)p_gtk_imhtml_link_get_text_tag(link));
         link_clicked_handler(url);
+        gowhatsapp_pidgin_progress_link(NULL, NULL);
     }
     return TRUE;
 }
@@ -87,6 +92,7 @@ gboolean gowhatsapp_pidgin_ui_init(gowhatsapp_link_clicked_cb link_clicked) {
     gboolean found =
         LOOK_UP(self, gtk_imhtml_class_register_protocol) &&
         LOOK_UP(self, gtk_imhtml_link_get_url) &&
+        LOOK_UP(self, gtk_imhtml_link_get_text_tag) &&
         LOOK_UP(self, gtk_imhtml_image_scale) &&
         LOOK_UP(self, gtk_image_set_from_pixbuf) &&
         LOOK_UP(self, gtk_image_set_from_animation) &&
