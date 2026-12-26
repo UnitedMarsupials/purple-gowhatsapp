@@ -88,6 +88,7 @@ set(GO_SRCS
   ${CMAKE_SOURCE_DIR}/message_cache.go
   ${CMAKE_SOURCE_DIR}/groups.go
   ${CMAKE_SOURCE_DIR}/media.go
+  ${CMAKE_SOURCE_DIR}/media_retry.go
   ${CMAKE_SOURCE_DIR}/inspect.go
   ${CMAKE_SOURCE_DIR}/identify.go
   ${CMAKE_SOURCE_DIR}/mark_windows.go

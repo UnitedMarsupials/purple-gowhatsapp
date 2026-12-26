@@ -33,6 +33,7 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 )
 
 /*
@@ -122,6 +123,7 @@ func (handler *Handler) fetch_cover(chat string, id string) ([]byte, int, int, e
 }
 
 type media_entry struct {
+	info       types.MessageInfo // to ask the phone for the medium again
 	media_key  []byte
 	media_type whatsmeow.MediaType
 	sender     string // only the medium's own sender may give it in other forms
@@ -843,7 +845,31 @@ func (handler *Handler) download_variant(file *os.File, entry *media_entry, vari
 		return handler.download_attachment_inspected(file, variant.downloadable, on_start)
 	}
 	if variant.key == media_variant_original && entry.original != nil {
-		return handler.download_attachment_inspected(file, entry.original, on_start)
+		err := handler.download_attachment_inspected(file, entry.original, on_start)
+		if !media_expired(err) {
+			return err
+		}
+		// gone from WhatsApp's servers: the phone, if it still has it, uploads it again
+		direct_path, retry_err := handler.ask_phone_for_media(entry)
+		if retry_err != nil {
+			return fmt.Errorf("%v; the phone was asked to upload it again: %v", err, retry_err)
+		}
+		if err := file.Truncate(0); err != nil {
+			return err
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		var destination whatsmeow.File = file
+		if !fallocate_supported(file) {
+			destination = unpreallocated_file{file}
+		}
+		original := entry.original
+		if on_start != nil {
+			// its start inspected as that of the first was to be
+			destination = new_inspecting_file(destination, original.GetMediaKey(), entry.media_type, on_start)
+		}
+		return handler.client.DownloadMediaWithPathToFile(context.TODO(), direct_path, original.GetFileEncSHA256(), original.GetFileSHA256(), original.GetMediaKey(), entry.media_type, "", false, destination)
 	}
 	// another encoding of a video: the message gives its path and hash only, not keys of its own
 	var destination whatsmeow.File = file
