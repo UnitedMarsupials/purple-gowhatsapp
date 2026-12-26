@@ -19,6 +19,7 @@
 #include "constants.h"
 #include "libwhatsmeow.h"
 #include "pidgin_ui.h"
+#include "poll.h"
 
 #ifdef GOWHATSAPP_PIDGIN_UI
 #include <gdk-pixbuf/gdk-pixbuf.h>
@@ -1374,7 +1375,12 @@ GList *gowhatsapp_blist_node_menu(PurpleBlistNode *node) {
     }
     const char *label = downloads_media(account, chat, isGroup) ? "Stop downloading media automatically" : "Download media automatically";
     PurpleMenuAction *action = purple_menu_action_new(label, PURPLE_CALLBACK(toggle_downloads), NULL, NULL);
-    return g_list_append(NULL, action);
+    GList *menu = g_list_append(NULL, action);
+    PurpleMenuAction *poll = gowhatsapp_poll_menu_action(node);
+    if (poll != NULL) {
+        menu = g_list_append(menu, poll);
+    }
+    return menu;
 }
 
 // A conversation closed: its messages' media are forgotten
