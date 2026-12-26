@@ -808,10 +808,11 @@ func (handler *Handler) store_logged(id types.MessageID, path string, end int64,
 	if edit {
 		edit_flag = 1
 	}
-	var chat, parts string
+	var chat, parts, log_path string
+	var log_end int64
 	var log_edit int
-	err := store.db.QueryRow(`SELECT chat, parts, log_edit FROM gowhatsapp_messages WHERE account = $1 AND message_id = $2`,
-		store.owner, id).Scan(&chat, &parts, &log_edit)
+	err := store.db.QueryRow(`SELECT chat, parts, log_path, log_end, log_edit FROM gowhatsapp_messages WHERE account = $1 AND message_id = $2`,
+		store.owner, id).Scan(&chat, &parts, &log_path, &log_end, &log_edit)
 	switch {
 	case err == sql.ErrNoRows:
 		_, err = store.db.Exec(`INSERT INTO gowhatsapp_messages (account, message_id, log_path, log_end, log_edit) VALUES ($1, $2, $3, $4, $5)
@@ -819,6 +820,9 @@ func (handler *Handler) store_logged(id types.MessageID, path string, end int64,
 			store.owner, id, path, end, edit_flag)
 	case err == nil:
 		if !edit && log_edit != 0 {
+			return
+		}
+		if !edit && chat != "" && !text_as_logged(parts, log_path, log_end, path, end, id) {
 			return
 		}
 		if edit && chat != "" {
@@ -835,6 +839,31 @@ func (handler *Handler) store_logged(id types.MessageID, path string, end int64,
 		return
 	}
 	handler.strip_logged_text(store, id)
+}
+
+/*
+ * Whether a message kept without its text, which is read from the log, has it in the line given
+ * now: the phone may have told it again, a medium by what it is ("[Sent an image.]"), which is no
+ * caption. As the line known before has it; that gone, a text's is taken, there being no other.
+ */
+func text_as_logged(parts string, known_path string, known_end int64, path string, end int64, id types.MessageID) bool {
+	var message waE2E.Message
+	if data, err := base64.StdEncoding.DecodeString(parts); err != nil || proto.Unmarshal(data, &message) != nil || !text_dropped(&message) {
+		return true // its text is not read from the log
+	}
+	text, found := read_logged(path, end, false, id)
+	if !found {
+		return false
+	}
+	if known_path == "" {
+		// nothing was dropped: a medium with no caption
+		return text == "" || text_lost(&message)
+	}
+	known, found, err := read_log_line(known_path, known_end, false, id)
+	if err != nil {
+		return false
+	}
+	return found && text == known || !found && text_lost(&message)
 }
 
 /*
@@ -1087,21 +1116,23 @@ func (handler *Handler) handle_delete_for_me(chat types.JID, id types.MessageID)
 	purple_chat_action(handler.account, handler.lidToPn(chat, "deleted for me").ToNonAD(), id, C.gowhatsapp_chat_action_delete_for_me)
 }
 
-func (handler *Handler) handle_clear_chat(chat types.JID, deleted bool) {
-	aliases := handler.chat_addresses(chat)
-	chat = handler.lidToPn(chat, "cleared").ToNonAD()
+func (handler *Handler) handle_clear_chat(given types.JID, deleted bool) {
+	chat := handler.lidToPn(given, "cleared").ToNonAD()
+	// forgotten by any of its JIDs, kept and in memory (under a LID, its phone number not known then)
+	aliases := handler.chat_addresses(given, chat)
 	handler.store_cleared(aliases...)
-	// nor found in memory any more
+	handler.cacheMutex.Lock()
 	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
 		if slices.Contains(aliases, handler.cachedMessages[i].Chat.ToNonAD()) {
 			handler.cachedMessages = append(handler.cachedMessages[:i], handler.cachedMessages[i+1:]...)
 		}
 	}
+	handler.cacheMutex.Unlock()
 	var action C.int = C.gowhatsapp_chat_action_clear
 	if deleted {
 		action = C.gowhatsapp_chat_action_delete
 	}
-	purple_chat_action(handler.account, chat, "", action)
+	handler.history_clearing(given, chat, func() { purple_chat_action(handler.account, chat, "", action) })
 }
 
 func purple_chat_action(account *PurpleAccount, chat types.JID, id string, action C.int) {

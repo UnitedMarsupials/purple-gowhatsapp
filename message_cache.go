@@ -43,6 +43,7 @@ func (handler *Handler) add_to_cache(message *waE2E.Message, id types.MessageID,
 		// TODO: find out which fields of message are actually needed for creating qouted messages
 		etm.ContextInfo.QuotedMessage.MessageContextInfo = nil
 	}
+	handler.cacheMutex.Lock()
 	handler.cachedMessages = append(handler.cachedMessages, CachedMessage{
 		// an in-place copy of the message must be created field-by-field due to protobuf demanding exclusive authority or something (mutexes are involved)
 		Message: waE2E.Message{
@@ -69,6 +70,7 @@ func (handler *Handler) add_to_cache(message *waE2E.Message, id types.MessageID,
 	if len(handler.cachedMessages) > purple_get_int(handler.account, C.GOWHATSAPP_MESSAGE_CACHE_SIZE_OPTION, 0) {
 		handler.cachedMessages = handler.cachedMessages[1:]
 	}
+	handler.cacheMutex.Unlock()
 	// beyond the cache, kept in the database (see message_store.go)
 	handler.store_message(message, id, chat, sender, source, timestamp)
 }
