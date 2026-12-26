@@ -848,6 +848,25 @@ static void try_log(media_item *item) {
 }
 
 /*
+ * Whether libpurple writes nothing of this message: privacy turns its sender away, which counts in
+ * a conversation of two only, and not for what the user sent, or the sender is ignored in the group.
+ */
+static gboolean turned_away(gowhatsapp_message_t *gwamsg) {
+    if (gwamsg->isGroup) {
+        PurpleConversation *conv = find_conversation(gwamsg->account, gwamsg->remoteJid, TRUE);
+        return conv != NULL && purple_conv_chat_is_user_ignored(purple_conversation_get_chat_data(conv), gwamsg->senderJid);
+    }
+    if (purple_strequal(purple_account_get_username(gwamsg->account), gwamsg->senderJid)) {
+        return FALSE;
+    }
+    if (purple_account_get_bool(gwamsg->account, GOWHATSAPP_UPDATE_BUDDY_ON_MESSAGE_OPTION, TRUE)) {
+        // before asking, as for a text: privacy may turn away whoever is not on the buddy list
+        gowhatsapp_ensure_buddy_in_blist(gwamsg->account, gwamsg->remoteJid, gwamsg->name);
+    }
+    return !purple_privacy_check(gwamsg->account, gwamsg->remoteJid);
+}
+
+/*
  * Shows a message with a medium, at once: its picture as a stand-in, its links, its caption.
  */
 void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
@@ -856,9 +875,9 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     gwamsg->download_handle = 0;
 
     PurpleAccount *account = gwamsg->account;
-    if (!purple_privacy_check(account, gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid)) {
-        // libpurple would write nothing of a sender it turns away: no stand-in to fill, nothing fetched or logged
-        purple_debug_info(GOWHATSAPP_NAME, "Medium of message %s from %s not shown: the sender is blocked.\n", gwamsg->messageId, gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid);
+    if (turned_away(gwamsg)) {
+        // no stand-in to fill, nothing fetched or logged
+        purple_debug_info(GOWHATSAPP_NAME, "Medium of message %s from %s not shown: the sender is blocked or ignored.\n", gwamsg->messageId, gwamsg->senderJid);
         g_free(gwamsg->blob);
         gwamsg->blob = NULL;
         return;
@@ -949,8 +968,7 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     // could not be held so, logged as it was shown, with its stand-in: its conversation is opened
     // first, as writing the message would.
     PurpleConversation *logged = find_conversation(account, gwamsg->remoteJid, gwamsg->isGroup);
-    // not for a sender purple's privacy turns away, whose message opens nothing
-    if (logged == NULL && (item->waits_picture || item->shown) && purple_privacy_check(account, gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid)) {
+    if (logged == NULL && (item->waits_picture || item->shown)) {
         if (gwamsg->isGroup) {
             gowhatsapp_enter_group_chat(purple_account_get_connection(account), gwamsg->remoteJid, NULL);
         } else {
