@@ -17,23 +17,41 @@ import (
  * Deleting messages for everyone, as tdlib-purple has it: a message deleted is struck out where it
  * stands in Pidgin's conversation window, or taken out, as set for the account; the notice of the
  * deletion follows as before. A message of ours can be deleted from its menu, or with
- * ?delete ID (or a word of it in place of its ID).
+ * ?delete ID (or a word of it in place of its ID), and wiped from the logs or kept there as set
+ * for the chat, or as chosen: ?delete ID wipe, ?delete ID keep.
  */
 
 /*
  * Examines the text for a request to delete a message of ours. Syntax is
- * ?delete ID
- * Returns (isDeletion, ID or needle)
+ * ?delete ID [wipe|keep]
+ * Returns (isDeletion, ID or needle, the choice to wipe it or keep it after it, if made)
  */
 func parse_delete_command(text string) (bool, string) {
 	parts := strings.Fields(text)
 	if len(parts) >= 1 && parts[0] == "?delete" {
-		if len(parts) < 2 {
-			return true, ""
-		}
-		return true, parts[1]
+		return true, strings.Join(parts[1:], " ")
 	}
 	return false, ""
+}
+
+// Whether a message deleted is wiped from the logs: as set for its chat, unless chosen otherwise
+type wipe_choice int
+
+const (
+	wipe_as_set wipe_choice = iota
+	wipe_it
+	keep_it
+)
+
+// The ID or needle, and the choice made after it, if any
+func parse_wipe_choice(reference string) (string, wipe_choice) {
+	if needle, found := strings.CutSuffix(reference, " wipe"); found {
+		return needle, wipe_it
+	}
+	if needle, found := strings.CutSuffix(reference, " keep"); found {
+		return needle, keep_it
+	}
+	return reference, wipe_as_set
 }
 
 /*
@@ -44,8 +62,9 @@ func (handler *Handler) send_deletion(recipient types.JID, isGroup bool, referen
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to delete: "+reason)
 		return false
 	}
+	reference, choice := parse_wipe_choice(reference)
 	if reference == "" {
-		return fail("usage is ?delete ID")
+		return fail("usage is ?delete ID [wipe|keep]")
 	}
 	cached_message := handler.lookup_cached_message_by_id(reference)
 	if cached_message == nil || !cached_message.Source.IsFromMe || cached_message.Chat.ToNonAD() != recipient.ToNonAD() {
@@ -56,6 +75,7 @@ func (handler *Handler) send_deletion(recipient types.JID, isGroup bool, referen
 	}
 	// taken from the cache before the send, which another deletion coming meanwhile may rearrange
 	id := cached_message.ID
+	sent := cached_message.Timestamp
 	described := handler.describe_cached_message(id)
 	note := handler.versions_note(recipient, id)
 	_, err := handler.client.SendMessage(context.TODO(), recipient, handler.client.BuildRevoke(recipient, types.EmptyJID, id))
@@ -64,8 +84,10 @@ func (handler *Handler) send_deletion(recipient types.JID, isGroup bool, referen
 	}
 	handler.forget_edited(id)
 	// this device gets no echo of what it sends: told as a deletion received is
+	if handler.show_deletion(recipient, isGroup, true, id, sent, choice) {
+		described, note = "a message", ""
+	}
 	purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, time.Now(), escape_text("deleted "+described+".")+note, nil)
-	purple_show_deletion(handler.account, recipient.ToNonAD().String(), isGroup, id)
 	handler.forget_cached_message(id)
 	return true
 }
