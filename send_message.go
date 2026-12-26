@@ -162,10 +162,23 @@ func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_r
 func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pango_message string) bool {
 	body_text, image_ids, err := decompose_html(pango_message)
 	if err != nil {
+		if is_edit, _, _ := parse_edit_command(body_text); is_edit {
+			// a picture amid the text: the text told is all of it, not what comes before the picture
+			whole, _, _ := decompose_html(without_images(pango_message))
+			_, _, new_text := parse_edit_command(whole)
+			return handler.edit_refused(recipient, isGroup, "an edit cannot add a picture.", new_text)
+		}
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, err.Error())
 		return false
 	}
 	handler.log.Infof("After decomposing, message is „%s“ with %d images.", body_text, len(image_ids))
+	if is_edit, reference, new_text := parse_edit_command(body_text); is_edit {
+		if len(image_ids) > 0 {
+			handler.edit_refused(recipient, isGroup, "an edit cannot add a picture.", new_text)
+			return false
+		}
+		return handler.send_edit(recipient, isGroup, reference, new_text)
+	}
 	if len(image_ids) > 1 {
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "May only sent one image per message.")
 		return false
@@ -182,6 +195,7 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 			// injects the original message (with the image tag)
 			purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, send_response.Timestamp, pango_message, nil)
 		}
+		handler.note_echo(send_response.ID)
 		return true
 	}
 	is_vote, poll_reference, choices, err := parse_vote_command(pango_message)
@@ -218,7 +232,7 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 					ContextInfo: &waE2E.ContextInfo{
 						StanzaID:      &cached_message.ID,
 						Participant:   &participant,
-						QuotedMessage: &cached_message.Message,
+						QuotedMessage: proto.Clone(&cached_message.Message).(*waE2E.Message), // its own copy: an edit of the message quoted changes the cache's, not the quote sent
 					},
 				},
 			}
@@ -235,6 +249,10 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	} else {
 		// inject message back to self to indicate success
 		setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
+		if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_INTERNAL) {
+			// for purple's echo, written once the sending returns
+			handler.note_sent(send_response.ID)
+		}
 		if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) {
 			ownJid := handler.client.Store.ID.ToNonAD().String()
 			recipientJid := recipient.ToNonAD().String()
@@ -342,14 +360,28 @@ func (handler *Handler) send_link_message(recipient types.JID, isGroup bool, lin
 	}
 	data := b.Bytes()
 	filename := filepath.Base(resp.Request.URL.Path)
-	_, err = handler.send_file_bytes(recipient, isGroup, data, filename, handler.check_url_trust(link), link)
+	send_response, err := handler.send_file_bytes(recipient, isGroup, data, filename, handler.check_url_trust(link), link)
 	if err != nil {
 		handler.log.Infof("Error while sending file: %s", err)
 		return false
 	} else {
+		handler.note_echo(send_response.ID)
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, fmt.Sprintf("%s has been forwarded.", link)) // TODO: specify whether image, video, audio or document message has been chosen
 		return true
 	}
+}
+
+// The markup without the pictures in it
+func without_images(htmldata string) string {
+	var rest strings.Builder
+	tokenizer := html.NewTokenizer(strings.NewReader(htmldata))
+	for tokenizer.Next() != html.ErrorToken {
+		raw := string(tokenizer.Raw()) // before Token(), which goes on from there
+		if token := tokenizer.Token(); !strings.EqualFold(token.Data, "img") || token.Type == html.TextToken {
+			rest.WriteString(raw)
+		}
+	}
+	return rest.String()
 }
 
 func decompose_html(htmldata string) (string, []int, error) {
