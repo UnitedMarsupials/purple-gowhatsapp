@@ -33,6 +33,7 @@ import (
 	"net/url"
 	"runtime/cgo"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -629,6 +630,38 @@ func purple_error(account *PurpleAccount, message string, fatal bool) {
 		subtype: C.char(fatality),
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+// The messages edited since the plug-in started, by account and ID; kept apart from the cache, which may keep none
+var edited_messages sync.Map
+
+func edited_key(account *PurpleAccount, id types.MessageID) string {
+	return fmt.Sprintf("%p\t%s", account, id)
+}
+
+func (handler *Handler) forget_edited(id types.MessageID) {
+	edited_messages.Delete(edited_key(handler.account, id))
+}
+
+/*
+ * The note an edited message's deletion notice ends with, leading to its versions, as HTML: in
+ * Pidgin only, which opens them; "" for a message not known to be edited. Asked before a deletion
+ * is sent, which may fail and be tried again: the mark is forgotten once it is deleted.
+ */
+func (handler *Handler) versions_note(chat types.JID, id types.MessageID) string {
+	if _, edited := edited_messages.Load(edited_key(handler.account, id)); !edited || C.gowhatsapp_account_exists(handler.account) != 1 {
+		return ""
+	}
+	c_chat := C.CString(chat.ToNonAD().String())
+	defer C.free(unsafe.Pointer(c_chat))
+	c_id := C.CString(id)
+	defer C.free(unsafe.Pointer(c_id))
+	note := C.gowhatsapp_versions_note(handler.account, c_chat, c_id)
+	if note == nil {
+		return ""
+	}
+	defer C.g_free(C.gpointer(note))
+	return C.GoString(note)
 }
 
 /*
