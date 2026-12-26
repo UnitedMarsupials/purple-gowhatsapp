@@ -119,6 +119,10 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
             }
             break;
         case gowhatsapp_message_type_system:
+            if (gwamsg->subtype == 1 && purple_find_conversation_with_account(PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, gwamsg->account) == NULL) {
+                // a notice only for a conversation open
+                break;
+            }
             gowhatsapp_display_text_message(gwamsg->account, gwamsg->senderJid, gwamsg->remoteJid, gwamsg->text, gwamsg->timestamp, gwamsg->isGroup, gwamsg->isOutgoing, gwamsg->name, PURPLE_MESSAGE_SYSTEM, gwamsg->messageId);
             break;
         case gowhatsapp_message_type_typing:

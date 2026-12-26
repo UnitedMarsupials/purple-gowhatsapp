@@ -444,6 +444,21 @@ func purple_display_system_message(account *PurpleAccount, remoteJid string, isG
 }
 
 /*
+ * A notice in the conversation with a contact, only if it is open: a notice that is not worth
+ * opening one for.
+ */
+func purple_display_notice_if_open(account *PurpleAccount, remoteJid string, text string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_system),
+		remoteJid: C.CString(remoteJid),
+		text:      C.CString(text),
+		subtype:   C.char(1),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
  * This will update a contact's name.
  * May add them to the local buddy list.
  * Does work for individuals, not for groups.
