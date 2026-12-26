@@ -99,7 +99,7 @@ struct gowhatsapp_message {
     time_t original_timestamp; /// of an edit: when the message edited was sent (0 if not known)
     char **participants; /// list of participants (for group chats)
     char msgtype; /// message type – see above
-    char subtype; /// loglevel, error severity, attachment type or online-state
+    char subtype; /// loglevel, error severity, attachment type, online-state, or a system message only for an open conversation (1)
     char isGroup; /// this is a group chat message
     char isOutgoing; /// this is an outgoing message (echo sent from this instance, indicating success on sending – this is *not* ifFromMe)
     // everything related to attachments:
