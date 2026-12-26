@@ -26,5 +26,8 @@ void gowhatsapp_pidgin_log_only(gboolean log_only);
 // Writes the message's new text over its earlier version, the changes marked; FALSE if the conversation does not show it
 gboolean gowhatsapp_pidgin_write_edit(PurpleConversation *conv, const char *id, const char *html);
 
+// Writes the line of a message's reactions under it anew; see show_reactions in reactions.go for the text
+void gowhatsapp_pidgin_show_reactions(PurpleConversation *conv, const char *id, const char *text);
+
 // The ID of the message being edited in the conversation's input field, if any, ending the edit
 char *gowhatsapp_pidgin_take_edit(PurpleConversation *conv);

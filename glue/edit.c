@@ -36,6 +36,17 @@ static char *sent_at(time_t timestamp) {
 }
 
 /*
+ * The line of a message's reactions, under it in Pidgin's window: in a conversation open already
+ * only, as reactions open none. Elsewhere, the reactions are told as messages only.
+ */
+void gowhatsapp_show_reactions(gowhatsapp_message_t *gwamsg) {
+    PurpleConversation *conv = purple_find_conversation_with_account(gwamsg->isGroup ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, gwamsg->account);
+    if (conv != NULL) {
+        gowhatsapp_pidgin_show_reactions(conv, gwamsg->messageId, gwamsg->text);
+    }
+}
+
+/*
  * A message was edited. Pidgin's window writes the new text over the earlier one, its changes
  * marked, and a line after it in the conversation says it was edited; the log has that line with
  * the new text, after the message as it was. Elsewhere, the line with the new text is all.
