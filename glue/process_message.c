@@ -150,6 +150,7 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
             }
             break;
         case gowhatsapp_message_type_deletion:
+            gowhatsapp_hide_poll(gwamsg);
             gowhatsapp_show_deletion(gwamsg);
             break;
         case gowhatsapp_message_type_forward_file:
@@ -171,6 +172,9 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
             }
             break;
         }
+        case gowhatsapp_message_type_poll:
+            gowhatsapp_show_poll(gwamsg);
+            break;
         case gowhatsapp_message_type_edit:
             if (!gowhatsapp_message_is_old(gwamsg)) {
                 gowhatsapp_show_edit(gwamsg);

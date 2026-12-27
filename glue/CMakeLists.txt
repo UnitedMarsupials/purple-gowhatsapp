@@ -35,6 +35,7 @@ add_library(${TARGET_NAME} SHARED
     "invitee_chooser.c"
     "invitee_chooser.h"
     "pidgin_edit.c"
+    "pidgin_poll.c"
     "pidgin_edit.h"
     "info.c"
     "log_time.c"
