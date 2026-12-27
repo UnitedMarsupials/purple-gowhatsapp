@@ -189,7 +189,8 @@ of that account, or `?delete <a word of it>` from its client).
 
 ### D2. Deleting a message of ours
 
-Send the test group a message from Pidgin, right-click it, and pick "Delete Message...".
+With the account's "Number of messages to cache" above zero (say 100), send the test group a
+message from Pidgin, right-click it, and pick "Delete Message...".
 
 * A dialog asks first; "Cancel" leaves it as it was.
 * "Delete" takes it off every member's device; in Pidgin it is struck out (or taken out), and a
@@ -267,6 +268,7 @@ start Pidgin again; the same to put it back.
   messages, as one shown does; looking at the tab clears that.
 * With logging turned off for the conversation (its menu Options), a message received, and logging
   turned on again, going back and sending take nothing off: that message, in no log, stays.
-* A message read back is reacted to, edited and deleted from its menu as any other.
+* A message read back and still in the cache is reacted to, edited and deleted from its menu as any
+  other.
 
 Put the scrollback back afterwards, with Pidgin not running.

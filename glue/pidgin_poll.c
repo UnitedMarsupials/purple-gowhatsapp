@@ -69,9 +69,8 @@ typedef struct {
     char *id;
     char *key; // in shown_polls
     GPtrArray *checks; // a check box's for each answer, for a vote for several
-    GArray *numbers; // of int: their answers', 1 for the first
+    GArray *numbers; // of int: their answers', 1 for the first, which find them again when drawn anew
     GArray *chosen; // of gboolean: whether each is in our vote
-    GPtrArray *names; // the answers' texts, which find them again when drawn anew
     gboolean voted;
     GtkWidget *vote;
 } poll_widgets;
@@ -157,18 +156,17 @@ static void free_poll_widgets(gpointer data) {
     g_ptr_array_free(poll->checks, TRUE);
     g_array_free(poll->numbers, TRUE);
     g_array_free(poll->chosen, TRUE);
-    g_ptr_array_free(poll->names, TRUE);
     g_free(poll);
 }
 
-// what was ticked and not yet voted in the poll as shown, by answer, "1" or "0"
+// what was ticked (2) or unticked (1) and not yet voted in the poll as shown, by the answers' numbers: two may read alike
 static GHashTable *pending_ticks(const char *key) {
-    GHashTable *pending = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    GHashTable *pending = g_hash_table_new(g_direct_hash, g_direct_equal);
     poll_widgets *old = shown_polls != NULL ? g_hash_table_lookup(shown_polls, key) : NULL;
     for (guint i = 0; old != NULL && i < old->checks->len; i++) {
         gboolean ticked = is_ticked(old, i);
         if (ticked != g_array_index(old->chosen, gboolean, i)) {
-            g_hash_table_insert(pending, g_strdup(g_ptr_array_index(old->names, i)), GINT_TO_POINTER(ticked ? 2 : 1));
+            g_hash_table_insert(pending, GINT_TO_POINTER(g_array_index(old->numbers, int, i)), GINT_TO_POINTER(ticked ? 2 : 1));
         }
     }
     return pending;
@@ -208,7 +206,6 @@ void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const
     poll->checks = g_ptr_array_new();
     poll->numbers = g_array_new(FALSE, FALSE, sizeof(int));
     poll->chosen = g_array_new(FALSE, FALSE, sizeof(gboolean));
-    poll->names = g_ptr_array_new_with_free_func(g_free);
     poll->voted = purple_strequal(head[1], "1");
     g_object_set_data_full((GObject *)box, "gowhatsapp-poll", poll, free_poll_widgets);
 
@@ -227,7 +224,6 @@ void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const
                 g_ptr_array_add(poll->checks, choice);
                 g_array_append_val(poll->numbers, number);
                 g_array_append_val(poll->chosen, chosen);
-                g_ptr_array_add(poll->names, g_strdup(name));
                 g_signal_connect(choice, "toggled", G_CALLBACK(check_toggled), poll);
             } else {
                 // the first of the group, hidden, holds the choice while none is made
@@ -274,7 +270,7 @@ void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const
 
     // ticked as the user left it, whatever the vote is now
     for (guint i = 0; i < poll->checks->len; i++) {
-        int was = GPOINTER_TO_INT(g_hash_table_lookup(pending, g_ptr_array_index(poll->names, i)));
+        int was = GPOINTER_TO_INT(g_hash_table_lookup(pending, GINT_TO_POINTER(g_array_index(poll->numbers, int, i))));
         if (was) {
             p_gtk_toggle_button_set_active(g_ptr_array_index(poll->checks, i), was == 2);
         }

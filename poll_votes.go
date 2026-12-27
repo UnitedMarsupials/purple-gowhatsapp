@@ -201,14 +201,11 @@ func (handler *Handler) note_vote(chat types.JID, isGroup bool, voter types.JID,
  * text, all tab-separated. Empty if the poll is not known.
  */
 func (handler *Handler) poll_text(poll_id types.MessageID) string {
-	cached := handler.lookup_cached_message_by_id(poll_id)
+	cached := handler.poll_by_id(poll_id)
 	if cached == nil {
 		return ""
 	}
 	pcm := GetAnyPollCreationMessage(&cached.Message)
-	if pcm == nil {
-		return ""
-	}
 	votes, ours, voters := handler.vote_store().count(poll_id, handler.is_own)
 	multiple := "0"
 	if pcm.GetSelectableOptionsCount() != 1 {
@@ -280,6 +277,18 @@ func purple_show_poll(account *PurpleAccount, remoteJid string, isGroup bool, id
 }
 
 /*
+ * The poll with that very ID, or nil. The one drawn is voted in, or none: unlike a reference typed
+ * with ?vote, its ID is never looked for in other polls' questions.
+ */
+func (handler *Handler) poll_by_id(id types.MessageID) *CachedMessage {
+	cached := handler.lookup_cached_message_by_id(id)
+	if cached == nil || GetAnyPollCreationMessage(&cached.Message) == nil {
+		return nil
+	}
+	return cached
+}
+
+/*
  * A vote given in a poll drawn in Pidgin's window: for those answers, by their numbers (1 for
  * the first), or none, taking ours back. Sent in the background.
  */
@@ -300,5 +309,7 @@ func gowhatsapp_go_poll_vote(account *PurpleAccount, who *C.char, isGroup C.int,
 		}
 	}
 	id := C.GoString(poll_id)
-	go handler.send_poll_vote(recipient, isGroup != 0, id, numbers)
+	go func() {
+		handler.send_poll_vote(recipient, isGroup != 0, handler.poll_by_id(id), numbers)
+	}()
 }

@@ -74,3 +74,22 @@ func TestVoteGiven(t *testing.T) {
 		t.Errorf("told: %v", at)
 	}
 }
+
+// A poll drawn is found by its ID alone, whatever another's question says
+func TestPollByID(t *testing.T) {
+	poll := func(question string) waE2E.Message {
+		return waE2E.Message{PollCreationMessage: &waE2E.PollCreationMessage{Name: proto.String(question)}}
+	}
+	handler := &Handler{cachedMessages: []CachedMessage{
+		{ID: "TEXT", Message: waE2E.Message{Conversation: proto.String("GONE")}},
+		{ID: "OTHER", Message: poll("Is GONE gone?")},
+	}}
+	if found := handler.poll_by_id("OTHER"); found == nil || found.ID != "OTHER" {
+		t.Error("the poll is not found")
+	}
+	for _, id := range []string{"GONE", "TEXT"} {
+		if found := handler.poll_by_id(id); found != nil {
+			t.Errorf("%s: found %s", id, found.ID)
+		}
+	}
+}
