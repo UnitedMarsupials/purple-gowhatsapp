@@ -343,8 +343,9 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 		handler.handle_attachment(message, info.ID, info.MessageSource, info.Timestamp)
 	}
 	if unhandled := describe_unhandled(message); unhandled != "" {
-		handler.log.Warnf("Message %s has parts not handled: %s", info.ID, unhandled)
-		purple_display_system_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, escape_text(unhandled))
+		// what they say is the sender's, and not for the debug log
+		handler.log.Warnf("Message %s has parts not handled.", info.ID)
+		purple_display_text_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, false, info.MessageSource.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, escape_text(unhandled), &info.ID)
 	}
 	// evt.Info still holds the chat and sender as received, before the conversions above
 	handler.add_to_cache(message, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)

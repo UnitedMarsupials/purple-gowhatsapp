@@ -53,13 +53,22 @@ func drop_long_bytes(m protoreflect.Message) {
 	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
 		switch {
 		case fd.IsMap():
-		case fd.IsList():
-			if fd.Message() != nil {
-				l := v.List()
-				for i := 0; i < l.Len(); i++ {
-					drop_long_bytes(l.Get(i).Message())
+		case fd.IsList() && fd.Message() != nil:
+			l := v.List()
+			for i := 0; i < l.Len(); i++ {
+				drop_long_bytes(l.Get(i).Message())
+			}
+		case fd.IsList() && fd.Kind() == protoreflect.BytesKind:
+			l := m.Mutable(fd).List()
+			kept := 0
+			for i := 0; i < l.Len(); i++ {
+				if len(l.Get(i).Bytes()) <= unhandled_bytes_limit {
+					l.Set(kept, l.Get(i))
+					kept++
 				}
 			}
+			l.Truncate(kept)
+		case fd.IsList():
 		case fd.Message() != nil:
 			drop_long_bytes(v.Message())
 		case fd.Kind() == protoreflect.BytesKind:
