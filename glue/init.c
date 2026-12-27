@@ -22,6 +22,7 @@
   */
 
 #include "invite.h"
+#include "pidgin_poll_window.h"
 #include "gowhatsapp.h"
 #include "pidgin_edit.h"
 #include "pidgin_paste.h"
@@ -144,6 +145,8 @@ static gboolean
 libpurple2_plugin_unload(PurplePlugin *plugin)
 {
     purple_signals_disconnect_by_handle(plugin);
+    // the poll windows still open would call into the plug-in unloaded
+    gowhatsapp_pidgin_poll_window_unload();
     gowhatsapp_media_uninit();
     gowhatsapp_forward_uninit();
     gowhatsapp_pidgin_edit_uninit();
