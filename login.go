@@ -173,6 +173,7 @@ func login(account *PurpleAccount, purple_user_dir string, username string, cred
 	handler.load_reactions(db, filepath.Join(purple_user_dir, username+"-reactions.json"))
 	// the cache an earlier version kept in a file goes into the database (see message_store.go)
 	handler.open_message_store(db, filepath.Join(purple_user_dir, username+".json"))
+	handler.load_poll_votes(db)
 	handler.client.AddEventHandler(handler.eventHandler)
 
 	if proxy_address != "" {

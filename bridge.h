@@ -31,6 +31,7 @@
     MESSAGE_TYPE(media_verdict) \
     MESSAGE_TYPE(edit) \
     MESSAGE_TYPE(reactions) \
+    MESSAGE_TYPE(poll) \
     MESSAGE_TYPE(deletion) \
     MESSAGE_TYPE(history_log) \
     MESSAGE_TYPE(chat_action) \

@@ -97,6 +97,7 @@ set(GO_SRCS
   ${CMAKE_SOURCE_DIR}/message_cache.go
   ${CMAKE_SOURCE_DIR}/edit_message.go
   ${CMAKE_SOURCE_DIR}/reactions.go
+  ${CMAKE_SOURCE_DIR}/poll_votes.go
   ${CMAKE_SOURCE_DIR}/delete_message.go
   ${CMAKE_SOURCE_DIR}/expire_message.go
   ${CMAKE_SOURCE_DIR}/reply_message.go
