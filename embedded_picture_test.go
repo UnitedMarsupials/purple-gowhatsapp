@@ -9,14 +9,19 @@ import (
 
 func TestPreviewTarget(t *testing.T) {
 	for address, want := range map[string]string{
-		"https://example.com/a": "https://example.com/a",
-		"HTTP://example.com":    "HTTP://example.com",
-		"www.example.com":       "https://www.example.com",
-		"example.com:8080/a":    "https://example.com:8080/a",
-		"file:///etc/passwd":    "",
-		"smb://host/share":      "",
-		"javascript:alert(1)":   "https://javascript:alert(1)",
-		"":                      "",
+		"https://example.com/a":             "https://example.com/a",
+		"HTTP://example.com":                "HTTP://example.com",
+		"www.example.com":                   "https://www.example.com",
+		"example.com:8080/a":                "https://example.com:8080/a",
+		"file:///etc/passwd":                "",
+		"smb://host/share":                  "",
+		"javascript:alert(1)":               "https://javascript:alert(1)",
+		"":                                  "",
+		"https://example.com/\u202etxt.exe": "",
+		"https://example.com/ a":            "",
+		"https://example.com\n":             "",
+		"https://example.com/\xff":          "",
+		"https://приклад.укр/мапа":          "https://приклад.укр/мапа",
 	} {
 		if got := preview_target(address); got != want {
 			t.Errorf("%q: got %q, want %q", address, got, want)
@@ -39,5 +44,18 @@ func TestFindEmbeddedPicture(t *testing.T) {
 	invite := &waE2E.GroupInviteMessage{JPEGThumbnail: []byte{3}}
 	if picture := find_embedded_picture(&waE2E.Message{GroupInviteMessage: invite}); picture == nil || picture.target != "" {
 		t.Errorf("an invitation: %v", picture)
+	}
+}
+
+// A picture carried by a message takes no other forms: one said to be of it is shown on its own
+func TestFilelessTakesNoVariants(t *testing.T) {
+	store := &media_store{}
+	store.put("chat", "PREVIEW", &media_entry{sender: "one", fileless: true})
+	store.put("chat", "PHOTO", &media_entry{sender: "one"})
+	if store.add_variant("chat", "PREVIEW", "one", media_variant{key: "a"}) {
+		t.Error("taken by a preview")
+	}
+	if !store.add_variant("chat", "PHOTO", "one", media_variant{key: "a"}) {
+		t.Error("not taken by a photo")
 	}
 }

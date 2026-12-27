@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -24,7 +26,9 @@ type embedded_picture struct {
 	thumbnail []byte       // in the message, small
 	cover     *media_cover // a bigger one to download, nil if there is none
 	media_key []byte       // the cover's
-	target    string       // what clicking it opens, if anything
+	width     uint32       // the cover's, as the message says, 0 if it does not
+	height    uint32
+	target    string // what clicking it opens, if anything
 }
 
 // the picture a message carries that is not a medium of its own; nil if it has none
@@ -40,6 +44,7 @@ func find_embedded_picture(message *waE2E.Message) *embedded_picture {
 		if m.GetThumbnailDirectPath() != "" {
 			picture.cover = &media_cover{m.GetThumbnailDirectPath(), m.GetThumbnailSHA256(), m.GetThumbnailEncSHA256(), whatsmeow.MediaLinkThumbnail, "thumbnail-link"}
 			picture.media_key = m.GetMediaKey()
+			picture.width, picture.height = m.GetThumbnailWidth(), m.GetThumbnailHeight()
 		}
 		return picture
 	}
@@ -60,8 +65,14 @@ func find_embedded_picture(message *waE2E.Message) *embedded_picture {
 	return nil
 }
 
-// the address of a link's preview, which its sender chose: only one of the web is opened
+/*
+ * The address of a link's preview, which its sender chose: only one of the web is opened, and it is
+ * shown before that, so none with characters that are not seen, or that turn the text around.
+ */
 func preview_target(address string) string {
+	if strings.ContainsFunc(address, func(r rune) bool { return unicode.IsSpace(r) || unicode.In(r, unicode.C) }) || !utf8.ValidString(address) {
+		return ""
+	}
 	lower := strings.ToLower(address)
 	switch {
 	case strings.HasPrefix(lower, "https://"), strings.HasPrefix(lower, "http://"):
@@ -94,16 +105,24 @@ func (handler *Handler) handle_embedded_picture(message *waE2E.Message, id strin
 	if err != nil && len(picture.thumbnail) > 0 {
 		handler.log.Warnf("Picture of message %s not shown: %v", id, err)
 	}
-	if pixels == nil {
+	if pixels == nil && picture.cover == nil {
 		return
+	}
+	if pixels != nil {
+		// in its own size, until the cover comes
+		picture.width, picture.height = uint32(width), uint32(height)
 	}
 	chat := source.Chat.ToNonAD().String()
 	sender := source.Sender.ToNonAD().String()
-	handler.media.put(chat, id, &media_entry{
-		sender:    sender,
-		media_key: picture.media_key,
-		cover:     picture.cover,
-	})
+	if picture.cover != nil {
+		// nothing else of it is asked for later
+		handler.media.put(chat, id, &media_entry{
+			sender:    sender,
+			media_key: picture.media_key,
+			cover:     picture.cover,
+			fileless:  true,
+		})
+	}
 	purple_handle_attachment(handler.account, chat, source.IsGroup, sender, "", id, timestamp, C.gowhatsapp_attachment_type_preview,
-		picture.target, "", "", "", 0, nil, uint32(width), uint32(height), pixels, width, height, picture.cover != nil, nil, "")
+		picture.target, "", "", "", 0, nil, picture.width, picture.height, pixels, width, height, picture.cover != nil, nil, "")
 }

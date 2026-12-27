@@ -58,8 +58,8 @@ gboolean gowhatsapp_pidgin_load_picture(PurpleConversation *conv, const char *pa
 // Writes a picture decoded here, and its animation if any, over the one shown with the image store's id; FALSE if there is none such
 gboolean gowhatsapp_pidgin_show_picture(PurpleConversation *conv, int image_id, struct _GdkPixbuf *still, struct _GdkPixbufAnimation *animation, const char *name);
 
-// What is asked of the picture shown with the image store's id calls back with data, a string naming the picture, which goes with it, or is destroyed at once if there is none
-gboolean gowhatsapp_pidgin_picture_actions(PurpleConversation *conv, int image_id, const char *tooltip, gowhatsapp_picture_cb act, gpointer data, GDestroyNotify destroy);
+// What is asked of the picture shown with the image store's id calls back with data, a string naming the picture, which goes with it, or is destroyed at once if there is none; one with no file of its own has only one item in its menu, called what it opens (opens, static), else NULL for the file's
+gboolean gowhatsapp_pidgin_picture_actions(PurpleConversation *conv, int image_id, const char *tooltip, const char *opens, gowhatsapp_picture_cb act, gpointer data, GDestroyNotify destroy);
 
 // A medium's file, as asked for: saved where the user picks, put on the clipboard, or given to the drag under way (NULL if it cannot be had)
 void gowhatsapp_pidgin_save_file(const char *path, const char *name);

@@ -129,6 +129,7 @@ type media_entry struct {
 	cover      *media_cover // nil if there is none to download
 	variants   []media_variant
 	local_path string // where the medium is saved, as the front-end says
+	fileless   bool   // a picture the message carries of what it tells of (see embedded_picture.go): takes no other forms
 }
 
 // so many media are remembered for each account before the oldest are forgotten
@@ -195,12 +196,12 @@ func (store *media_store) variant(chat string, id string, key string) (media_var
 	return media_variant{}, "", false
 }
 
-// add_variant adds a form the message's medium came in later; false if the message is not known, or not the sender's
+// add_variant adds a form the message's medium came in later; false if the message is not known, not the sender's, or has no file
 func (store *media_store) add_variant(chat string, id string, sender string, variant media_variant) bool {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	entry := store.entries[media_entry_key(chat, id)]
-	if entry == nil || entry.sender != sender {
+	if entry == nil || entry.sender != sender || entry.fileless {
 		return false
 	}
 	for i := range entry.variants {

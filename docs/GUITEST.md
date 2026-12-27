@@ -289,3 +289,12 @@ a file-naming template set, have the same photo sent twice, to two chats.
 
 Since: other front-ends downloaded every file anew, and pictures only shown went to a temporary
 file, removed at once.
+
+### P17. Pictures of links and places
+
+Have the test group sent, from a phone, a link the phone shows a preview of, and a location.
+
+* Under each its picture, the link's turned sharper once its bigger one is downloaded. Over it, the
+  pointer says what a click opens: the address, or the place in a map.
+* A click opens that, once, a double click too. The picture's menu has, after Pidgin's own items,
+  "Open Link" or "Open Map" only, nothing of a file; it is not dragged out as one.

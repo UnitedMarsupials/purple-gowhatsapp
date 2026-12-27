@@ -408,6 +408,21 @@ static const char *picture_tooltip(media_item *item) {
     return "Click to download the picture";
 }
 
+#define GEO_TARGET "file://geo:" // as geo_target in embedded_picture.go makes them
+#define TARGET_SHOWN_MAX 200 // characters
+
+// The address is the message's sender's choice: said before it is opened
+static char *preview_tooltip(const char *target) {
+    if (g_str_has_prefix(target, GEO_TARGET)) {
+        return g_strdup("Click to open the place in a map");
+    }
+    if (g_utf8_strlen(target, -1) <= TARGET_SHOWN_MAX) {
+        return g_strdup_printf("Click to open %s", target);
+    }
+    int start = g_utf8_offset_to_pointer(target, TARGET_SHOWN_MAX) - target;
+    return g_strdup_printf("Click to open %.*s\xe2\x80\xa6", start, target);
+}
+
 // a second click within this many microseconds, as of a double click, opens nothing more
 #define OPEN_AGAIN_AFTER (1000 * 1000)
 
@@ -418,11 +433,10 @@ static void picture_action(gpointer data, gowhatsapp_picture_action action) {
     const char *problem = NULL;
     char *reason = NULL;
     if (item != NULL && item->type == gowhatsapp_attachment_type_preview) {
-        // a picture of what the message tells of, no file: it opens what it shows, if anything
-        if (action == GOWHATSAPP_PICTURE_OPEN && item->target != NULL) {
+        // a picture of what the message tells of, no file: it opens what it shows
+        if (action == GOWHATSAPP_PICTURE_OPEN && item->target != NULL && g_get_monotonic_time() - item->opened >= OPEN_AGAIN_AFTER) {
+            item->opened = g_get_monotonic_time();
             purple_notify_uri(NULL, item->target);
-        } else if (action == GOWHATSAPP_PICTURE_DRAG) {
-            gowhatsapp_pidgin_drag_file(key, NULL, NULL);
         }
         return;
     }
@@ -583,7 +597,14 @@ static void attach_picture(media_item *item, PurpleConversation *conv) {
     if (item->still != NULL) {
         gowhatsapp_pidgin_show_picture(conv, item->standin_id, item->still, item->animation, item->name);
     }
-    gowhatsapp_pidgin_picture_actions(conv, item->standin_id, picture_tooltip(item), picture_action, item_key(item->account, item->chat, item->id), g_free);
+    if (item->type != gowhatsapp_attachment_type_preview) {
+        gowhatsapp_pidgin_picture_actions(conv, item->standin_id, picture_tooltip(item), NULL, picture_action, item_key(item->account, item->chat, item->id), g_free);
+    } else if (item->target != NULL) {
+        char *tooltip = preview_tooltip(item->target);
+        const char *opens = g_str_has_prefix(item->target, GEO_TARGET) ? "_Open Map" : "_Open Link";
+        gowhatsapp_pidgin_picture_actions(conv, item->standin_id, tooltip, opens, picture_action, item_key(item->account, item->chat, item->id), g_free);
+        g_free(tooltip);
+    }
 }
 
 // Writes the message again, as it is now; FALSE if it is not shown, as when its conversation was closed
@@ -867,6 +888,10 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     gwamsg->download_handle = 0;
 
     PurpleAccount *account = gwamsg->account;
+    if (gwamsg->subtype == gowhatsapp_attachment_type_preview && gwamsg->blob == NULL && !(gwamsg->hasCover && downloads_media(account, gwamsg->remoteJid, gwamsg->isGroup))) {
+        // its picture is all of it, and is neither here nor to come
+        return;
+    }
     media_item *item = g_new0(media_item, 1);
     item->account = account;
     item->chat = g_strdup(gwamsg->remoteJid);
@@ -928,10 +953,10 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
         set_shown(item, still, animation);
     }
     // the stand-in, of a picture to come or shown over it, or a video's cover, or a document's preview, such as its first page, if its sender's app made one
-    if (picture || item->type == gowhatsapp_attachment_type_video || ((item->type == gowhatsapp_attachment_type_document || item->type == gowhatsapp_attachment_type_preview) && gwamsg->blob != NULL)) {
+    if (picture || item->type == gowhatsapp_attachment_type_video || item->type == gowhatsapp_attachment_type_preview || (item->type == gowhatsapp_attachment_type_document && gwamsg->blob != NULL)) {
         GdkPixbuf *thumbnail = pixbuf_from_rgba(gwamsg->blob, gwamsg->blobsize, gwamsg->thumbnailWidth, gwamsg->thumbnailHeight);
         item->standin_id = make_standin(conv, thumbnail, gwamsg->width, gwamsg->height, picture,
-            picture || item->type == gowhatsapp_attachment_type_video, item->type == gowhatsapp_attachment_type_sticker);
+            picture || item->type == gowhatsapp_attachment_type_video || item->type == gowhatsapp_attachment_type_preview, item->type == gowhatsapp_attachment_type_sticker);
     }
     g_free(gwamsg->blob);
     gwamsg->blob = NULL;
