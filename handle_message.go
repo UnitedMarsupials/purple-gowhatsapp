@@ -128,6 +128,9 @@ func (handler *Handler) describe_cached_message(id string) string {
 			if cached_message.Message.DocumentMessage != nil {
 				message_type = "document"
 			}
+			if poll := GetAnyPollCreationMessage(&cached_message.Message); poll != nil {
+				message_type = fmt.Sprintf("poll „%s“", poll.GetName())
+			}
 			quote = fmt.Sprintf("%s from %s", message_type, cached_message.Timestamp.Format(time.RFC822))
 		}
 	}
@@ -272,11 +275,11 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 			selectable_options := pcm.GetSelectableOptionsCount()
 			switch selectable_options {
 			case 0:
-				text += "One may chose multiple answers."
+				text += "One may choose multiple answers."
 			case 1:
-				text += "One may chose one answer."
+				text += "One may choose one answer."
 			default:
-				text += fmt.Sprintf("One may chose up to %d answers.", selectable_options)
+				text += fmt.Sprintf("One may choose up to %d answers.", selectable_options)
 			}
 		}
 	}
