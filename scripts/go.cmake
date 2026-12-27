@@ -88,6 +88,7 @@ set(GO_SRCS
   ${CMAKE_SOURCE_DIR}/live_location.go
   ${CMAKE_SOURCE_DIR}/unhandled.go
   ${CMAKE_SOURCE_DIR}/handle_attachment.go
+  ${CMAKE_SOURCE_DIR}/embedded_picture.go
   ${CMAKE_SOURCE_DIR}/logger.go
   ${CMAKE_SOURCE_DIR}/account_removal.go
   ${CMAKE_SOURCE_DIR}/send_file.go

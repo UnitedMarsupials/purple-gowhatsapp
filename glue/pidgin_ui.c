@@ -585,6 +585,7 @@ typedef struct {
     gowhatsapp_picture_cb act;
     gpointer data;
     GDestroyNotify destroy;
+    const char *opens; // the one item of the menu, of a picture with no file of its own
     gboolean dragged; // since the button was pressed: no click then
 } picture_actions;
 
@@ -675,7 +676,12 @@ static gboolean menu_shown(GSignalInvocationHint *hint, guint count, const GValu
     };
     GtkWidget *separator = p_gtk_separator_menu_item_new();
     p_gtk_menu_shell_append((GtkMenuShell *)menu, separator);
-    for (size_t i = 0; i < G_N_ELEMENTS(items); i++) {
+    picture_actions *actions = g_object_get_data(G_OBJECT(box), ACTIONS_KEY);
+    gboolean fileless = actions != NULL && actions->opens != NULL;
+    if (fileless) {
+        items[0].label = actions->opens;
+    }
+    for (size_t i = 0; i < (fileless ? 1 : G_N_ELEMENTS(items)); i++) {
         GtkWidget *item = p_gtk_menu_item_new_with_mnemonic(items[i].label);
         // the box outlives the menu, which goes once it is closed
         g_signal_connect_object(G_OBJECT(item), "activate", items[i].activated, box, 0);
@@ -950,7 +956,7 @@ static GtkWidget *picture_box(PurpleConversation *conv, int image_id) {
     return image ? p_gtk_widget_get_parent((GtkWidget *)image->image) : NULL;
 }
 
-gboolean gowhatsapp_pidgin_picture_actions(PurpleConversation *conv, int image_id, const char *tooltip, gowhatsapp_picture_cb act_on, gpointer data, GDestroyNotify destroy) {
+gboolean gowhatsapp_pidgin_picture_actions(PurpleConversation *conv, int image_id, const char *tooltip, const char *opens, gowhatsapp_picture_cb act_on, gpointer data, GDestroyNotify destroy) {
     GtkWidget *box = picture_box(conv, image_id);
     if (box == NULL) {
         // the data goes with the picture, and there is none
@@ -963,11 +969,12 @@ gboolean gowhatsapp_pidgin_picture_actions(PurpleConversation *conv, int image_i
     actions->act = act_on;
     actions->data = data;
     actions->destroy = destroy;
+    actions->opens = opens;
     // goes with the picture, when the conversation is closed or cleared
     g_object_set_data_full(G_OBJECT(box), ACTIONS_KEY, actions, picture_actions_free);
     g_signal_connect(G_OBJECT(box), "button-press-event", G_CALLBACK(picture_pressed), NULL);
     g_signal_connect(G_OBJECT(box), "button-release-event", G_CALLBACK(picture_released), NULL);
-    if (actions_available) {
+    if (actions_available && opens == NULL) {
         p_gtk_drag_source_set(box, GDK_BUTTON1_MASK, NULL, 0, GDK_ACTION_COPY);
         GtkTargetList *forms = given_forms(FALSE);
         p_gtk_drag_source_set_target_list(box, forms);
@@ -1026,7 +1033,7 @@ void gowhatsapp_pidgin_copy_file(const char *path, const char *mimetype) {
 void gowhatsapp_pidgin_drag_file(const char *key, const char *path, const char *mimetype) {
 }
 
-gboolean gowhatsapp_pidgin_picture_actions(PurpleConversation *conv, int image_id, const char *tooltip, gowhatsapp_picture_cb act_on, gpointer data, GDestroyNotify destroy) {
+gboolean gowhatsapp_pidgin_picture_actions(PurpleConversation *conv, int image_id, const char *tooltip, const char *opens, gowhatsapp_picture_cb act_on, gpointer data, GDestroyNotify destroy) {
     if (destroy != NULL) {
         destroy(data);
     }
