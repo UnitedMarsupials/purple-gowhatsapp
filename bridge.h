@@ -63,6 +63,7 @@ enum gowhatsapp_chat_action {
     ATTACHMENT_TYPE(audio) \
     ATTACHMENT_TYPE(document) \
     ATTACHMENT_TYPE(sticker) \
+    ATTACHMENT_TYPE(preview) \
     ATTACHMENT_TYPE(max) \
 
 #define GENERATE_ATTACHMENT_ENUM(ENUM) gowhatsapp_attachment_type_##ENUM,
