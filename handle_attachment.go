@@ -194,6 +194,9 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 				note: name_note(extension, mimetype)}}
 		}
 	}
+	if data_type == C.gowhatsapp_attachment_type_none {
+		handler.handle_embedded_picture(message, id, source, timestamp)
+	}
 	if data_type != C.gowhatsapp_attachment_type_none {
 		if cover != nil {
 			handler.log.Infof("Medium of message %s has a cover to download.", id)
