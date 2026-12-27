@@ -370,7 +370,7 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 		// note: info.PushName always denotes the sender (not the chat)
 		purple_display_text_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, false, info.MessageSource.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, text+note, &info.ID)
 	}
-	handler.handle_attachment(message, info.ID, info.MessageSource, info.Timestamp)
+	handler.handle_attachment(message, info.ID, info.MessageSource, evt.Info.MessageSource, info.Timestamp)
 	if evt.IsViewOnce {
 		mark_view_once(message)
 	}

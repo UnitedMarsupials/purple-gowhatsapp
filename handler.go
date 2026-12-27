@@ -41,6 +41,7 @@ type Handler struct {
 	media            media_store  // media of received messages, until they are fetched
 	groupsClosed     bool         // closed: learns nothing more of its groups (under group_kinds_mutex)
 	user_dir         string       // purple's, where the plug-in keeps its files
+	media_retries    retry_store  // requests to the phone to upload a medium again
 }
 
 /*
@@ -119,6 +120,8 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 		// received when being added to a group directly
 		// NOTE: Spectrum users are not notified if they have been joined to a group. Their XMPP client always needs to join explicitly.
 		handler.handle_joined_group(evt)
+	case *events.MediaRetry:
+		handler.media_retried(evt)
 	case *events.Picture:
 		handler.request_profile_picture(evt.JID, "", evt.PictureID)
 		handler.handle_group_picture(evt)

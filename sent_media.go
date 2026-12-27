@@ -65,7 +65,8 @@ func init() {
 			downloaded_media.add(hash, length, path)
 		}
 		own := handler.client.Store.ID.ToNonAD()
-		handler.handle_attachment(message, id, types.MessageSource{Chat: recipient.ToNonAD(), Sender: own, IsFromMe: true, IsGroup: isGroup}, cached.Timestamp)
+		source := types.MessageSource{Chat: recipient.ToNonAD(), Sender: own, IsFromMe: true, IsGroup: isGroup}
+		handler.handle_attachment(message, id, source, source, cached.Timestamp)
 		return true
 	}
 	// a file sent by Send File (send-file-async) shown so too
