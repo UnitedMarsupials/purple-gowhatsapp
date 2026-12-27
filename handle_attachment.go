@@ -67,7 +67,8 @@ func sanitize_file_name(name string) string {
 }
 
 // based on https://github.com/FKLC/WhatsAppToDiscord/blob/master/WA2DC.go
-func (handler *Handler) handle_attachment(message *waE2E.Message, id string, source types.MessageSource, timestamp time.Time) {
+// received is the source as WhatsApp gave it, before the chat and sender were converted
+func (handler *Handler) handle_attachment(message *waE2E.Message, id string, source types.MessageSource, received types.MessageSource, timestamp time.Time) {
 	var (
 		caption                                    = ""
 		length       uint64                        = 0
@@ -218,6 +219,7 @@ func (handler *Handler) handle_attachment(message *waE2E.Message, id string, sou
 		chat := source.Chat.ToNonAD().String()
 		sender := source.Sender.ToNonAD().String()
 		handler.media.put(chat, id, &media_entry{
+			info:       types.MessageInfo{ID: id, MessageSource: received, Timestamp: timestamp},
 			sender:     sender,
 			media_key:  downloadable.GetMediaKey(),
 			media_type: whatsmeow.GetMediaType(downloadable),

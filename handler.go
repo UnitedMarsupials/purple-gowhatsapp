@@ -31,6 +31,7 @@ type Handler struct {
 	pictureRequests  chan ProfilePictureRequest
 	httpClient       *http.Client // for executing picture requests
 	media            media_store  // media of received messages, until they are fetched
+	media_retries    retry_store  // requests to the phone to upload a medium again
 }
 
 /*
@@ -99,6 +100,8 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 		handler.handle_presence(evt)
 	case *events.ChatPresence:
 		handler.handle_chat_presence(evt)
+	case *events.MediaRetry:
+		handler.media_retried(evt)
 	case *events.Picture:
 		handler.request_profile_picture(evt.JID, "", evt.PictureID)
 	case *events.HistorySync:
