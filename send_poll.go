@@ -9,6 +9,7 @@ import "C"
 import (
 	"context"
 	"fmt"
+	"strings"
 	"unsafe"
 
 	"go.mau.fi/whatsmeow/types"
@@ -19,7 +20,8 @@ import (
  * Sends a poll made in Pidgin's poll window (see pidgin_poll_window.c): its question and
  * answers, and whether several of them may be chosen.
  * Returns why it cannot be sent, which the window shows, keeping the draft; or NULL once
- * it is on its way. Sending it can still fail, which is then said in its conversation.
+ * it is on its way. Sending it can still fail, which is then said in its conversation, with
+ * the poll itself, as the window is gone by then.
  * The caller frees what is returned.
  */
 //export gowhatsapp_go_send_poll
@@ -45,12 +47,16 @@ func gowhatsapp_go_send_poll(account *PurpleAccount, who *C.char, question *C.ch
 	return nil
 }
 
+func unsent_poll_text(question string, answers []string, err error) string {
+	return escape_text(fmt.Sprintf("The poll could not be sent: %v\n%s\n- %s", err, question, strings.Join(answers, "\n- ")))
+}
+
 func (handler *Handler) send_poll(recipient types.JID, question string, answers []string, selectable int) {
 	isGroup := recipient.Server == types.GroupServer
 	content := handler.client.BuildPollCreation(question, answers, selectable)
 	response, err := handler.client.SendMessage(context.Background(), recipient, content)
 	if err != nil {
-		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, fmt.Sprintf("The poll could not be sent: %v", err))
+		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, unsent_poll_text(question, answers, err))
 		return
 	}
 	// this device gets no echo of what it sends: shown as one sent from another of our devices is, unless never
