@@ -8,7 +8,6 @@ import "C"
 import (
 	"fmt"
 	"net/http"
-	"sync"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
@@ -32,7 +31,7 @@ type Handler struct {
 	pictureRequests  chan ProfilePictureRequest
 	httpClient       *http.Client // for executing picture requests
 	media            media_store  // media of received messages, until they are fetched
-	media_retries    sync.Map     // the phone's answer awaited, by message ID, to a request to upload a medium again
+	media_retries    retry_store  // requests to the phone to upload a medium again
 }
 
 /*

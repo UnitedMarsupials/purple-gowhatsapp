@@ -123,7 +123,7 @@ func (handler *Handler) fetch_cover(chat string, id string) ([]byte, int, int, e
 }
 
 type media_entry struct {
-	info       types.MessageInfo // to ask the phone for the medium again
+	info       types.MessageInfo // to ask the phone for the medium again: its source as received
 	media_key  []byte
 	media_type whatsmeow.MediaType
 	sender     string // only the medium's own sender may give it in other forms
