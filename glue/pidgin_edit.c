@@ -15,6 +15,7 @@ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
 G_GNUC_END_IGNORE_DEPRECATIONS
 
 static void *(*p_pidgin_conversations_get_handle)(void);
+static PurpleConversation *(*p_pidgin_conv_window_get_active_conversation)(const PidginWindow *win);
 static GType (*p_gtk_text_view_get_type)(void);
 static GtkTextMark *(*p_gtk_text_buffer_get_mark)(GtkTextBuffer *buffer, const gchar *name);
 static GtkTextMark *(*p_gtk_text_buffer_create_mark)(GtkTextBuffer *buffer, const gchar *mark_name, const GtkTextIter *where, gboolean left_gravity);
@@ -154,13 +155,18 @@ void gowhatsapp_pidgin_echo_message(const char *id) {
  * written; TRUE writes nothing.
  */
 static gboolean history_hides(PurpleConversation *conv, PurpleMessageFlags flags);
-static void history_shown(PurpleConversation *conv);
+static void history_shown(PurpleConversation *conv, PurpleMessageFlags flags);
+static void show_unseen(PurpleConversation *conv, PurpleMessageFlags flags);
 
 static gboolean displaying_message(PurpleAccount *account, const char *who, char **message, PurpleConversation *conv, PurpleMessageFlags flags) {
     if (!is_ours(conv)) {
         return FALSE;
     }
-    if (writing_log_only || history_hides(conv, flags)) {
+    gboolean hidden = !writing_log_only && history_hides(conv, flags);
+    if (hidden) {
+        show_unseen(conv, flags);
+    }
+    if (writing_log_only || hidden) {
         // in the log by now; an echo hidden so is done with, as one shown is (see mark_displayed)
         if (echo_pending) {
             echo_pending = FALSE;
@@ -193,7 +199,7 @@ static void mark_displayed(PurpleConversation *conv);
 static void displayed_message(PurpleAccount *account, const char *who, char *message, PurpleConversation *conv, PurpleMessageFlags flags) {
     mark_displayed(conv);
     if (is_ours(conv)) {
-        history_shown(conv);
+        history_shown(conv, flags);
     }
 }
 
@@ -1184,7 +1190,8 @@ static GPtrArray *logged_lines(const char *content) {
         const char *time_start = *line != NULL ? strstr(*line, LOG_TIME_START) : NULL;
         const char *time_end = time_start != NULL ? strstr(time_start, LOG_TIME_END) : NULL;
         gboolean timed = time_start != NULL && time_start - *line <= 40 && time_end != NULL;
-        gboolean document_end = *line == NULL || g_str_has_prefix(*line, "</p>") || g_str_has_prefix(*line, "</body>") || g_str_has_prefix(*line, "</html>");
+        // or nothing after the last line's end, in a log still written to
+        gboolean document_end = *line == NULL || (**line == '\0' && line[1] == NULL) || g_str_has_prefix(*line, "</p>") || g_str_has_prefix(*line, "</body>") || g_str_has_prefix(*line, "</html>");
         if (entry != NULL && !timed && !document_end) {
             // the message's next line
             g_string_append_printf(entry, "<br>%s", *line);
@@ -1248,7 +1255,19 @@ static char *load_logged_images(const char *html, const char *directory, GArray 
         p = name_end + 1;
     }
     g_string_append(out, p);
-    return g_string_free(out, FALSE);
+    char *shown = g_string_free(out, FALSE);
+    // links in the message, as Pidgin makes them of one shown as it comes: logged as it came
+    char *body = strstr(shown, LOG_HEADER_END);
+    body = body != NULL ? body + strlen(LOG_HEADER_END) : strstr(shown, LOG_TIME_END);
+    if (body != NULL) {
+        char *linked = purple_markup_linkify(body);
+        *body = '\0';
+        char *joined = g_strconcat(shown, linked, NULL);
+        g_free(linked);
+        g_free(shown);
+        shown = joined;
+    }
+    return shown;
 }
 
 // Inserts HTML at the mark, of right gravity, which stays after it
@@ -1291,6 +1310,7 @@ typedef struct {
     gboolean stops_short;
     log_place end;          // the first line not shown, where it stops short
     guint idle;
+    gboolean unlogged;      // a message shown that came while not logged: the logs cannot give it back
 } history_state;
 
 typedef struct {
@@ -1543,6 +1563,16 @@ static gboolean is_poll(GtkTextBuffer *buffer, const char *id) {
 
 // The lines, newest first, written at the mark, oldest first, line breaks between
 static void write_lines(PurpleConversation *conv, GtkIMHtml *imhtml, history_state *state, GPtrArray *lines, gboolean newest_first_order, GtkTextMark *at, gboolean break_before_first, gboolean break_after_last) {
+    if (break_after_last && lines->len > 0) {
+        // written first: a sender's name right before another in the same color would be one with
+        // it, and the text that goes in between them would take the color too
+        GtkTextIter where;
+        insert_at(imhtml, at, "<br>");
+        p_gtk_text_buffer_get_iter_at_mark(imhtml->text_buffer, &where, at);
+        p_gtk_text_iter_backward_char(&where);
+        p_gtk_text_buffer_move_mark(imhtml->text_buffer, at, &where);
+        break_after_last = FALSE;
+    }
     GArray *image_ids = g_array_new(FALSE, FALSE, sizeof(int));
     GPtrArray *ids = g_ptr_array_new_with_free_func(g_free);
     for (guint n = 0; n < lines->len; n++) {
@@ -1651,6 +1681,13 @@ static void take_out(GtkIMHtml *imhtml, history_state *state, GtkTextIter *from,
         } else if (line != NULL) {
             delete_line_mark(state, line);
         } else {
+            const char *name = p_gtk_text_mark_get_name(mark);
+            if (g_str_has_prefix(name, MARK_START)) {
+                // read back, it is as logged first: the next edit is compared with that
+                char *key = g_strconcat(EDITED_KEY, name + strlen(MARK_START), NULL);
+                g_object_set_data(G_OBJECT(state->buffer), key, NULL);
+                g_free(key);
+            }
             p_gtk_text_buffer_delete_mark(state->buffer, mark);
         }
     }
@@ -1664,9 +1701,12 @@ static gint window_lines(void) {
 }
 
 // the window kept to, where what is taken out can be read back from the logs: none if not
-static gint trim_window(PurpleConversation *conv) {
-    gboolean replayable = purple_conversation_is_logging(conv) && purple_strequal(purple_prefs_get_string("/purple/logging/format"), "html");
-    return replayable ? window_lines() : 0;
+static gboolean is_replayable(PurpleConversation *conv) {
+    return purple_conversation_is_logging(conv) && purple_strequal(purple_prefs_get_string("/purple/logging/format"), "html");
+}
+
+static gint trim_window(history_state *state, PurpleConversation *conv) {
+    return is_replayable(conv) && !state->unlogged ? window_lines() : 0;
 }
 
 /*
@@ -1833,7 +1873,7 @@ static gboolean load_earlier(gpointer data) {
             }
         }
         g_slist_free(at_top);
-        trim_end(imhtml, state, trim_window(conv));
+        trim_end(imhtml, state, trim_window(state, conv));
         p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, kept, 0, TRUE, 0, 0);
         p_gtk_text_buffer_delete_mark(buffer, at);
         p_gtk_text_buffer_delete_mark(buffer, kept);
@@ -1865,7 +1905,7 @@ static void write_later(GtkIMHtml *imhtml, history_state *state, PurpleConversat
         p_gtk_text_buffer_get_end_iter(buffer, &end);
         state->live_mark = p_gtk_text_buffer_create_mark(buffer, NULL, &end, TRUE);
     }
-    trim_start(imhtml, state, trim_window(conv), FALSE);
+    trim_start(imhtml, state, trim_window(state, conv), FALSE);
     if (keep_view) {
         p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, seen, 0, TRUE, 0, 1.0);
     } else {
@@ -1886,6 +1926,14 @@ static gboolean load_later(gpointer data) {
         return FALSE;
     }
     state->idle = 0;
+    GtkAdjustment *adjustment = ((GtkTextView *)imhtml)->vadjustment;
+    if (adjustment != NULL && adjustment->value + adjustment->page_size < adjustment->upper) {
+        // scrolled away from the end meanwhile: the view stays there; at the top, the earlier lines asked for instead
+        if (adjustment->value <= adjustment->lower) {
+            state->idle = g_idle_add(load_earlier, conv);
+        }
+        return FALSE;
+    }
     if (state->stops_short) {
         write_later(imhtml, state, conv, LATER_LINES, TRUE);
     }
@@ -1896,7 +1944,8 @@ static gboolean load_later(gpointer data) {
  * While it stops short of the newest, a message is logged and not shown; one sent takes the
  * conversation to the newest, itself among them, as read from the log.
  */
-static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv);
+static GPtrArray *take_newest(PurpleConversation *conv);
+static void write_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv, GPtrArray *lines);
 
 // whether the newest log can be read back, the one a message just written is in
 static gboolean newest_log_readable(PurpleConversation *conv) {
@@ -1913,37 +1962,74 @@ static gboolean history_hides(PurpleConversation *conv, PurpleMessageFlags flags
     if (state == NULL || !state->stops_short) {
         return FALSE;
     }
-    if (!purple_conversation_is_logging(conv) || !purple_strequal(purple_prefs_get_string("/purple/logging/format"), "html") || !newest_log_readable(conv)) {
-        // not to be read back (the newest log not to be read, say): shown as it comes, the view kept
+    if ((flags & PURPLE_MESSAGE_NO_LOG) || !is_replayable(conv) || !newest_log_readable(conv)) {
+        // not to be read back (a notice not logged, or the newest log not to be read, say): shown as it comes, the view kept
         return FALSE;
     }
     // one sent from the phone leaves the tab where it is
     if ((flags & PURPLE_MESSAGE_SEND) && !(flags & PURPLE_MESSAGE_REMOTE_SEND)) {
-        gint window = window_lines();
-        if (window > 0) {
-            // the newest only, as when the conversation opened, not all those in between
+        if (trim_window(state, conv) > 0) {
+            // the newest only, as when the conversation opened, not all those in between: read
+            // before what is shown goes, which stays if they cannot be
+            GPtrArray *lines = take_newest(conv);
+            if (lines->len == 0) {
+                g_ptr_array_free(lines, TRUE);
+                return FALSE;
+            }
             GtkTextIter from, to;
             p_gtk_text_buffer_get_iter_at_offset(state->buffer, &from, 0);
             p_gtk_text_buffer_get_end_iter(state->buffer, &to);
             take_out(imhtml, state, &from, &to);
-            fill_newest(imhtml, state, conv);
+            write_newest(imhtml, state, conv, lines);
             p_gtk_text_buffer_get_end_iter(state->buffer, &to);
             GtkTextMark *end = p_gtk_text_buffer_create_mark(state->buffer, NULL, &to, FALSE);
             p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, end, 0, TRUE, 0, 1.0);
             p_gtk_text_buffer_delete_mark(state->buffer, end);
         } else {
             write_later(imhtml, state, conv, G_MAXUINT, FALSE);
+            if (state->stops_short) {
+                // a log not to be read on the way: the message is shown as it comes
+                return FALSE;
+            }
         }
     }
     return TRUE;
 }
 
+/*
+ * A message not shown marks its tab as unseen all the same, as Pidgin does after showing one: as
+ * its gtkconv_set_unseen() does it, which it does not export.
+ */
+static void show_unseen(PurpleConversation *conv, PurpleMessageFlags flags) {
+    PidginConversation *gtkconv = get_imhtml(conv) != NULL ? PIDGIN_CONVERSATION(conv) : NULL;
+    if (gtkconv == NULL || (flags & PURPLE_MESSAGE_SEND)) {
+        return;
+    }
+    gboolean focused = FALSE;
+    g_object_get(G_OBJECT(gtkconv->win->window), "has-toplevel-focus", &focused, NULL);
+    if (focused && p_pidgin_conv_window_get_active_conversation(gtkconv->win) == conv) {
+        return;
+    }
+    PidginUnseenState unseen = (flags & PURPLE_MESSAGE_NICK) ? PIDGIN_UNSEEN_NICK : (flags & (PURPLE_MESSAGE_SYSTEM | PURPLE_MESSAGE_ERROR)) ? PIDGIN_UNSEEN_EVENT : PIDGIN_UNSEEN_TEXT;
+    if (unseen >= PIDGIN_UNSEEN_TEXT) {
+        gtkconv->unseen_count++;
+    }
+    gtkconv->unseen_state = MAX(gtkconv->unseen_state, unseen);
+    purple_conversation_set_data(gtkconv->active_conv, "unseen-count", GINT_TO_POINTER(gtkconv->unseen_count));
+    purple_conversation_set_data(gtkconv->active_conv, "unseen-state", GINT_TO_POINTER(gtkconv->unseen_state));
+    purple_conversation_update(gtkconv->active_conv, PURPLE_CONV_UPDATE_UNSEEN);
+}
+
 // Caught up, the lines read back go as messages come, beyond the window
-static void history_shown(PurpleConversation *conv) {
+static void history_shown(PurpleConversation *conv, PurpleMessageFlags flags) {
     GtkIMHtml *imhtml;
     history_state *state = history_of(conv, &imhtml);
+    if (state != NULL && !(flags & PURPLE_MESSAGE_NO_LOG) && !is_replayable(conv)) {
+        // nothing shown is taken out from now on, also with logging turned on again
+        state->unlogged = TRUE;
+    }
     if (state != NULL && !state->stops_short) {
-        trim_start(imhtml, state, trim_window(conv), TRUE);
+        trim_start(imhtml, state, trim_window(state, conv), TRUE);
     }
 }
 
@@ -1996,8 +2082,8 @@ static void history_state_free(gpointer data) {
     g_free(state);
 }
 
-// The newest lines of the logs written at the end, what comes shown after them
-static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv) {
+// The newest lines of the logs, newest first; none if the newest log cannot be read
+static GPtrArray *take_newest(PurpleConversation *conv) {
     log_place after = {NULL, 0};
     GPtrArray *paths = list_logs(conv);
     if (paths->len > 0) {
@@ -2005,14 +2091,22 @@ static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversat
     }
     g_ptr_array_free(paths, TRUE);
     GPtrArray *lines = take_older(conv, &after, HISTORY_LINES);
+    g_free(after.path);
+    return lines;
+}
+
+// Those lines written at the end, what comes shown after them; frees them
+static void write_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv, GPtrArray *lines) {
     // what comes from now on: after the newest line read, as the log it is in may grow
     if (lines->len > 0) {
         const taken_line *newest = g_ptr_array_index(lines, 0);
         set_place(&state->live, newest->place.path, newest->place.line + 1);
     } else {
-        set_place(&state->live, after.path, after.line);
+        // nothing in it yet, or not to be read now: all that it will have
+        GPtrArray *paths = list_logs(conv);
+        set_place(&state->live, paths->len > 0 ? g_ptr_array_index(paths, paths->len - 1) : NULL, 0);
+        g_ptr_array_free(paths, TRUE);
     }
-    g_free(after.path);
     GtkTextIter end;
     p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
     GtkTextMark *at = p_gtk_text_buffer_create_mark(imhtml->text_buffer, NULL, &end, FALSE);
@@ -2025,6 +2119,10 @@ static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversat
         purple_debug_info(GOWHATSAPP_NAME, "Filled the conversation with %s with %u lines of its log.\n", purple_conversation_get_name(conv), lines->len);
     }
     g_ptr_array_free(lines, TRUE);
+}
+
+static void fill_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv) {
+    write_newest(imhtml, state, conv, take_newest(conv));
 }
 
 static void fill_history(PurpleConversation *conv) {
@@ -2080,6 +2178,7 @@ void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin) {
     }
     ui_available =
         LOOK_UP(self, pidgin_conversations_get_handle) &&
+        LOOK_UP(self, pidgin_conv_window_get_active_conversation) &&
         LOOK_UP(self, gtk_text_view_get_type) &&
         LOOK_UP(self, gtk_text_buffer_get_mark) &&
         LOOK_UP(self, gtk_text_buffer_create_mark) &&
