@@ -145,6 +145,11 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 			return
 		}
 	}
+	if llm := message.GetLiveLocationMessage(); llm != nil && message.LocationMessage == nil {
+		// Shown, and forwarded, as the position it was shared from.
+		message.LocationMessage = live_location(llm)
+		message.LiveLocationMessage = nil
+	}
 	text := ""
 	if info.MessageSource.Chat == types.StatusBroadcastJID {
 		if purple_get_bool(handler.account, C.GOWHATSAPP_IGNORE_STATUS_BROADCAST_OPTION, false) {
@@ -381,6 +386,11 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 	handler.handle_attachment(message, info.ID, info.MessageSource, evt.Info.MessageSource, info.Timestamp)
 	if evt.IsViewOnce {
 		mark_view_once(message)
+	}
+	if unhandled := describe_unhandled(message); unhandled != "" {
+		// what they say is the sender's, and not for the debug log
+		handler.log.Warnf("Message %s has parts not handled.", info.ID)
+		purple_display_text_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, false, info.MessageSource.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, escape_text(unhandled), &info.ID)
 	}
 	// evt.Info still holds the chat and sender as received, before the conversions above
 	handler.add_to_cache(message, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)
