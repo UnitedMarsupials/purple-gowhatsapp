@@ -10,6 +10,10 @@
  * Without Pidgin (or built without its headers), all of this does nothing.
  */
 
+// The comment after a message logged, saying which message it is: <!--gowhatsapp-message ID-->
+#define GOWHATSAPP_LOG_MARKER_START "<!--gowhatsapp-message "
+#define GOWHATSAPP_LOG_MARKER_END "-->"
+
 // Looks Pidgin up, and follows what its conversation window writes once it can
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin);
 void gowhatsapp_pidgin_edit_uninit(void);
