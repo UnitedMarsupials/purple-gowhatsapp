@@ -1310,6 +1310,7 @@ typedef struct {
     gboolean stops_short;
     log_place end;          // the first line not shown, where it stops short
     GtkTextMark *end_mark;  // and where it goes: before what is shown as it comes all the same
+    char *end_id;           // the message ending there, if known: its end moves as its reactions change
     guint idle;
     gboolean unlogged;      // a message shown that came while not logged: the logs cannot give it back
 } history_state;
@@ -1740,10 +1741,46 @@ static line_mark *first_line(history_state *state) {
     return first;
 }
 
+// the marks a message, with what is under it, ends at: the last of them
+static const char *message_ends[] = {MARK_END, MARK_WIDGETS, MARK_REACTIONS, NULL};
+
 static void drop_end_mark(history_state *state) {
     if (state->end_mark != NULL) {
         p_gtk_text_buffer_delete_mark(state->buffer, state->end_mark);
         state->end_mark = NULL;
+    }
+    g_free(state->end_id);
+    state->end_id = NULL;
+}
+
+// It stops short there
+static void set_end_mark(history_state *state, const GtkTextIter *where) {
+    drop_end_mark(state);
+    state->end_mark = p_gtk_text_buffer_create_mark(state->buffer, NULL, where, TRUE);
+    GSList *marks = p_gtk_text_iter_get_marks(where);
+    for (GSList *m = marks; m != NULL && state->end_id == NULL; m = m->next) {
+        const char *name = p_gtk_text_mark_get_name(m->data);
+        for (const char **kind = message_ends; name != NULL && state->end_id == NULL && *kind != NULL; kind++) {
+            if (g_str_has_prefix(name, *kind)) {
+                state->end_id = g_strdup(name + strlen(*kind));
+            }
+        }
+    }
+    g_slist_free(marks);
+}
+
+// Where it stops short now: the end of what is under the last message, too, put there since
+static void get_end_mark(history_state *state, GtkTextIter *where) {
+    p_gtk_text_buffer_get_iter_at_mark(state->buffer, where, state->end_mark);
+    for (const char **kind = message_ends; state->end_id != NULL && *kind != NULL; kind++) {
+        GtkTextMark *mark = get_mark(state->buffer, *kind, state->end_id);
+        GtkTextIter at;
+        if (mark != NULL) {
+            p_gtk_text_buffer_get_iter_at_mark(state->buffer, &at, mark);
+            if (p_gtk_text_iter_compare(where, &at) < 0) {
+                *where = at;
+            }
+        }
     }
 }
 
@@ -1796,9 +1833,8 @@ static void trim_end(GtkIMHtml *imhtml, history_state *state, gint window) {
     purple_debug_info(GOWHATSAPP_NAME, "Taking the lines from %d of %d off the conversation's end.\n", line, p_gtk_text_buffer_get_line_count(state->buffer));
     take_out(imhtml, state, &from, &to);
     state->stops_short = TRUE;
-    drop_end_mark(state);
     p_gtk_text_buffer_get_end_iter(state->buffer, &to);
-    state->end_mark = p_gtk_text_buffer_create_mark(state->buffer, NULL, &to, TRUE);
+    set_end_mark(state, &to);
     set_place(&state->end, end.path, end.line);
     g_free(end.path);
 }
@@ -1909,14 +1945,27 @@ static void write_later(GtkIMHtml *imhtml, history_state *state, PurpleConversat
     p_gtk_text_buffer_get_end_iter(buffer, &end);
     where = end;
     if (state->end_mark != NULL) {
-        p_gtk_text_buffer_get_iter_at_mark(buffer, &where, state->end_mark);
+        get_end_mark(state, &where);
     }
     gboolean at_top = p_gtk_text_iter_get_offset(&where) == 0;
     gboolean at_end = p_gtk_text_iter_compare(&where, &end) == 0;
     GtkTextMark *seen = p_gtk_text_buffer_create_mark(buffer, NULL, &where, TRUE);
     GtkTextMark *at = p_gtk_text_buffer_create_mark(buffer, NULL, &where, FALSE);
     // what came meanwhile has its own line break before it, unless there was nothing above it
-    write_lines(conv, imhtml, state, lines, FALSE, at, !at_top, at_top && !at_end);
+    gboolean above = at_top && !at_end && lines->len > 0;
+    // marks of left gravity at the top would stay before what goes in: moved after it
+    GSList *at_start = above ? p_gtk_text_iter_get_marks(&where) : NULL;
+    GtkTextMark *shown = p_gtk_text_buffer_create_mark(buffer, NULL, &where, FALSE);
+    write_lines(conv, imhtml, state, lines, FALSE, at, !at_top, above);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &where, shown);
+    for (GSList *m = at_start; m != NULL; m = m->next) {
+        const char *name = p_gtk_text_mark_get_name(m->data);
+        if (name != NULL && g_str_has_prefix(name, "gowhatsapp-")) {
+            p_gtk_text_buffer_move_mark(buffer, m->data, &where);
+        }
+    }
+    g_slist_free(at_start);
+    p_gtk_text_buffer_delete_mark(buffer, shown);
     set_place(&state->end, next.path, next.line);
     p_gtk_text_buffer_get_iter_at_mark(buffer, &where, at);
     if (!more) {
@@ -1924,8 +1973,8 @@ static void write_later(GtkIMHtml *imhtml, history_state *state, PurpleConversat
         set_place(&state->live, next.path, next.line);
         state->live_mark = p_gtk_text_buffer_create_mark(buffer, NULL, &where, TRUE);
         drop_end_mark(state);
-    } else if (state->end_mark != NULL) {
-        p_gtk_text_buffer_move_mark(buffer, state->end_mark, &where);
+    } else {
+        set_end_mark(state, &where);
     }
     trim_start(imhtml, state, trim_window(state, conv), FALSE);
     if (keep_view) {
@@ -2103,6 +2152,7 @@ static void history_state_free(gpointer data) {
     g_ptr_array_free(state->lines, TRUE);
     g_free(state->live.path);
     g_free(state->end.path);
+    g_free(state->end_id);
     g_free(state);
 }
 
