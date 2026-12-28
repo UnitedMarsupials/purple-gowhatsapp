@@ -36,6 +36,7 @@ static void gowhatsapp_connection_set_online(PurpleConnection *connection) {
     PurpleAccount *account = purple_connection_get_account(connection);
     WhatsappProtocolData *wpd = (WhatsappProtocolData *)purple_connection_get_protocol_data(connection);
     purple_connection_set_state(connection, PURPLE_CONNECTION_CONNECTED);
+    gowhatsapp_title_group_chats(account);
 
     if (wpd != NULL) {
         wpd->history_requests_from = time(NULL) + GOWHATSAPP_HISTORY_GRACE_SECONDS;
