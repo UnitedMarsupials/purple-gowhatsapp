@@ -7,6 +7,7 @@ import "C"
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,7 +101,8 @@ func (handler *Handler) forget_cached_message(id string) {
 	defer handler.cacheMutex.Unlock()
 	for i := range handler.cachedMessages {
 		if handler.cachedMessages[i].ID == id {
-			handler.cachedMessages = append(handler.cachedMessages[:i], handler.cachedMessages[i+1:]...)
+			// a new slice: one found in the old, being looked at meanwhile, stays the same message
+			handler.cachedMessages = slices.Concat(handler.cachedMessages[:i], handler.cachedMessages[i+1:])
 			return
 		}
 	}
