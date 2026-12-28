@@ -310,6 +310,9 @@ func gowhatsapp_go_poll_vote(account *PurpleAccount, who *C.char, isGroup C.int,
 	}
 	id := C.GoString(poll_id)
 	go func() {
-		handler.send_poll_vote(recipient, isGroup != 0, handler.poll_by_id(id), numbers)
+		if !handler.send_poll_vote(recipient, isGroup != 0, handler.poll_by_id(id), numbers) {
+			// drawn again as it stands, over what was chosen, to choose again; or, not known any more, taken out
+			purple_show_poll(handler.account, recipient.ToNonAD().String(), isGroup != 0, id, handler.poll_text(id))
+		}
 	}()
 }

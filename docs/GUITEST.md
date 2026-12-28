@@ -486,6 +486,46 @@ React to a message (as in R2), have the other account react to it too, and resta
 Since: reactions were kept only while connected; after a restart a message's line had only those
 come since.
 
+## Polls
+
+The polls are sent from the phone, or, with the branch "poll-create", by "New Poll..." in the
+conversation's menu, under More. Have a second account in the group (see above).
+
+### V1. Voting
+
+Send a poll of two answers, several allowed, to the test group. Tick one, press "Vote"; tick the
+other too, press "Change vote"; untick both, press "Retract vote". Then the same with a poll of
+which only one answer may be chosen.
+
+* Under the poll's text is each answer with a box to tick and a bar of its votes, then the button
+  and how many voted. The button can be pressed only once the ticks differ from the vote.
+* Each vote is counted at once, and the phone shows the same.
+* With one answer only, the boxes are round, choosing one votes at once, and once voted there is
+  a button "Retract vote".
+
+### V2. Others' votes, and ticks not voted yet
+
+In a poll with several answers allowed, tick one and do not vote. Meanwhile have the second
+account vote for the other answer, then for both, then withdraw its vote (`?vote <id> 2`,
+`?vote <id> 1 2` and `?vote <id>`, if it uses this plug-in).
+
+* The bars and the number of voters follow each vote; a changed vote replaces the one before.
+* Our tick stays through all of it, and is not counted until "Vote" is pressed.
+
+### V3. A vote missed
+
+Vote with the second account while the account in Pidgin is offline, then connect again.
+
+* The vote is counted after the reconnection; our own vote is still there.
+
+### V4. A poll deleted
+
+Delete the poll for everyone (`?delete <id>`).
+
+* Its answers, bars and button go; there is nothing left to vote with.
+
+Since: a poll drawn anew forgot what was ticked, or ticked another answer of the same name.
+
 ## Deletions
 
 ### D1. A message deleted for everyone

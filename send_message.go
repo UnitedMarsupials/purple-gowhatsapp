@@ -169,8 +169,6 @@ func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, cached
 	_, err = handler.client.SendMessage(context.TODO(), recipient, vote)
 	if err != nil {
 		report(fmt.Sprintf("Error sending vote: %v", err))
-		// drawn again as it stands, over what was ticked
-		handler.show_poll(recipient, isGroup, id)
 		return false
 	}
 	if own := handler.client.Store.ID; own != nil {
