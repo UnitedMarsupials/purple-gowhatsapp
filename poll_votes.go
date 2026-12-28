@@ -260,14 +260,15 @@ func gowhatsapp_go_poll_text(account *PurpleAccount, id *C.char) *C.char {
 // Draws the poll under its message anew, in Pidgin's window
 func (handler *Handler) show_poll(chat types.JID, isGroup bool, poll_id types.MessageID) {
 	if text := handler.poll_text(poll_id); text != "" {
-		purple_show_poll(handler.account, chat.ToNonAD().String(), isGroup, poll_id, text)
+		purple_show_poll(handler.account, chat.ToNonAD().String(), isGroup, poll_id, text, false)
 	}
 }
 
-func purple_show_poll(account *PurpleAccount, remoteJid string, isGroup bool, id string, text string) {
+func purple_show_poll(account *PurpleAccount, remoteJid string, isGroup bool, id string, text string, refused bool) {
 	cmessage := C.struct_gowhatsapp_message{
 		account:   account,
 		msgtype:   C.char(C.gowhatsapp_message_type_poll),
+		subtype:   bool_to_Cchar(refused), // a vote of ours
 		remoteJid: C.CString(remoteJid),
 		messageId: C.CString(id),
 		text:      C.CString(text),
@@ -312,7 +313,7 @@ func gowhatsapp_go_poll_vote(account *PurpleAccount, who *C.char, isGroup C.int,
 	go func() {
 		if !handler.send_poll_vote(recipient, isGroup != 0, handler.poll_by_id(id), numbers) {
 			// drawn again as it stands, over what was chosen, to choose again; or, not known any more, taken out
-			purple_show_poll(handler.account, recipient.ToNonAD().String(), isGroup != 0, id, handler.poll_text(id))
+			purple_show_poll(handler.account, recipient.ToNonAD().String(), isGroup != 0, id, handler.poll_text(id), true)
 		}
 	}()
 }
