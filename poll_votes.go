@@ -260,19 +260,20 @@ func gowhatsapp_go_poll_text(account *PurpleAccount, id *C.char) *C.char {
 // Draws the poll under its message anew, in Pidgin's window
 func (handler *Handler) show_poll(chat types.JID, isGroup bool, poll_id types.MessageID) {
 	if text := handler.poll_text(poll_id); text != "" {
-		purple_show_poll(handler.account, chat.ToNonAD().String(), isGroup, poll_id, text, false)
+		purple_show_poll(handler.account, chat.ToNonAD().String(), isGroup, poll_id, text, 0)
 	}
 }
 
-func purple_show_poll(account *PurpleAccount, remoteJid string, isGroup bool, id string, text string, refused bool) {
+// refused: the number of the vote of ours which was, 0 if none
+func purple_show_poll(account *PurpleAccount, remoteJid string, isGroup bool, id string, text string, refused C.int) {
 	cmessage := C.struct_gowhatsapp_message{
-		account:   account,
-		msgtype:   C.char(C.gowhatsapp_message_type_poll),
-		subtype:   bool_to_Cchar(refused), // a vote of ours
-		remoteJid: C.CString(remoteJid),
-		messageId: C.CString(id),
-		text:      C.CString(text),
-		isGroup:   bool_to_Cchar(isGroup),
+		account:    account,
+		msgtype:    C.char(C.gowhatsapp_message_type_poll),
+		remoteJid:  C.CString(remoteJid),
+		messageId:  C.CString(id),
+		text:       C.CString(text),
+		isGroup:    bool_to_Cchar(isGroup),
+		submission: refused,
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)
 }
@@ -291,10 +292,11 @@ func (handler *Handler) poll_by_id(id types.MessageID) *CachedMessage {
 
 /*
  * A vote given in a poll drawn in Pidgin's window: for those answers, by their numbers (1 for
- * the first), or none, taking ours back. Sent in the background.
+ * the first), or none, taking ours back. Sent in the background. The submission, if not 0, numbers
+ * the vote, to say which one was refused.
  */
 //export gowhatsapp_go_poll_vote
-func gowhatsapp_go_poll_vote(account *PurpleAccount, who *C.char, isGroup C.int, poll_id *C.char, choices *C.int, count C.int) {
+func gowhatsapp_go_poll_vote(account *PurpleAccount, who *C.char, isGroup C.int, poll_id *C.char, choices *C.int, count C.int, submission C.int) {
 	handler, ok := handlers[account]
 	if !ok {
 		return
@@ -313,7 +315,7 @@ func gowhatsapp_go_poll_vote(account *PurpleAccount, who *C.char, isGroup C.int,
 	go func() {
 		if !handler.send_poll_vote(recipient, isGroup != 0, handler.poll_by_id(id), numbers) {
 			// drawn again as it stands, over what was chosen, to choose again; or, not known any more, taken out
-			purple_show_poll(handler.account, recipient.ToNonAD().String(), isGroup != 0, id, handler.poll_text(id), true)
+			purple_show_poll(handler.account, recipient.ToNonAD().String(), isGroup != 0, id, handler.poll_text(id), submission)
 		}
 	}()
 }

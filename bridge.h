@@ -119,6 +119,7 @@ struct gowhatsapp_message {
     char **variants; /// the forms a medium can be downloaded in, each "key<TAB>description<TAB>sha256<TAB>MIME type<TAB>addition to the file name<TAB>note"
     char verdict; /// what was found in a medium's file, GOWHATSAPP_VERDICT_... bits; its note is in name
     char *local_path; /// a picture's file, downloaded before
+    int submission; /// of a poll drawn anew: which vote of ours was refused, as numbered in the window (0 for none)
 };
 typedef struct gowhatsapp_message gowhatsapp_message_t;
 

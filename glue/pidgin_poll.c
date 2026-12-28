@@ -73,6 +73,7 @@ typedef struct {
     GArray *numbers; // of int: their answers', 1 for the first, which find them again when drawn anew
     GArray *chosen; // of gboolean: whether each is in our vote
     GArray *submitted; // of gboolean: whether each is in the vote being sent, NULL if none is
+    int submission; // that vote's number, for a refusal of an earlier one not to be taken for its own
     gboolean voted;
     GtkWidget *vote;
 } poll_widgets;
@@ -90,16 +91,17 @@ static char *poll_key(PurpleConversation *conv, const char *id) {
     return g_strdup_printf("%p\t%s", (void *)conv, id);
 }
 
-static void vote(poll_widgets *poll, const int *numbers, int count) {
+// submission: 0 for a vote which needs no telling from others, being refused
+static void vote(poll_widgets *poll, const int *numbers, int count, int submission) {
     PurpleAccount *account = purple_conversation_get_account(poll->conv);
     gboolean is_group = purple_conversation_get_type(poll->conv) == PURPLE_CONV_TYPE_CHAT;
-    gowhatsapp_go_poll_vote(account, (char *)purple_conversation_get_name(poll->conv), is_group, poll->id, (int *)numbers, count);
+    gowhatsapp_go_poll_vote(account, (char *)purple_conversation_get_name(poll->conv), is_group, poll->id, (int *)numbers, count, submission);
 }
 
 static void radio_toggled(GtkToggleButton *button, gpointer data) {
     option_widget *option = data;
     if (p_gtk_toggle_button_get_active(button)) {
-        vote(option->poll, &option->number, 1);
+        vote(option->poll, &option->number, 1, 0);
     }
 }
 
@@ -109,6 +111,7 @@ static gboolean is_ticked(poll_widgets *poll, guint i) {
 
 // WhatsApp takes a vote as a whole: the one button makes it what the boxes show, its label saying what that is
 static void vote_clicked(GtkWidget *button, gpointer data) {
+    static int submissions = 0;
     poll_widgets *poll = data;
     GArray *numbers = g_array_new(FALSE, FALSE, sizeof(int));
     if (poll->submitted == NULL) {
@@ -122,8 +125,9 @@ static void vote_clicked(GtkWidget *button, gpointer data) {
             g_array_append_val(numbers, g_array_index(poll->numbers, int, i));
         }
     }
+    poll->submission = ++submissions;
     // none ticked takes ours back
-    vote(poll, (int *)numbers->data, numbers->len);
+    vote(poll, (int *)numbers->data, numbers->len, poll->submission);
     g_array_free(numbers, TRUE);
 }
 
@@ -147,7 +151,7 @@ static void check_toggled(GtkToggleButton *button, gpointer data) {
 }
 
 static void retract_clicked(GtkWidget *button, gpointer data) {
-    vote(data, NULL, 0);
+    vote(data, NULL, 0, 0);
 }
 
 static void forget_submitted(poll_widgets *poll) {
@@ -199,6 +203,7 @@ static void keep_submitted(poll_widgets *old, poll_widgets *poll) {
     }
     if (memcmp(old->submitted->data, poll->chosen->data, poll->chosen->len * sizeof(gboolean)) != 0) {
         poll->submitted = old->submitted;
+        poll->submission = old->submission;
         old->submitted = NULL;
     }
 }
@@ -315,15 +320,18 @@ void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const
     g_strfreev(lines);
 }
 
-static void vote_refused(PurpleConversation *conv, const char *id) {
+static void vote_refused(PurpleConversation *conv, const char *id, int submission) {
     char *key = poll_key(conv, id);
-    forget_submitted(shown_polls != NULL ? g_hash_table_lookup(shown_polls, key) : NULL);
+    poll_widgets *poll = shown_polls != NULL ? g_hash_table_lookup(shown_polls, key) : NULL;
+    if (poll != NULL && poll->submission == submission) {
+        forget_submitted(poll);
+    }
     g_free(key);
 }
 
 #else
 
-static void vote_refused(PurpleConversation *conv, const char *id) {
+static void vote_refused(PurpleConversation *conv, const char *id, int submission) {
 }
 
 void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const char *text) {
@@ -334,15 +342,15 @@ void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const
 /*
  * A poll drawn anew: in a conversation open already only, as a poll opens none. Elsewhere,
  * polls and votes are told as messages only. Without a text, it is a poll not known any more: it
- * cannot be voted in. The subtype says that our vote was refused.
+ * cannot be voted in. If a vote of ours was refused, the submission says which.
  */
 void gowhatsapp_show_poll(gowhatsapp_message_t *gwamsg) {
     PurpleConversation *conv = purple_find_conversation_with_account(gwamsg->isGroup ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, gwamsg->account);
     if (conv == NULL) {
         return;
     }
-    if (gwamsg->subtype) {
-        vote_refused(conv, gwamsg->messageId);
+    if (gwamsg->submission) {
+        vote_refused(conv, gwamsg->messageId, gwamsg->submission);
     }
     if (gwamsg->text == NULL || *gwamsg->text == '\0') {
         gowhatsapp_pidgin_remove_message_widget(conv, gwamsg->messageId);

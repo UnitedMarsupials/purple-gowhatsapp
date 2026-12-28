@@ -2174,7 +2174,7 @@ static GPtrArray *list_logs(PurpleConversation *conv) {
     return paths;
 }
 
-// NULL: not read, the lines from it on to be read another time
+// NULL: not read
 static GPtrArray *read_log(const char *path) {
     gchar *content = NULL;
     GPtrArray *lines = g_file_get_contents(path, &content, NULL, NULL) ? logged_lines(content) : NULL;
@@ -2256,6 +2256,11 @@ static GPtrArray *take_newer(PurpleConversation *conv, const log_place *from, gu
     for (; file < paths->len; file++, start = 0) {
         const char *path = g_ptr_array_index(paths, file);
         GPtrArray *logged = read_log(path);
+        if (logged == NULL && file + 1 < paths->len) {
+            // passed over: what comes is not shown until the newest is reached
+            purple_debug_warning(GOWHATSAPP_NAME, "Cannot read the log %s: its lines are not shown.\n", path);
+            continue;
+        }
         if (logged == NULL) {
             set_place(next, path, start);
             *more = TRUE;
