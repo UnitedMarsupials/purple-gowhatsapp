@@ -68,9 +68,11 @@ func (handler *Handler) add_to_cache(message *waE2E.Message, id types.MessageID,
 }
 
 func (handler *Handler) lookup_cached_message_by_id(id string) *CachedMessage {
-	for i := range handler.cachedMessages {
-		if handler.cachedMessages[i].ID == id {
-			return &handler.cachedMessages[i]
+	// the cache as it is now: one that changes meanwhile has another message in that place
+	cached := handler.cachedMessages
+	for i := range cached {
+		if cached[i].ID == id {
+			return &cached[i]
 		}
 	}
 	return nil

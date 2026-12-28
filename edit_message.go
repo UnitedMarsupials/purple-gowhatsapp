@@ -109,8 +109,9 @@ func parse_edit_command(text string) (bool, string, string) {
  * The most recent message of ours in the chat containing the needle.
  */
 func (handler *Handler) lookup_own_message_by_substring(chat types.JID, needle string) *CachedMessage {
-	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
-		cached_message := &handler.cachedMessages[i]
+	cached := handler.cachedMessages
+	for i := len(cached) - 1; i >= 0; i-- {
+		cached_message := &cached[i]
 		if cached_message.Source.IsFromMe && cached_message.Chat.ToNonAD() == chat.ToNonAD() && strings.Contains(message_text(&cached_message.Message), needle) {
 			return cached_message
 		}
