@@ -37,6 +37,8 @@ type vote_store struct {
 	votes map[types.MessageID]map[types.JID]poll_vote
 	db    *sql.DB
 	owner string
+	// held from reading a poll's votes until its drawing is queued: the last one queued has the newest
+	drawing sync.Mutex
 }
 
 type poll_vote struct {
@@ -257,13 +259,11 @@ func gowhatsapp_go_poll_text(account *PurpleAccount, id *C.char) *C.char {
 	return C.CString(text)
 }
 
-// held from reading a poll's votes until its drawing is queued: the last one queued has the newest
-var poll_drawing sync.Mutex
-
 // Draws the poll under its message anew, in Pidgin's window
 func (handler *Handler) show_poll(chat types.JID, isGroup bool, poll_id types.MessageID) {
-	poll_drawing.Lock()
-	defer poll_drawing.Unlock()
+	store := handler.vote_store()
+	store.drawing.Lock()
+	defer store.drawing.Unlock()
 	if text := handler.poll_text(poll_id); text != "" {
 		purple_show_poll(handler.account, chat.ToNonAD().String(), isGroup, poll_id, text, 0)
 	}
@@ -320,8 +320,9 @@ func gowhatsapp_go_poll_vote(account *PurpleAccount, who *C.char, isGroup C.int,
 	go func() {
 		if !handler.send_poll_vote(recipient, isGroup != 0, handler.poll_by_id(id), numbers) {
 			// drawn again as it stands, over what was chosen, to choose again; or, not known any more, taken out
-			poll_drawing.Lock()
-			defer poll_drawing.Unlock()
+			store := handler.vote_store()
+			store.drawing.Lock()
+			defer store.drawing.Unlock()
 			purple_show_poll(handler.account, recipient.ToNonAD().String(), isGroup != 0, id, handler.poll_text(id), submission)
 		}
 	}()
