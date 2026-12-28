@@ -76,6 +76,8 @@ typedef struct {
     int submission; // that vote's number, for a refusal of an earlier one not to be taken for its own
     gboolean voted;
     GtkWidget *vote;
+    GtkWidget *choice; // of radio buttons: the one of our vote, or the hidden one
+    gboolean putting_back; // the choice, after a vote not sent
 } poll_widgets;
 
 // which answer a radio button is for
@@ -91,6 +93,15 @@ static char *poll_key(PurpleConversation *conv, const char *id) {
     return g_strdup_printf("%p\t%s", (void *)conv, id);
 }
 
+// Whether a vote can be sent; if not, says so: by a window of its own, as what is written in a chat not joined yet, while connecting, is dropped
+static gboolean can_vote(poll_widgets *poll) {
+    if (purple_account_is_connected(purple_conversation_get_account(poll->conv))) {
+        return TRUE;
+    }
+    purple_notify_error(poll->conv, "Vote", "Unable to vote: the account is not connected.", NULL);
+    return FALSE;
+}
+
 // submission: 0 for a vote which needs no telling from others, being refused
 static void vote(poll_widgets *poll, const int *numbers, int count, int submission) {
     PurpleAccount *account = purple_conversation_get_account(poll->conv);
@@ -100,8 +111,17 @@ static void vote(poll_widgets *poll, const int *numbers, int count, int submissi
 
 static void radio_toggled(GtkToggleButton *button, gpointer data) {
     option_widget *option = data;
-    if (p_gtk_toggle_button_get_active(button)) {
-        vote(option->poll, &option->number, 1, 0);
+    poll_widgets *poll = option->poll;
+    if (poll->putting_back || !p_gtk_toggle_button_get_active(button)) {
+        return;
+    }
+    if (can_vote(poll)) {
+        vote(poll, &option->number, 1, 0);
+    } else {
+        // as it was, to be chosen again once connected
+        poll->putting_back = TRUE;
+        p_gtk_toggle_button_set_active((GtkToggleButton *)poll->choice, TRUE);
+        poll->putting_back = FALSE;
     }
 }
 
@@ -113,6 +133,9 @@ static gboolean is_ticked(poll_widgets *poll, guint i) {
 static void vote_clicked(GtkWidget *button, gpointer data) {
     static int submissions = 0;
     poll_widgets *poll = data;
+    if (!can_vote(poll)) {
+        return;
+    }
     GArray *numbers = g_array_new(FALSE, FALSE, sizeof(int));
     if (poll->submitted == NULL) {
         poll->submitted = g_array_new(FALSE, FALSE, sizeof(gboolean));
@@ -151,7 +174,9 @@ static void check_toggled(GtkToggleButton *button, gpointer data) {
 }
 
 static void retract_clicked(GtkWidget *button, gpointer data) {
-    vote(data, NULL, 0, 0);
+    if (can_vote(data)) {
+        vote(data, NULL, 0, 0);
+    }
 }
 
 static void forget_submitted(poll_widgets *poll) {
@@ -267,10 +292,14 @@ void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const
                     group = p_gtk_radio_button_new_with_label(NULL, "");
                     p_gtk_widget_set_no_show_all(group, TRUE);
                     p_gtk_toggle_button_set_active((GtkToggleButton *)group, TRUE);
+                    poll->choice = group;
                     pack(row, group);
                 }
                 choice = p_gtk_radio_button_new_with_label_from_widget((GtkRadioButton *)group, name);
                 p_gtk_toggle_button_set_active((GtkToggleButton *)choice, chosen);
+                if (chosen) {
+                    poll->choice = choice;
+                }
                 // voted by choosing it, as it is chosen, not as it was set chosen just now
                 option_widget *option = g_new0(option_widget, 1);
                 option->poll = poll;
