@@ -15,6 +15,7 @@
 #include <gmodule.h>
 #include <gtk/gtk.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define FRONT_END_FUNCTION(name) static __typeof__(&name) p_##name
 #define LOOK_UP(module, name) g_module_symbol(module, #name, (gpointer *)&p_##name)
@@ -71,7 +72,7 @@ typedef struct {
     GPtrArray *checks; // a check box's for each answer, for a vote for several
     GArray *numbers; // of int: their answers', 1 for the first, which find them again when drawn anew
     GArray *chosen; // of gboolean: whether each is in our vote
-    GArray *submitted; // of gboolean: whether each is in the vote being sent from these widgets, NULL if none is
+    GArray *submitted; // of gboolean: whether each is in the vote being sent, NULL if none is
     gboolean voted;
     GtkWidget *vote;
 } poll_widgets;
@@ -149,6 +150,13 @@ static void retract_clicked(GtkWidget *button, gpointer data) {
     vote(data, NULL, 0);
 }
 
+static void forget_submitted(poll_widgets *poll) {
+    if (poll != NULL && poll->submitted != NULL) {
+        g_array_free(poll->submitted, TRUE);
+        poll->submitted = NULL;
+    }
+}
+
 static void free_option_widget(gpointer data, GClosure *closure) {
     g_free(data);
 }
@@ -163,9 +171,7 @@ static void free_poll_widgets(gpointer data) {
     g_ptr_array_free(poll->checks, TRUE);
     g_array_free(poll->numbers, TRUE);
     g_array_free(poll->chosen, TRUE);
-    if (poll->submitted != NULL) {
-        g_array_free(poll->submitted, TRUE);
-    }
+    forget_submitted(poll);
     g_free(poll);
 }
 
@@ -181,6 +187,20 @@ static GHashTable *pending_ticks(const char *key) {
         }
     }
     return pending;
+}
+
+/*
+ * The vote being sent stays known in the poll drawn anew before it is counted, as for another's
+ * vote: until it is the one shown, or is refused (see gowhatsapp_show_poll)
+ */
+static void keep_submitted(poll_widgets *old, poll_widgets *poll) {
+    if (old == NULL || old->submitted == NULL || old->submitted->len != poll->chosen->len) {
+        return;
+    }
+    if (memcmp(old->submitted->data, poll->chosen->data, poll->chosen->len * sizeof(gboolean)) != 0) {
+        poll->submitted = old->submitted;
+        old->submitted = NULL;
+    }
 }
 
 static void pack(GtkWidget *box, GtkWidget *widget) {
@@ -288,13 +308,23 @@ void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const
     }
     update_vote_button(poll);
     g_hash_table_destroy(pending);
+    keep_submitted(g_hash_table_lookup(shown_polls, key), poll);
     g_hash_table_replace(shown_polls, key, poll);
     gowhatsapp_pidgin_show_message_widget(conv, id, box);
     g_strfreev(head);
     g_strfreev(lines);
 }
 
+static void vote_refused(PurpleConversation *conv, const char *id) {
+    char *key = poll_key(conv, id);
+    forget_submitted(shown_polls != NULL ? g_hash_table_lookup(shown_polls, key) : NULL);
+    g_free(key);
+}
+
 #else
+
+static void vote_refused(PurpleConversation *conv, const char *id) {
+}
 
 void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const char *text) {
 }
@@ -304,12 +334,15 @@ void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const
 /*
  * A poll drawn anew: in a conversation open already only, as a poll opens none. Elsewhere,
  * polls and votes are told as messages only. Without a text, it is a poll not known any more: it
- * cannot be voted in.
+ * cannot be voted in. The subtype says that our vote was refused.
  */
 void gowhatsapp_show_poll(gowhatsapp_message_t *gwamsg) {
     PurpleConversation *conv = purple_find_conversation_with_account(gwamsg->isGroup ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, gwamsg->account);
     if (conv == NULL) {
         return;
+    }
+    if (gwamsg->subtype) {
+        vote_refused(conv, gwamsg->messageId);
     }
     if (gwamsg->text == NULL || *gwamsg->text == '\0') {
         gowhatsapp_pidgin_remove_message_widget(conv, gwamsg->messageId);
