@@ -8,6 +8,7 @@ import "C"
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,10 +76,33 @@ func (handler *Handler) add_to_cache(message *waE2E.Message, id types.MessageID,
 	handler.store_message(message, id, chat, sender, source, timestamp)
 }
 
+/*
+ * The cache as it is now, to look through without holding the lock: the messages in it stay where
+ * they are, others coming after them, and those taken out are left out of a new one (see
+ * drop_cached). One found so is the same message for as long as it is looked at.
+ */
+func (handler *Handler) cached_now() []CachedMessage {
+	handler.cacheMutex.Lock()
+	defer handler.cacheMutex.Unlock()
+	return handler.cachedMessages
+}
+
+// Takes messages out of the cache, into a new one: one found in the old may be being looked at
+func (handler *Handler) drop_cached(drop func(*CachedMessage) bool) {
+	handler.cacheMutex.Lock()
+	defer handler.cacheMutex.Unlock()
+	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
+		if drop(&handler.cachedMessages[i]) {
+			handler.cachedMessages = slices.Concat(handler.cachedMessages[:i], handler.cachedMessages[i+1:])
+		}
+	}
+}
+
 func (handler *Handler) lookup_cached_message_by_id(id string) *CachedMessage {
-	for i := range handler.cachedMessages {
-		if handler.cachedMessages[i].ID == id {
-			return handler.settled(&handler.cachedMessages[i])
+	cached := handler.cached_now()
+	for i := range cached {
+		if cached[i].ID == id {
+			return handler.settled(&cached[i])
 		}
 	}
 	// one heard before, kept in the database, its text from Pidgin's log
@@ -106,8 +130,9 @@ func (handler *Handler) lookup_cached_poll(chat types.JID, reference string) *Ca
  */
 func (handler *Handler) find_in_chat(chat types.JID, found func(*CachedMessage) bool) *CachedMessage {
 	var pending *CachedMessage
-	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
-		cached := &handler.cachedMessages[i]
+	cache := handler.cached_now()
+	for i := len(cache) - 1; i >= 0; i-- {
+		cached := &cache[i]
 		if cached.Chat.ToNonAD() != chat.ToNonAD() {
 			continue
 		}
