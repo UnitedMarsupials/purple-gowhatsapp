@@ -28,6 +28,7 @@ static gboolean gowhatsapp_message_is_old(gowhatsapp_message_t *gwamsg) {
 static void gowhatsapp_connection_set_online(PurpleConnection *connection) {
     PurpleAccount *account = purple_connection_get_account(connection);
     purple_connection_set_state(connection, PURPLE_CONNECTION_CONNECTED);
+    gowhatsapp_title_group_chats(account);
 
     // display all buddies as "away"
     gowhatsapp_for_all_buddies(account, gowhatsapp_assume_buddy_away);
