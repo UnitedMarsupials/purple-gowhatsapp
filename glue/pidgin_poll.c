@@ -71,6 +71,7 @@ typedef struct {
     GPtrArray *checks; // a check box's for each answer, for a vote for several
     GArray *numbers; // of int: their answers', 1 for the first, which find them again when drawn anew
     GArray *chosen; // of gboolean: whether each is in our vote
+    GArray *submitted; // of gboolean: whether each is in the vote being sent from these widgets, NULL if none is
     gboolean voted;
     GtkWidget *vote;
 } poll_widgets;
@@ -109,8 +110,14 @@ static gboolean is_ticked(poll_widgets *poll, guint i) {
 static void vote_clicked(GtkWidget *button, gpointer data) {
     poll_widgets *poll = data;
     GArray *numbers = g_array_new(FALSE, FALSE, sizeof(int));
+    if (poll->submitted == NULL) {
+        poll->submitted = g_array_new(FALSE, FALSE, sizeof(gboolean));
+    }
+    g_array_set_size(poll->submitted, 0);
     for (guint i = 0; i < poll->checks->len; i++) {
-        if (is_ticked(poll, i)) {
+        gboolean ticked = is_ticked(poll, i);
+        g_array_append_val(poll->submitted, ticked);
+        if (ticked) {
             g_array_append_val(numbers, g_array_index(poll->numbers, int, i));
         }
     }
@@ -156,16 +163,20 @@ static void free_poll_widgets(gpointer data) {
     g_ptr_array_free(poll->checks, TRUE);
     g_array_free(poll->numbers, TRUE);
     g_array_free(poll->chosen, TRUE);
+    if (poll->submitted != NULL) {
+        g_array_free(poll->submitted, TRUE);
+    }
     g_free(poll);
 }
 
-// what was ticked (2) or unticked (1) and not yet voted in the poll as shown, by the answers' numbers: two may read alike
+// what was ticked (2) or unticked (1) and not yet voted in the poll as shown, by the answers' numbers: two may read alike.
+// While a vote is being sent, also what was changed since: it is not in that vote.
 static GHashTable *pending_ticks(const char *key) {
     GHashTable *pending = g_hash_table_new(g_direct_hash, g_direct_equal);
     poll_widgets *old = shown_polls != NULL ? g_hash_table_lookup(shown_polls, key) : NULL;
     for (guint i = 0; old != NULL && i < old->checks->len; i++) {
         gboolean ticked = is_ticked(old, i);
-        if (ticked != g_array_index(old->chosen, gboolean, i)) {
+        if (ticked != g_array_index(old->chosen, gboolean, i) || (old->submitted != NULL && ticked != g_array_index(old->submitted, gboolean, i))) {
             g_hash_table_insert(pending, GINT_TO_POINTER(g_array_index(old->numbers, int, i)), GINT_TO_POINTER(ticked ? 2 : 1));
         }
     }
@@ -292,11 +303,17 @@ void gowhatsapp_pidgin_show_poll(PurpleConversation *conv, const char *id, const
 
 /*
  * A poll drawn anew: in a conversation open already only, as a poll opens none. Elsewhere,
- * polls and votes are told as messages only.
+ * polls and votes are told as messages only. Without a text, it is a poll not known any more: it
+ * cannot be voted in.
  */
 void gowhatsapp_show_poll(gowhatsapp_message_t *gwamsg) {
     PurpleConversation *conv = purple_find_conversation_with_account(gwamsg->isGroup ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, gwamsg->account);
-    if (conv != NULL) {
+    if (conv == NULL) {
+        return;
+    }
+    if (gwamsg->text == NULL || *gwamsg->text == '\0') {
+        gowhatsapp_pidgin_remove_message_widget(conv, gwamsg->messageId);
+    } else {
         gowhatsapp_pidgin_show_poll(conv, gwamsg->messageId, gwamsg->text);
     }
 }
