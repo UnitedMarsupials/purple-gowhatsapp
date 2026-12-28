@@ -5,7 +5,7 @@ import "testing"
 // A message found in the cache stays the same one while another is taken out: a deletion being
 // sent must not name the one after it
 func TestForgetCachedMessage(t *testing.T) {
-	handler := &Handler{}
+	handler, _ := test_store(t)
 	for _, id := range []string{"A", "B", "C"} {
 		handler.cachedMessages = append(handler.cachedMessages, CachedMessage{ID: id})
 	}

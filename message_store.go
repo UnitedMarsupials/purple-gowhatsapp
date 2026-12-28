@@ -1121,13 +1121,7 @@ func (handler *Handler) handle_clear_chat(given types.JID, deleted bool) {
 	// forgotten by any of its JIDs, kept and in memory (under a LID, its phone number not known then)
 	aliases := handler.chat_addresses(given, chat)
 	handler.store_cleared(aliases...)
-	handler.cacheMutex.Lock()
-	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
-		if slices.Contains(aliases, handler.cachedMessages[i].Chat.ToNonAD()) {
-			handler.cachedMessages = append(handler.cachedMessages[:i], handler.cachedMessages[i+1:]...)
-		}
-	}
-	handler.cacheMutex.Unlock()
+	handler.drop_cached(func(cached *CachedMessage) bool { return slices.Contains(aliases, cached.Chat.ToNonAD()) })
 	var action C.int = C.gowhatsapp_chat_action_clear
 	if deleted {
 		action = C.gowhatsapp_chat_action_delete

@@ -7,7 +7,6 @@ import "C"
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"time"
 
@@ -97,15 +96,7 @@ func (handler *Handler) send_deletion(recipient types.JID, isGroup bool, referen
  */
 func (handler *Handler) forget_cached_message(id string) {
 	handler.store_deleted(id)
-	handler.cacheMutex.Lock()
-	defer handler.cacheMutex.Unlock()
-	for i := range handler.cachedMessages {
-		if handler.cachedMessages[i].ID == id {
-			// a new slice: one found in the old, being looked at meanwhile, stays the same message
-			handler.cachedMessages = slices.Concat(handler.cachedMessages[:i], handler.cachedMessages[i+1:])
-			return
-		}
-	}
+	handler.drop_cached(func(cached *CachedMessage) bool { return cached.ID == id })
 }
 
 /*
