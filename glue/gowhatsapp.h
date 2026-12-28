@@ -49,6 +49,7 @@ gchar *gowhatsapp_roomlist_serialize(PurpleRoomlistRoom *room);
 GList * gowhatsapp_chat_info(PurpleConnection *pc);
 GHashTable * gowhatsapp_chat_info_defaults(PurpleConnection *pc, const char *chat_name);
 void gowhatsapp_chat_set_participants(PurpleConvChat *conv_chat, char **participants);
+void gowhatsapp_title_group_chats(PurpleAccount *account);
 void gowhatsapp_roomlist_add_room(PurpleConnection *pc, char *remoteJid, char *name);
 void gowhatsapp_handle_group(PurpleConnection *pc, gowhatsapp_message_t *gwamsg);
 void gowhatsapp_free_name(PurpleConversation *conv);

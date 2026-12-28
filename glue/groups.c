@@ -200,6 +200,23 @@ gowhatsapp_chat_set_participants(PurpleConvChat *conv_chat, char **participants)
 }
 
 /*
+ * Gives the groups' conversations titled with a JID the group's name, now that we are connected.
+ *
+ * purple finds no chat in the buddy list before that, and titles a conversation entered then with
+ * its JID: that of a group with a message received before the contacts are all there. Nothing
+ * changes that later, as the group's name in the buddy list is right already.
+ */
+void gowhatsapp_title_group_chats(PurpleAccount *account) {
+    for (GList *chats = purple_get_chats(); chats != NULL; chats = chats->next) {
+        PurpleConversation *conv = chats->data;
+        if (purple_conversation_get_account(conv) == account &&
+            purple_strequal(purple_conversation_get_title(conv), purple_conversation_get_name(conv))) {
+            purple_conversation_autoset_title(conv);
+        }
+    }
+}
+
+/*
  * This returns the conversation representing a group chat.
  * 
  * It creates a new conversation if necessary.
