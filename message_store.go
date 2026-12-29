@@ -321,7 +321,8 @@ func (state *kept_state) take_logged_edit(cached *CachedMessage) error {
  * asked about as the file was read may have been deleted or edited since the file was written: the
  * store is asked again. None while that is still not known, or if deleted; the store's copy, unless
  * damaged, else the file's, as edited since by a notice in the log. Without its text, if the log
- * that has it is not to be read now: to be reacted to or deleted only.
+ * that has it is not to be read now: to be reacted to or deleted only. The one given is left as it
+ * is, others may be reading it; what is found out of it is kept in the cache (see change_cached).
  */
 func (handler *Handler) settled(cached *CachedMessage) *CachedMessage {
 	if !cached.unsure {
@@ -342,18 +343,28 @@ func (handler *Handler) settled(cached *CachedMessage) *CachedMessage {
 			return nil
 		}
 	}
-	if state.take_logged_edit(cached) != nil {
+	known := &CachedMessage{ID: cached.ID, Chat: cached.Chat, Sender: cached.Sender, Source: cached.Source,
+		Timestamp: cached.Timestamp, seq: cached.seq, pending: cached.pending}
+	proto.Merge(&known.Message, &cached.Message)
+	if state.take_logged_edit(known) != nil {
 		// known not deleted, but its text in the file older than the edit
-		stale := &CachedMessage{ID: cached.ID, Chat: cached.Chat, Sender: cached.Sender, Source: cached.Source,
-			Timestamp: cached.Timestamp, seq: cached.seq, unread: true}
-		proto.Merge(&stale.Message, without_text(&cached.Message))
-		return stale
+		known.Message.Reset()
+		proto.Merge(&known.Message, without_text(&cached.Message))
+		known.pending, known.unread = false, true
+		return known
 	}
 	if !state.whole {
-		// known now: what comes after is made in the cache too
-		cached.unsure = false
+		// known now, unless edited again meanwhile: what comes after is made in the cache too
+		before := message_text(&cached.Message)
+		handler.change_cached(cached.ID, func(now *CachedMessage) {
+			if now.unsure && message_text(&now.Message) == before {
+				now.Message.Reset()
+				proto.Merge(&now.Message, &known.Message)
+				now.unsure = false
+			}
+		})
 	}
-	return cached
+	return known
 }
 
 // the message without its text, which Pidgin's log has

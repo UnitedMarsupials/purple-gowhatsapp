@@ -363,12 +363,11 @@ type cachedAnchor struct {
 }
 
 func (handler *Handler) newest_cached_anchor(chat types.JID) *cachedAnchor {
-	handler.cacheMutex.Lock()
-	defer handler.cacheMutex.Unlock()
 	// the newest by when sent: the cache has them as they came, a message delayed after a later one
 	var newest *CachedMessage
-	for i := range handler.cachedMessages {
-		cached := &handler.cachedMessages[i]
+	cache := handler.cached_now()
+	for i := range cache {
+		cached := &cache[i]
 		if cached.Chat.ToNonAD() == chat.ToNonAD() && (newest == nil || cached.Timestamp.After(newest.Timestamp)) {
 			newest = cached
 		}
@@ -384,14 +383,13 @@ func (handler *Handler) newest_cached_anchor(chat types.JID) *cachedAnchor {
 }
 
 /* The lines the cache can add beyond the phone's answer: messages of this
- * conversation from notBefore on, excluding ids already shown. Built under
- * the lock, reading each protobuf message in place rather than copying it. */
+ * conversation from notBefore on, excluding ids already shown. Each protobuf
+ * message is read in place rather than copied: it stays as it is (see cached_now). */
 func (handler *Handler) history_entries_from_cache(chat types.JID, seen map[string]bool, notBefore time.Time) []historyEntry {
-	handler.cacheMutex.Lock()
-	defer handler.cacheMutex.Unlock()
 	entries := []historyEntry{}
-	for i := range handler.cachedMessages {
-		cached := &handler.cachedMessages[i]
+	cache := handler.cached_now()
+	for i := range cache {
+		cached := &cache[i]
 		if cached.Chat.ToNonAD() != chat.ToNonAD() {
 			continue
 		}
