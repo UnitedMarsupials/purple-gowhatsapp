@@ -114,6 +114,8 @@ func TestHistoryNotLogged(t *testing.T) {
 		"known":     {" C ", true, "AB"},
 		"another":   {" BC CB ", true, "ABC"}, // a part of an ID is not it
 		"not known": {" C ", false, "A"},
+		"late":      {" A C ", true, "B"}, // sent before the logs' first message, logged after it
+		"late too":  {" A C ", false, ""},
 	} {
 		past := history_past_logs{logs_start: start, start_ids: test.start_ids, start_sure: test.sure}
 		got := ""

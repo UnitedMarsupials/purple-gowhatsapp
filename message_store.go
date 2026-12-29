@@ -844,7 +844,9 @@ func (handler *Handler) store_logged(id types.MessageID, path string, end int64,
 /*
  * Whether a message kept without its text, which is read from the log, has it in the line given
  * now: the phone may have told it again, a medium by what it is ("[Sent an image.]"), which is no
- * caption. As the line known before has it; that gone, a text's is taken, there being no other.
+ * caption. As the line known before has it; that gone, a text's is taken, there being no other. A
+ * caption whose line is gone is thus not found again, even if a later line has it: nothing tells it
+ * from such a word for the medium.
  */
 func text_as_logged(parts string, known_path string, known_end int64, path string, end int64, id types.MessageID) bool {
 	var message waE2E.Message

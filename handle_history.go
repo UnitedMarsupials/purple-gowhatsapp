@@ -32,8 +32,8 @@ var history_to_log sync.Map
 
 type history_past_logs struct {
 	logs_start time.Time // zero if not known
-	start_ids  string    // the IDs of the messages logged in that second, a space before and after each
-	start_sure bool      // whether they are all of them: a line there may have no ID
+	start_ids  string    // the IDs of the messages logged which were sent in that second or before it, a space before and after each
+	start_sure bool      // whether they are all of that second: a line there may have no ID
 	anchor     time.Time // the oldest the phone was asked before, zero if the newest it knows
 	rounds     int
 	count      int
@@ -58,11 +58,11 @@ const history_round_count = 50
 /*
  * Asks the phone for the messages before the oldest of Pidgin's logs: the anchor is that message,
  * its ID, whether ours and when, as the logs have it; with no ID, as request_history does. With
- * when the logs start, and the IDs of the messages logged in that second, spaces between them
- * (NULL if one there has none).
+ * when the logs start, and the IDs of the messages logged which were sent then or before, spaces
+ * between them, and whether every one of that second has one.
  */
 //export gowhatsapp_go_request_history_before
-func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, id *C.char, from_me C.int, timestamp C.long, logs_start C.long, start_ids *C.char, count C.int) C.ulonglong {
+func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, id *C.char, from_me C.int, timestamp C.long, logs_start C.long, start_ids *C.char, start_sure C.int, count C.int) C.ulonglong {
 	handler, ok := handlers[account]
 	if !ok || handler.client.Store.ID == nil {
 		return 0
@@ -78,10 +78,8 @@ func gowhatsapp_go_request_history_before(account *PurpleAccount, chat *C.char, 
 	}
 	if logs_start > 0 {
 		past.logs_start = time.Unix(int64(logs_start), 0)
-		if start_ids != nil {
-			past.start_ids = " " + C.GoString(start_ids) + " "
-			past.start_sure = true
-		}
+		past.start_ids = " " + C.GoString(start_ids) + " "
+		past.start_sure = start_sure != 0
 	}
 	// kept under the phone number, as the answer is looked for (and under the other, see handle_history_sync)
 	history_to_log.Store(account_chat(account, handler.lidToPn(jid, "history request")), past)
@@ -491,12 +489,15 @@ func (handler *Handler) not_deleted_since(entries []historyEntry) []historyEntry
 
 /*
  * The entries the logs do not have, which start where past says: those sent before, and those of
- * that very second not logged, if it is known which are
+ * that very second, if it is known which are logged; but for those logged late, among later ones
  */
 func (past *history_past_logs) not_logged(entries []historyEntry) []historyEntry {
 	kept := entries[:0]
 	for _, entry := range entries {
-		if entry.timestamp.Before(past.logs_start) || entry.timestamp.Equal(past.logs_start) && past.start_sure && !strings.Contains(past.start_ids, " "+entry.id+" ") {
+		if strings.Contains(past.start_ids, " "+entry.id+" ") {
+			continue
+		}
+		if entry.timestamp.Before(past.logs_start) || entry.timestamp.Equal(past.logs_start) && past.start_sure {
 			kept = append(kept, entry)
 		}
 	}
