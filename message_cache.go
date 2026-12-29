@@ -78,8 +78,9 @@ func (handler *Handler) add_to_cache(message *waE2E.Message, id types.MessageID,
 
 /*
  * The cache as it is now, to look through without holding the lock: the messages in it stay where
- * they are, others coming after them, and those taken out are left out of a new one (see
- * drop_cached). One found so is the same message for as long as it is looked at.
+ * and as they are, others coming after them; those taken out are left out of a new one, and those
+ * changed are changed in a new one (see drop_cached and change_cached). One found so is the same
+ * message, with the same text, for as long as it is looked at.
  */
 func (handler *Handler) cached_now() []CachedMessage {
 	handler.cacheMutex.Lock()
@@ -106,18 +107,26 @@ func (handler *Handler) drop_cached(drop func(*CachedMessage) bool) {
 }
 
 /*
- * Gives a message in the cache a new text. Looked for now, in the cache as it is: one found before
- * may be in an earlier cache, others having been added or taken out since.
+ * Changes a message in the cache, in a new one, as another thread may be reading the one found in
+ * the old: of what its Message has, nothing is changed in place, only replaced. Looked for by its ID
+ * in the cache as it is now, not where it was found, others having been added or taken out since.
  */
-func (handler *Handler) set_cached_text(id types.MessageID, text string) {
+func (handler *Handler) change_cached(id types.MessageID, change func(*CachedMessage)) {
 	handler.cacheMutex.Lock()
 	defer handler.cacheMutex.Unlock()
 	for i := range handler.cachedMessages {
 		if handler.cachedMessages[i].ID == id {
-			set_message_text(&handler.cachedMessages[i].Message, text)
+			cache := slices.Clone(handler.cachedMessages)
+			change(&cache[i])
+			handler.cachedMessages = cache
 			return
 		}
 	}
+}
+
+// Gives a message in the cache a new text
+func (handler *Handler) set_cached_text(id types.MessageID, text string) {
+	handler.change_cached(id, func(cached *CachedMessage) { set_message_text(&cached.Message, text) })
 }
 
 func (handler *Handler) lookup_cached_message_by_id(id string) *CachedMessage {

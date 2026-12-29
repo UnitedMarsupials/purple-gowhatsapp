@@ -76,3 +76,35 @@ func TestEditWhileForgetting(t *testing.T) {
 		t.Errorf("the cache has %q", text)
 	}
 }
+
+// A message found stays as it was while it is edited in the cache, by another thread, say
+func TestEditWhileReading(t *testing.T) {
+	handler, _ := test_store(t)
+	for _, message := range []*waE2E.Message{
+		{Conversation: proto.String("old")},
+		{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("old")}},
+		{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("old")}},
+	} {
+		handler.cachedMessages = []CachedMessage{{ID: "OTHER"}, {ID: "A"}}
+		proto.Merge(&handler.cachedMessages[1].Message, message)
+		found := handler.lookup_cached_message_by_id("A")
+		done := make(chan bool)
+		go func() {
+			handler.set_cached_text("A", "new")
+			done <- true
+		}()
+		for range 100 {
+			if text := message_text(&found.Message); text != "old" {
+				t.Errorf("found before the edit: %q", text)
+				break
+			}
+		}
+		<-done
+		if text := message_text(&found.Message); text != "old" {
+			t.Errorf("found before the edit, after it: %q", text)
+		}
+		if text := message_text(&handler.lookup_cached_message_by_id("A").Message); text != "new" {
+			t.Errorf("the cache has %q", text)
+		}
+	}
+}

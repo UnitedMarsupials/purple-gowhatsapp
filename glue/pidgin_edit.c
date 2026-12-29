@@ -2042,7 +2042,8 @@ static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *our
                 if (logged_at == 0 || logged_at > *start) {
                     // not known, or later
                 } else if (end == NULL) {
-                    all_known = FALSE;
+                    // one sent before says nothing of that second
+                    all_known = all_known && logged_at != *start;
                 } else {
                     const char *logged = marker + strlen(GOWHATSAPP_LOG_MARKER_START);
                     g_string_append_len(ids, logged, end - logged);
