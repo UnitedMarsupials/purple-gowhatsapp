@@ -321,7 +321,8 @@ func (state *kept_state) take_logged_edit(cached *CachedMessage) error {
  * asked about as the file was read may have been deleted or edited since the file was written: the
  * store is asked again. None while that is still not known, or if deleted; the store's copy, unless
  * damaged, else the file's, as edited since by a notice in the log. Without its text, if the log
- * that has it is not to be read now: to be reacted to or deleted only.
+ * that has it is not to be read now: to be reacted to or deleted only. The one given is left as it
+ * is, others may be reading it; what is found out of it is kept in the cache (see change_cached).
  */
 func (handler *Handler) settled(cached *CachedMessage) *CachedMessage {
 	if !cached.unsure {
@@ -342,18 +343,28 @@ func (handler *Handler) settled(cached *CachedMessage) *CachedMessage {
 			return nil
 		}
 	}
-	if state.take_logged_edit(cached) != nil {
+	known := &CachedMessage{ID: cached.ID, Chat: cached.Chat, Sender: cached.Sender, Source: cached.Source,
+		Timestamp: cached.Timestamp, seq: cached.seq, pending: cached.pending}
+	proto.Merge(&known.Message, &cached.Message)
+	if state.take_logged_edit(known) != nil {
 		// known not deleted, but its text in the file older than the edit
-		stale := &CachedMessage{ID: cached.ID, Chat: cached.Chat, Sender: cached.Sender, Source: cached.Source,
-			Timestamp: cached.Timestamp, seq: cached.seq, unread: true}
-		proto.Merge(&stale.Message, without_text(&cached.Message))
-		return stale
+		known.Message.Reset()
+		proto.Merge(&known.Message, without_text(&cached.Message))
+		known.pending, known.unread = false, true
+		return known
 	}
 	if !state.whole {
-		// known now: what comes after is made in the cache too
-		cached.unsure = false
+		// known now, unless edited again meanwhile: what comes after is made in the cache too
+		before := message_text(&cached.Message)
+		handler.change_cached(cached.ID, func(now *CachedMessage) {
+			if now.unsure && message_text(&now.Message) == before {
+				now.Message.Reset()
+				proto.Merge(&now.Message, &known.Message)
+				now.unsure = false
+			}
+		})
 	}
-	return cached
+	return known
 }
 
 // the message without its text, which Pidgin's log has
@@ -844,7 +855,9 @@ func (handler *Handler) store_logged(id types.MessageID, path string, end int64,
 /*
  * Whether a message kept without its text, which is read from the log, has it in the line given
  * now: the phone may have told it again, a medium by what it is ("[Sent an image.]"), which is no
- * caption. As the line known before has it; that gone, a text's is taken, there being no other.
+ * caption. As the line known before has it; that gone, a text's is taken, there being no other. A
+ * caption whose line is gone is thus not found again, even if a later line has it: nothing tells it
+ * from such a word for the medium.
  */
 func text_as_logged(parts string, known_path string, known_end int64, path string, end int64, id types.MessageID) bool {
 	var message waE2E.Message
@@ -1121,13 +1134,7 @@ func (handler *Handler) handle_clear_chat(given types.JID, deleted bool) {
 	// forgotten by any of its JIDs, kept and in memory (under a LID, its phone number not known then)
 	aliases := handler.chat_addresses(given, chat)
 	handler.store_cleared(aliases...)
-	handler.cacheMutex.Lock()
-	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
-		if slices.Contains(aliases, handler.cachedMessages[i].Chat.ToNonAD()) {
-			handler.cachedMessages = append(handler.cachedMessages[:i], handler.cachedMessages[i+1:]...)
-		}
-	}
-	handler.cacheMutex.Unlock()
+	handler.drop_cached(func(cached *CachedMessage) bool { return slices.Contains(aliases, cached.Chat.ToNonAD()) })
 	var action C.int = C.gowhatsapp_chat_action_clear
 	if deleted {
 		action = C.gowhatsapp_chat_action_delete

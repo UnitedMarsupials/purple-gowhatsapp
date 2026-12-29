@@ -8,6 +8,7 @@ import "C"
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,10 +81,64 @@ func (handler *Handler) add_to_cache(message *waE2E.Message, id types.MessageID,
 	handler.store_message(message, id, chat, sender, source, timestamp)
 }
 
-func (handler *Handler) lookup_cached_message_by_id(id string) *CachedMessage {
+/*
+ * The cache as it is now, to look through without holding the lock: the messages in it stay where
+ * and as they are, others coming after them; those taken out are left out of a new one, and those
+ * changed are changed in a new one (see drop_cached and change_cached). One found so is the same
+ * message, with the same text, for as long as it is looked at.
+ */
+func (handler *Handler) cached_now() []CachedMessage {
+	handler.cacheMutex.Lock()
+	defer handler.cacheMutex.Unlock()
+	return handler.cachedMessages
+}
+
+// Takes messages out of the cache, into a new one: one found in the old may be being looked at
+func (handler *Handler) drop_cached(drop func(*CachedMessage) bool) {
+	handler.cacheMutex.Lock()
+	defer handler.cacheMutex.Unlock()
+	// the stretches between those dropped, put together at once, however many there are
+	var kept [][]CachedMessage
+	from := 0
+	for i := range handler.cachedMessages {
+		if drop(&handler.cachedMessages[i]) {
+			kept = append(kept, handler.cachedMessages[from:i])
+			from = i + 1
+		}
+	}
+	if from > 0 {
+		handler.cachedMessages = slices.Concat(append(kept, handler.cachedMessages[from:])...)
+	}
+}
+
+/*
+ * Changes a message in the cache, in a new one, as another thread may be reading the one found in
+ * the old: of what its Message has, nothing is changed in place, only replaced. Looked for by its ID
+ * in the cache as it is now, not where it was found, others having been added or taken out since.
+ */
+func (handler *Handler) change_cached(id types.MessageID, change func(*CachedMessage)) {
+	handler.cacheMutex.Lock()
+	defer handler.cacheMutex.Unlock()
 	for i := range handler.cachedMessages {
 		if handler.cachedMessages[i].ID == id {
-			return handler.settled(&handler.cachedMessages[i])
+			cache := slices.Clone(handler.cachedMessages)
+			change(&cache[i])
+			handler.cachedMessages = cache
+			return
+		}
+	}
+}
+
+// Gives a message in the cache a new text
+func (handler *Handler) set_cached_text(id types.MessageID, text string) {
+	handler.change_cached(id, func(cached *CachedMessage) { set_message_text(&cached.Message, text) })
+}
+
+func (handler *Handler) lookup_cached_message_by_id(id string) *CachedMessage {
+	cached := handler.cached_now()
+	for i := range cached {
+		if cached[i].ID == id {
+			return handler.settled(&cached[i])
 		}
 	}
 	// one heard before, kept in the database, its text from Pidgin's log
@@ -111,8 +166,9 @@ func (handler *Handler) lookup_cached_poll(chat types.JID, reference string) *Ca
  */
 func (handler *Handler) find_in_chat(chat types.JID, found func(*CachedMessage) bool) *CachedMessage {
 	var pending *CachedMessage
-	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
-		cached := &handler.cachedMessages[i]
+	cache := handler.cached_now()
+	for i := len(cache) - 1; i >= 0; i-- {
+		cached := &cache[i]
 		if cached.Chat.ToNonAD() != chat.ToNonAD() {
 			continue
 		}

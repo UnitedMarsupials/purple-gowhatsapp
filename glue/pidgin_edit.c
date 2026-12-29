@@ -2085,6 +2085,8 @@ typedef struct {
     GtkTextMark *live_mark; // and in the text; NULL while it stops short of the newest
     gboolean stops_short;
     log_place end;          // the first line not shown, where it stops short
+    GtkTextMark *end_mark;  // and where it goes: before what is shown as it comes all the same
+    char *end_id;           // the message ending there, if known: its end moves as its reactions change
     guint idle;
     gboolean cut;           // Pidgin's trim of its scrollback ended inside a line read back, the rest of it at the top
     gboolean reread;        // that line taken out: the logs read on from before where it was followed
@@ -2172,7 +2174,7 @@ static GPtrArray *list_logs(PurpleConversation *conv) {
     return paths;
 }
 
-// NULL: not read, the lines from it on to be read another time
+// NULL: not read
 static GPtrArray *read_log(const char *path) {
     gchar *content = NULL;
     GPtrArray *lines = g_file_get_contents(path, &content, NULL, NULL) ? logged_lines(content) : NULL;
@@ -2254,6 +2256,11 @@ static GPtrArray *take_newer(PurpleConversation *conv, const log_place *from, gu
     for (; file < paths->len; file++, start = 0) {
         const char *path = g_ptr_array_index(paths, file);
         GPtrArray *logged = read_log(path);
+        if (logged == NULL && file + 1 < paths->len) {
+            // passed over: what comes is not shown until the newest is reached
+            purple_debug_warning(GOWHATSAPP_NAME, "Cannot read the log %s: its lines are not shown.\n", path);
+            continue;
+        }
         if (logged == NULL) {
             set_place(next, path, start);
             *more = TRUE;
@@ -2856,6 +2863,49 @@ static line_mark *first_line(history_state *state) {
     return first;
 }
 
+// the marks a message, with what is under it, ends at: the last of them
+static const char *message_ends[] = {MARK_END, MARK_WIDGETS, MARK_REACTIONS, NULL};
+
+static void drop_end_mark(history_state *state) {
+    if (state->end_mark != NULL) {
+        p_gtk_text_buffer_delete_mark(state->buffer, state->end_mark);
+        state->end_mark = NULL;
+    }
+    g_free(state->end_id);
+    state->end_id = NULL;
+}
+
+// It stops short there
+static void set_end_mark(history_state *state, const GtkTextIter *where) {
+    drop_end_mark(state);
+    state->end_mark = p_gtk_text_buffer_create_mark(state->buffer, NULL, where, TRUE);
+    GSList *marks = p_gtk_text_iter_get_marks(where);
+    for (GSList *m = marks; m != NULL && state->end_id == NULL; m = m->next) {
+        const char *name = p_gtk_text_mark_get_name(m->data);
+        for (const char **kind = message_ends; name != NULL && state->end_id == NULL && *kind != NULL; kind++) {
+            if (g_str_has_prefix(name, *kind)) {
+                state->end_id = g_strdup(name + strlen(*kind));
+            }
+        }
+    }
+    g_slist_free(marks);
+}
+
+// Where it stops short now: the end of what is under the last message, too, put there since
+static void get_end_mark(history_state *state, GtkTextIter *where) {
+    p_gtk_text_buffer_get_iter_at_mark(state->buffer, where, state->end_mark);
+    for (const char **kind = message_ends; state->end_id != NULL && *kind != NULL; kind++) {
+        GtkTextMark *mark = get_mark(state->buffer, *kind, state->end_id);
+        GtkTextIter at;
+        if (mark != NULL) {
+            p_gtk_text_buffer_get_iter_at_mark(state->buffer, &at, mark);
+            if (p_gtk_text_iter_compare(where, &at) < 0) {
+                *where = at;
+            }
+        }
+    }
+}
+
 // The newest lines taken off, down to the window's size, by whole messages: what came since the logs were read all of it
 static void trim_end(GtkIMHtml *imhtml, history_state *state, gint window) {
     if (window <= 0 || p_gtk_text_buffer_get_line_count(state->buffer) <= window) {
@@ -2905,6 +2955,8 @@ static void trim_end(GtkIMHtml *imhtml, history_state *state, gint window) {
     purple_debug_info(GOWHATSAPP_NAME, "Taking the lines from %d of %d off the conversation's end.\n", line, p_gtk_text_buffer_get_line_count(state->buffer));
     take_out(imhtml, state, &from, &to);
     state->stops_short = TRUE;
+    p_gtk_text_buffer_get_end_iter(state->buffer, &to);
+    set_end_mark(state, &to);
     set_place(&state->end, end.path, end.line);
     g_free(end.path);
 }
@@ -2964,15 +3016,14 @@ static gboolean load_earlier(gpointer data);
 /*
  * The oldest message of the logs with an ID: the ID, whether ours, when; FALSE if there is none.
  * And when the logs start, with their oldest line, an ID or not (lines logged before IDs were):
- * what the phone tells from then on, the logs have already; of that very second, only the
- * messages with the IDs given, spaces between them (NULL if a line there has none).
+ * what the phone tells from then on, the logs have already; of that very second, only the messages
+ * with the IDs given, spaces between them (start_sure: every line there has one). With them are those
+ * sent before, but logged after: a file offered, and accepted later.
  */
-static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *ours, time_t *when, time_t *start, char **start_ids) {
+static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *ours, time_t *when, time_t *start, char **start_ids, gboolean *start_sure) {
     GPtrArray *paths = list_logs(conv);
     GString *ids = g_string_new(NULL);
     gboolean found = FALSE, all_known = TRUE;
-    // the second of the start, as a line of that time has it: the minute depends on the log's time zone
-    char *second = NULL;
     *start = 0;
     // to the end: a file accepted later is logged late, with the time it was sent
     for (guint p = 0; p < paths->len; p++) {
@@ -2989,17 +3040,15 @@ static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *our
             // a message's line, its time in its header: not a notice's, which starts with its time
             const char *line_time = strstr(line, LOG_TIME_START);
             if (line_time != NULL && line_time != line) {
+                time_t logged_at = gowhatsapp_logged_time(path, line);
                 if (*start == 0) {
-                    *start = gowhatsapp_logged_time(path, line);
-                    second = g_strdup(purple_utf8_strftime("%S", localtime(start)));
+                    *start = logged_at;
                 }
-                // the time read only where it can be that one, there being many lines
-                const char *time_end = strstr(line_time, LOG_TIME_END);
-                gssize length = time_end != NULL ? time_end - line_time : -1;
-                if (g_strstr_len(line_time, length, second) == NULL || gowhatsapp_logged_time(path, line) != *start) {
-                    // of another time
+                if (logged_at == 0 || logged_at > *start) {
+                    // not known, or later
                 } else if (end == NULL) {
-                    all_known = FALSE;
+                    // one sent before says nothing of that second
+                    all_known = all_known && logged_at != *start;
                 } else {
                     const char *logged = marker + strlen(GOWHATSAPP_LOG_MARKER_START);
                     g_string_append_len(ids, logged, end - logged);
@@ -3022,8 +3071,8 @@ static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *our
         }
     }
     g_ptr_array_free(paths, TRUE);
-    g_free(second);
-    *start_ids = g_string_free(ids, !all_known);
+    *start_ids = g_string_free(ids, FALSE);
+    *start_sure = all_known;
     return found;
 }
 
@@ -3076,11 +3125,11 @@ static void ask_phone(PurpleConversation *conv, history_state *state) {
     state->asked_phone = TRUE;
     state->awaiting_phone = time(NULL);
     char *id = NULL, *start_ids = NULL;
-    gboolean ours = FALSE;
+    gboolean ours = FALSE, start_sure = FALSE;
     time_t when = 0, start = 0;
-    oldest_logged(conv, &id, &ours, &when, &start, &start_ids);
+    oldest_logged(conv, &id, &ours, &when, &start, &start_ids, &start_sure);
     purple_debug_info(GOWHATSAPP_NAME, "Asking the phone for %d messages of %s before %s.\n", count, purple_conversation_get_name(conv), id != NULL ? id : "the newest it knows");
-    state->phone_token = gowhatsapp_go_request_history_before(account, (char *)purple_conversation_get_name(conv), id != NULL ? id : "", ours, (long)when, (long)start, start_ids, count);
+    state->phone_token = gowhatsapp_go_request_history_before(account, (char *)purple_conversation_get_name(conv), id != NULL ? id : "", ours, (long)when, (long)start, start_ids, start_sure, count);
     if (state->phone_token == 0) {
         // not asked at all: nothing will come, asked again as scrolled to the top again
         state->awaiting_phone = 0;
@@ -3446,7 +3495,7 @@ static gboolean load_earlier(gpointer data) {
             GtkTextIter held;
             p_gtk_text_buffer_get_iter_at_mark(buffer, &held, m->data);
             // one of ours moved meanwhile, as a part's first mark, stays where it was moved to
-            if (line_mark_of(m->data) != NULL || m->data == state->live_mark || (ours && p_gtk_text_iter_compare(&held, &end) == 0)) {
+            if (line_mark_of(m->data) != NULL || m->data == state->live_mark || m->data == state->end_mark || (ours && p_gtk_text_iter_compare(&held, &end) == 0)) {
                 p_gtk_text_buffer_move_mark(buffer, m->data, &old_top);
             }
         }
@@ -3481,31 +3530,57 @@ static gboolean load_earlier(gpointer data) {
 }
 
 /*
- * The next lines of the logs written at the end, where it stops short of the newest; the earliest
- * go, beyond the window. Once at the newest, what comes is shown again. The view is kept with the
- * line that was at the bottom, unless told to go to the end.
+ * The next lines of the logs written at the end, where it stops short of the newest, before what
+ * was shown as it came meanwhile; the earliest go, beyond the window. Once at the newest, what
+ * comes is shown again. The view is kept with the line that was at the bottom, unless told to go
+ * to the end.
  */
 static void write_later(GtkIMHtml *imhtml, history_state *state, PurpleConversation *conv, guint count, gboolean keep_view) {
     log_place next = {NULL, 0};
     gboolean more = FALSE;
     GPtrArray *lines = take_newer(conv, &state->end, count, &next, &more);
     GtkTextBuffer *buffer = imhtml->text_buffer;
-    GtkTextIter end;
+    GtkTextIter end, where;
     p_gtk_text_buffer_get_end_iter(buffer, &end);
-    GtkTextMark *seen = p_gtk_text_buffer_create_mark(buffer, NULL, &end, TRUE);
-    GtkTextMark *at = p_gtk_text_buffer_create_mark(buffer, NULL, &end, FALSE);
-    write_lines(conv, imhtml, state, lines, FALSE, at, p_gtk_text_iter_get_offset(&end) > 0, FALSE);
+    where = end;
+    if (state->end_mark != NULL) {
+        get_end_mark(state, &where);
+    }
+    gboolean at_top = p_gtk_text_iter_get_offset(&where) == 0;
+    gboolean at_end = p_gtk_text_iter_compare(&where, &end) == 0;
+    GtkTextMark *seen = p_gtk_text_buffer_create_mark(buffer, NULL, &where, TRUE);
+    GtkTextMark *at = p_gtk_text_buffer_create_mark(buffer, NULL, &where, FALSE);
+    // what came meanwhile has its own line break before it, unless there was nothing above it
+    gboolean above = at_top && !at_end && lines->len > 0;
+    // marks of left gravity at the top would stay before what goes in: moved after it
+    GSList *at_start = above ? p_gtk_text_iter_get_marks(&where) : NULL;
+    GtkTextMark *shown = p_gtk_text_buffer_create_mark(buffer, NULL, &where, FALSE);
+    write_lines(conv, imhtml, state, lines, FALSE, at, !at_top, above);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &where, shown);
+    for (GSList *m = at_start; m != NULL; m = m->next) {
+        const char *name = p_gtk_text_mark_get_name(m->data);
+        if (name != NULL && g_str_has_prefix(name, "gowhatsapp-")) {
+            p_gtk_text_buffer_move_mark(buffer, m->data, &where);
+        }
+    }
+    g_slist_free(at_start);
+    p_gtk_text_buffer_delete_mark(buffer, shown);
     set_place(&state->end, next.path, next.line);
+    p_gtk_text_buffer_get_iter_at_mark(buffer, &where, at);
     if (!more) {
         state->stops_short = FALSE;
         set_place(&state->live, next.path, next.line);
-        p_gtk_text_buffer_get_end_iter(buffer, &end);
-        state->live_mark = p_gtk_text_buffer_create_mark(buffer, NULL, &end, TRUE);
+        state->live_mark = p_gtk_text_buffer_create_mark(buffer, NULL, &where, TRUE);
+        drop_end_mark(state);
+    } else {
+        set_end_mark(state, &where);
     }
     trim_start(imhtml, state, trim_window(state, conv), FALSE);
     if (keep_view) {
         p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, seen, 0, TRUE, 0, 1.0);
     } else {
+        p_gtk_text_buffer_get_end_iter(buffer, &end);
+        p_gtk_text_buffer_move_mark(buffer, at, &end);
         p_gtk_text_view_scroll_to_mark((GtkTextView *)imhtml, at, 0, TRUE, 0, 1.0);
     }
     p_gtk_text_buffer_delete_mark(buffer, at);
@@ -3679,6 +3754,7 @@ static void history_state_free(gpointer data) {
     g_free(state->live.path);
     g_free(state->end.path);
     g_free(state->after_cut.path);
+    g_free(state->end_id);
     g_free(state);
 }
 
@@ -3717,6 +3793,7 @@ static void write_newest(GtkIMHtml *imhtml, history_state *state, PurpleConversa
     p_gtk_text_buffer_delete_mark(imhtml->text_buffer, at);
     p_gtk_text_buffer_get_end_iter(imhtml->text_buffer, &end);
     state->live_mark = p_gtk_text_buffer_create_mark(imhtml->text_buffer, NULL, &end, TRUE);
+    drop_end_mark(state);
     state->stops_short = FALSE;
     if (lines->len > 0) {
         purple_debug_info(GOWHATSAPP_NAME, "Filled the conversation with %s with %u lines of its log.\n", purple_conversation_get_name(conv), lines->len);
@@ -3807,6 +3884,9 @@ void gowhatsapp_pidgin_history_cleared(PurpleConversation *conv) {
     if (old != NULL && old->live_mark != NULL) {
         p_gtk_text_buffer_delete_mark(old->buffer, old->live_mark);
         old->live_mark = NULL;
+    }
+    if (old != NULL) {
+        drop_end_mark(old);
     }
     p_gtk_imhtml_delete(imhtml, NULL, NULL);
     history_state *state = g_new0(history_state, 1);
