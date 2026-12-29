@@ -28,6 +28,8 @@
     MESSAGE_TYPE(group) \
     MESSAGE_TYPE(edit) \
     MESSAGE_TYPE(reactions) \
+    MESSAGE_TYPE(poll) \
+    MESSAGE_TYPE(deletion) \
     MESSAGE_TYPE(max) \
 
 #define GENERATE_MESSAGE_ENUM(ENUM) gowhatsapp_message_type_##ENUM,
@@ -80,6 +82,7 @@ struct gowhatsapp_message {
     char *hash_hex;
     uint64_t filesize;
     uintptr_t download_handle; // a reference to the structure needed for the actual download
+    int submission; /// of a poll drawn anew: which vote of ours was refused, as numbered in the window (0 for none)
 };
 typedef struct gowhatsapp_message gowhatsapp_message_t;
 

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -89,19 +90,20 @@ func parse_vote_command(text string) (bool, string, []int, error) {
 }
 
 /*
- * Votes in a poll from the message cache, replacing any earlier vote.
+ * Votes in a poll from the message cache (NULL if it was not found), replacing any earlier vote.
  *
  * Returns true on success.
  */
-func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_reference string, choices []int) bool {
+func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, cached_message *CachedMessage, choices []int) bool {
 	report := func(text string) {
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, text)
 	}
-	cached_message := handler.lookup_cached_poll(recipient, poll_reference)
 	if cached_message == nil {
 		report("Unable to vote: Poll not found in cache.")
 		return false
 	}
+	// taken from the cache before the send, which a message coming or deleted meanwhile may rearrange
+	id := cached_message.ID
 	pcm := GetAnyPollCreationMessage(&cached_message.Message)
 	options := pcm.GetOptions()
 	option_names := []string{}
@@ -130,7 +132,7 @@ func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_r
 			IsGroup:  cached_message.Chat.Server == types.GroupServer,
 		}
 	}
-	poll_info := types.MessageInfo{MessageSource: source, ID: cached_message.ID, Timestamp: cached_message.Timestamp}
+	poll_info := types.MessageInfo{MessageSource: source, ID: id, Timestamp: cached_message.Timestamp}
 	vote, err := handler.client.BuildPollVote(context.TODO(), &poll_info, option_names)
 	if err != nil {
 		report(fmt.Sprintf("Unable to vote: %v", err))
@@ -140,6 +142,10 @@ func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_r
 	if err != nil {
 		report(fmt.Sprintf("Error sending vote: %v", err))
 		return false
+	}
+	if own := handler.client.Store.ID; own != nil {
+		// no echo of it comes to this device
+		handler.note_vote(recipient, isGroup, *own, id, option_hashes(option_names), vote_given(vote.GetPollUpdateMessage(), time.Now()))
 	}
 	if len(option_names) == 0 {
 		report(fmt.Sprintf("Removed your vote in poll „%s“.", pcm.GetName()))
@@ -173,6 +179,9 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 		}
 		return handler.send_reaction(recipient, isGroup, reference, emoji)
 	}
+	if is_deletion, reference := parse_delete_command(body_text); is_deletion {
+		return handler.send_deletion(recipient, isGroup, reference)
+	}
 	if is_edit, reference, new_text := parse_edit_command(body_text); is_edit {
 		if len(image_ids) > 0 {
 			handler.edit_refused(recipient, isGroup, "an edit cannot add a picture.", new_text)
@@ -205,7 +214,7 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, fmt.Sprintf("Unable to vote: %v", err))
 			return false
 		}
-		return handler.send_poll_vote(recipient, isGroup, poll_reference, choices)
+		return handler.send_poll_vote(recipient, isGroup, handler.lookup_cached_poll(recipient, poll_reference), choices)
 	}
 	msg := &waE2E.Message{Conversation: &body_text}
 	expiration_days := purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0)

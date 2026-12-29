@@ -174,3 +174,148 @@ React to a message (as in R2), have the other account react to it too, and resta
 
 Since: reactions were kept only while connected; after a restart a message's line had only those
 come since.
+
+## Polls
+
+The polls are sent from the phone, or, with the branch "poll-create", by "New Poll..." in the
+conversation's menu, under More. Have a second account in the group (see above).
+
+### V1. Voting
+
+Send a poll of two answers, several allowed, to the test group. Tick one, press "Vote"; tick the
+other too, press "Change vote"; untick both, press "Retract vote". Then the same with a poll of
+which only one answer may be chosen.
+
+* Under the poll's text is each answer with a box to tick and a bar of its votes, then the button
+  and how many voted. The button can be pressed only once the ticks differ from the vote.
+* Each vote is counted at once, and the phone shows the same.
+* With one answer only, the boxes are round, choosing one votes at once, and once voted there is
+  a button "Retract vote".
+
+### V2. Others' votes, and ticks not voted yet
+
+In a poll with several answers allowed, tick one and do not vote. Meanwhile have the second
+account vote for the other answer, then for both, then withdraw its vote (`?vote <id> 2`,
+`?vote <id> 1 2` and `?vote <id>`, if it uses this plug-in).
+
+* The bars and the number of voters follow each vote; a changed vote replaces the one before.
+* Our tick stays through all of it, and is not counted until "Vote" is pressed.
+
+### V3. A vote missed
+
+Vote with the second account while the account in Pidgin is offline, then connect again.
+
+* The vote is counted after the reconnection; our own vote is still there.
+
+Then take the account in Pidgin offline again. In a poll which allows one answer choose one, other
+than our vote. In a poll which allows several and has no vote of ours yet, tick an answer (the
+button cannot be pressed before that) and press "Vote".
+
+* A window tells that the account is not connected. The round buttons go back to our vote, and the
+  ticks stay: after the reconnection both can be voted with.
+
+### V4. A poll deleted
+
+Delete the poll for everyone (`?delete <id>`).
+
+* Its answers, bars and button go; there is nothing left to vote with.
+
+Since: a poll drawn anew forgot what was ticked, or ticked another answer of the same name.
+
+## Deletions
+
+### D1. A message deleted for everyone
+
+Have the second account send the test group a message, and delete it for everyone (from the phone
+of that account, or `?delete <a word of it>` from its client).
+
+* The message is struck out where it stands; the notice "deleted message ..." follows, as before.
+* With "Keep messages deleted for everyone, struck out" unticked in the account's settings, it is
+  taken out of the conversation instead, with the line of its reactions, if any.
+* The log has the message as it was, and the notice.
+
+### D2. Deleting a message of ours
+
+With the account's "Number of messages to cache" above zero (say 100), send the test group a
+message from Pidgin, right-click it, and pick "Delete Message...".
+
+* A dialog asks first; "Cancel" leaves it as it was.
+* "Delete" takes it off every member's device; in Pidgin it is struck out (or taken out), and a
+  notice says we deleted it. Log: `Deleting message <id>`.
+* A message of someone else's has no "Delete Message..." in its menu.
+
+### D3. Deleted messages as chosen for a chat
+
+Right-click the test group in the buddy list (or its conversation's tab, or Conversation > More).
+
+* With the account keeping deleted messages, the menu offers "Take Out Messages Deleted for
+  Everyone"; picked, a message then deleted for everyone in that group (as in D2) is taken out,
+  while another chat's are still struck out. The menu now offers "Strike Out Messages Deleted
+  for Everyone" and "Messages Deleted for Everyone as for the Account".
+* "Messages Deleted for Everyone as for the Account" brings the account's setting back, and the
+  item goes from the menu.
+* With the message store, a conversation filled again from the logs (closed and opened) shows its
+  deleted messages as the chat has it.
+
+Since: the choice for a chat.
+
+## History
+
+Before these: the conversations logged, as HTML (Preferences, Logging: "HTML", conversations
+logged), as only those logs are read back; the account's "Number of messages to cache" above zero
+(say 100), so that a message shown can be reacted to, edited and deleted; and the test group with
+well over 100 lines logged (send or receive them, or keep its logs from earlier tests), so that H2
+and H3 reach past one page and past the window: in two logs at least (a restart of Pidgin begins
+another), each with a picture in it. The menus of messages need them in the cache, which a restart
+empties: send one or two after the last restart, and try the menus on those.
+
+### H1. A conversation opened
+
+Close the test group's conversation, or restart Pidgin, and have a message come to it (or open it
+from the buddy list).
+
+* The conversation opens with its latest 50 lines from its logs, as logged, pictures and all, and
+  then the message that came; the debug log says `Filled the conversation with <chat> with <n>
+  lines of its log`. Nothing is logged twice: the log has the new message only.
+* It opens at its end, the newest line at the bottom, not at the top of the lines written.
+* A message from those lines that the plug-in wrote, with its ID in the log (a comment the
+  conversation does not show), has its menu: it can be reacted to, and, if ours and recent, edited
+  and deleted, as one shown since.
+* A message from those lines with reactions kept by the plug-in (R6) has its line of reactions
+  under it, as one shown since; going back (H2) writes those of earlier messages too.
+* With Pidgin's own History plugin loaded, its lines come too: leave it off.
+
+### H2. Going back
+
+Scroll the test group's conversation, filled as in H1, to its top; then turn the mouse wheel up
+there, until both logs' pictures have been seen.
+
+* The next 50 older lines of its logs come above, the line read before staying where it was in
+  the window; the debug log says `Filled the conversation with <chat> with <n> earlier lines of its
+  log`. Again, at the top, until the logs have no more.
+* Lines from more than one log, across days and restarts, come in their order, each picture with
+  its own log's.
+
+### H3. Kept to a window
+
+With Pidgin's scrollback (`/pidgin/conversations/scrollback_lines` in `prefs.xml`) set low for the
+test, say 120 lines, so that the window is 100, go back as in H2 past 100 lines. Pidgin reads that
+file as it starts only, and writes it as it goes: quit Pidgin, note the value and change it, then
+start Pidgin again; the same to put it back.
+
+* The newest lines go off the end, whole messages, as earlier ones come above (debug log: `Taking
+  the lines from <n> of <m> off the conversation's end`); a message coming meanwhile is logged, not
+  shown.
+* Scrolled to the end, the next 50 lines come from the logs, the earliest going off the top, until
+  the newest, the message that came among them (`... later lines of its log, up to the newest`);
+  what comes after that is shown at once again.
+* Sending a message while it stops short takes the conversation to the newest, the message sent
+  last, once.
+* A message coming meanwhile, with another tab or window in front, marks the tab as having unseen
+  messages, as one shown does; looking at the tab clears that.
+* With logging turned off for the conversation (its menu Options), a message received, and logging
+  turned on again, going back and sending take nothing off: that message, in no log, stays.
+* A message read back and still in the cache is reacted to, edited and deleted from its menu as any
+  other.
+
+Put the scrollback back afterwards, with Pidgin not running.
