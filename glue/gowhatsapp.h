@@ -15,6 +15,8 @@ typedef struct {
     PurpleRoomlist *roomlist;
     // when this connection was established
     time_t connected_at_timestamp;
+    // not before this may a new conversation ask the phone for history, see history.c
+    time_t history_requests_from;
 } WhatsappProtocolData;
 
 // options
@@ -35,6 +37,32 @@ void gowhatsapp_process_message(gowhatsapp_message_t *gwamsg);
 // display_message
 void gowhatsapp_display_text_message(PurpleAccount *account, const gchar * senderJid, const gchar * remoteJid, const gchar * text, const time_t timestamp, const gboolean isGroup, const gboolean isOutgoing, const gchar * name, PurpleMessageFlags flags, const gchar * messageId);
 
+// edit
+void gowhatsapp_show_edit(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_show_reactions(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_show_poll(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_hide_poll(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_show_deletion(gowhatsapp_message_t *gwamsg);
+// whether messages deleted for everyone are struck out in the chat (else taken out); see edit.c
+gboolean gowhatsapp_keeps_deleted(PurpleAccount *account, const char *chat, gboolean isGroup);
+gboolean wipesDeletedMessages(PurpleAccount *account, PurpleBlistNode *node, gboolean own);
+void setWipesDeletedMessages(PurpleBlistNode *node, gboolean own, gboolean wipe);
+void gowhatsapp_deletions_init(PurplePlugin *plugin);
+void gowhatsapp_deletions_uninit(void);
+// blocking
+void gowhatsapp_add_deny(PurpleConnection *pc, const char *who);
+void gowhatsapp_rem_deny(PurpleConnection *pc, const char *who);
+void gowhatsapp_handle_blocked(gowhatsapp_message_t *gwamsg);
+// forward
+void gowhatsapp_ask_forward(PurpleAccount *account, const char *chat, const char *id);
+void gowhatsapp_forward_file(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_forward_init(PurplePlugin *plugin);
+void gowhatsapp_forward_uninit(void);
+// wa_links
+void gowhatsapp_links_init(PurplePlugin *plugin);
+void gowhatsapp_links_uninit(void);
+void gowhatsapp_handle_invite(PurpleConnection *pc, gowhatsapp_message_t *gwamsg);
+
 // message_filtering
 gboolean gowhatsapp_append_message_id_if_not_exists(PurpleAccount *account, char *message_id);
 gboolean gowhatsapp_message_is_new_enough(PurpleAccount *account, const time_t ts);
@@ -49,8 +77,10 @@ gchar *gowhatsapp_roomlist_serialize(PurpleRoomlistRoom *room);
 GList * gowhatsapp_chat_info(PurpleConnection *pc);
 GHashTable * gowhatsapp_chat_info_defaults(PurpleConnection *pc, const char *chat_name);
 void gowhatsapp_chat_set_participants(PurpleConvChat *conv_chat, char **participants);
+void gowhatsapp_title_group_chats(PurpleAccount *account);
 void gowhatsapp_roomlist_add_room(PurpleConnection *pc, char *remoteJid, char *name);
 void gowhatsapp_handle_group(PurpleConnection *pc, gowhatsapp_message_t *gwamsg);
+void gowhatsapp_show_group_update(gowhatsapp_message_t *gwamsg);
 void gowhatsapp_free_name(PurpleConversation *conv);
 char *gowhatsapp_get_cb_alias(PurpleConnection *gc, int id, const char *who);
 
@@ -58,6 +88,7 @@ char *gowhatsapp_get_cb_alias(PurpleConnection *gc, int id, const char *who);
 PurpleBuddy * gowhatsapp_ensure_buddy_in_blist(PurpleAccount *account, const char *remoteJid, const char *display_name);
 PurpleChat * gowhatsapp_ensure_group_chat_in_blist(PurpleAccount *account, const char *remoteJid, const char *topic);
 PurpleGroup * gowhatsapp_get_purple_group();
+void gowhatsapp_buddy_in_contacts(PurpleAccount *account, const char *identifier);
 PurpleChat * gowhatsapp_find_blist_chat(PurpleAccount *account, const char *jid);
 void gowhatsapp_add_buddy(PurpleConnection *pc, PurpleBuddy *buddy, PurpleGroup *group);
 void gowhatsapp_tooltip_text(PurpleBuddy *buddy, PurpleNotifyUserInfo *info, gboolean full);
@@ -65,18 +96,65 @@ void gowhatsapp_assume_buddy_away(PurpleAccount *account, PurpleBuddy *buddy);
 void gowhatsapp_for_all_buddies(PurpleAccount *account, void(*func)(PurpleAccount *, PurpleBuddy *));
 
 // send_message
+void gowhatsapp_send_init(PurplePlugin *plugin);
+void gowhatsapp_send_uninit(void);
+// The echo written next is of the reply sent with this ID, if it is one: it gets its quote (none if NULL)
+void gowhatsapp_echo_quote(const char *id);
+// A file sent to who while its conversation's reply bar is up answers the message it names: FALSE,
+// the error told, if that message is not found
+gboolean gowhatsapp_reply_with_file(PurpleAccount *account, const char *who);
 int gowhatsapp_send_im(PurpleConnection *pc, const gchar *who, const gchar *message, PurpleMessageFlags flags);
 unsigned int gowhatsapp_send_typing(PurpleConnection *pc, const gchar *who, PurpleTypingState state);
 int gowhatsapp_send_chat(PurpleConnection *pc, int id, const gchar *message, PurpleMessageFlags flags);
 
 // handle_attachment
 void gowhatsapp_handle_attachment(gowhatsapp_message_t *gwamsg);
+gboolean gowhatsapp_alias_fits_path(const char *alias);
+void gowhatsapp_attachment_aliases(gowhatsapp_message_t *gwamsg, const char **chat_alias, const char **buddy_alias, PurpleMessageFlags *flags);
+#ifndef WIN32
+void create_symlinks(PurpleAccount *account, const char *template, time_t timestamp, const char *hash, const char *filename, const char *extension, const char *remote, const char *sender, const char *chat_alias, const char *buddy_alias, const char *messageid, PurpleMessageFlags flags);
+#endif
 char * gowhatsapp_attachment_fill_template(const char *template, time_t timestamp, const char *hash, const char *filename, const char *extension, const char *remote, const char *sender, const char *title, const char *alias, const char *messageid, PurpleMessageFlags flags);
+
+// media (shown at once in Pidgin, fetched in the background)
+void gowhatsapp_media_init(PurplePlugin *plugin);
+
+// account removal: its conversations kept, logged out, its data here offered for deletion
+void gowhatsapp_account_removal_init(PurplePlugin *plugin);
+void gowhatsapp_account_removal_uninit(void);
+void gowhatsapp_account_logout_done(char *text);
+void gowhatsapp_media_uninit(void);
+// before the account goes: what waits to be logged is, and its media are forgotten
+void gowhatsapp_media_forget_account(PurpleAccount *account);
+void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_media_fetched(gowhatsapp_message_t *gwamsg);
+// opens the cache of downloads in the desktop's file manager
+void gowhatsapp_open_media_cache(void);
+void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg, gboolean old);
+void gowhatsapp_media_verdict(gowhatsapp_message_t *gwamsg);
+gboolean gowhatsapp_media_caption_edited(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_media_dropped(gowhatsapp_message_t *gwamsg);
+GList *gowhatsapp_blist_node_menu(PurpleBlistNode *node);
 
 // send_file
 PurpleXfer * gowhatsapp_new_xfer(PurpleConnection *pc, const char *who);
 void gowhatsapp_send_file(PurpleConnection *pc, const gchar *who, const gchar *filename);
+void gowhatsapp_send_file_cancel_all(PurpleAccount *account);
+// While set, in the main loop, what Go hands over is done at once (bridge.c)
+void gowhatsapp_bridge_at_once(gboolean at_once);
 void gowhatsapp_chat_send_file(PurpleConnection *pc, int id, const char *filename);
+
+// where a message's line is in Pidgin's log, for the store of messages
+long gowhatsapp_log_place(PurpleLog *log, const char **path);
+void gowhatsapp_store_logged(PurpleLog *log, PurpleAccount *account, const char *id, gboolean edit);
+void gowhatsapp_store_logged_conv(PurpleConversation *conv, const char *id, gboolean edit);
+// done to a chat on another device (gowhatsapp_message_type_chat_action)
+void gowhatsapp_chat_action(gowhatsapp_message_t *gwamsg);
+// what is known of a contact or a group
+void gowhatsapp_get_info(PurpleConnection *pc, const char *who);
+void gowhatsapp_show_info(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_info_init(PurplePlugin *plugin);
+void gowhatsapp_info_uninit(void);
 
 // presence
 void gowhatsapp_handle_presence(PurpleAccount *account, char *remoteJid, char available, time_t last_seen);
@@ -90,6 +168,13 @@ void gowhatsapp_handle_profile_picture(gowhatsapp_message_t *gwamsg);
 // receipts
 void gowhatsapp_receipts_init(PurpleConnection *pc);
 
+// history fetched from the primary device
+void gowhatsapp_history_init(PurpleConnection *pc);
+void gowhatsapp_display_history_message(gowhatsapp_message_t *gwamsg);
+void gowhatsapp_history_suppress_requests(gboolean suppress);
+void gowhatsapp_history_linked(PurpleAccount *account);
+void gowhatsapp_history_offer_link(PurpleConnection *pc);
+
 // commands
 enum gowhatsapp_command {
     GOWHATSAPP_COMMAND_NONE = 0,
@@ -97,7 +182,11 @@ enum gowhatsapp_command {
     GOWHATSAPP_COMMAND_CONTACTS,
     GOWHATSAPP_COMMAND_PARTICIPANTS,
     GOWHATSAPP_COMMAND_PRESENCE,
-    GOWHATSAPP_COMMAND_LOGOUT
+    GOWHATSAPP_COMMAND_LOGOUT,
+    GOWHATSAPP_COMMAND_MUTE,
+    GOWHATSAPP_COMMAND_UNMUTE
 };
 enum gowhatsapp_command is_command(const char *message);
 int execute_command(PurpleConnection *pc, const gchar *message, const gchar *who, PurpleConversation *conv);
+void gowhatsapp_mute_commands_init(void);
+void gowhatsapp_mute_commands_uninit(void);

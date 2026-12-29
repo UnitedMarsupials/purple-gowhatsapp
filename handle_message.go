@@ -9,13 +9,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
-	"golang.org/x/net/html"
 )
 
 func GetAnyPollCreationMessage(message *waE2E.Message) *waE2E.PollCreationMessage {
@@ -45,8 +45,6 @@ func format_location(lm *waE2E.LocationMessage) string {
 	if address := lm.GetAddress(); address != "" {
 		text += "\n" + address
 	}
-	lat, lon := lm.GetDegreesLatitude(), lm.GetDegreesLongitude()
-	text += fmt.Sprintf("\n%f, %f\nhttps://www.openstreetmap.org/?mlat=%f&mlon=%f", lat, lon, lat, lon)
 	if url := lm.GetURL(); url != "" {
 		text += "\n" + url
 	}
@@ -92,11 +90,12 @@ func format_contact(display_name string, vcard string) string {
 /*
  * Describes a message by looking it up in the message cache,
  * e.g. for telling which message a reaction or a deletion refers to.
+ * Only one of the chat told about it is described: no other's text shown there.
  */
-func (handler *Handler) describe_cached_message(id string) string {
+func (handler *Handler) describe_cached_message(chat types.JID, id string) string {
 	quote := fmt.Sprintf("unknown message with ID %s", id)
 	cached_message := handler.lookup_cached_message_by_id(id)
-	if cached_message != nil {
+	if cached_message != nil && slices.Contains(handler.chat_addresses(chat), cached_message.Chat.ToNonAD()) {
 		//handler.log.Infof("Lookup yielded message: %#v", &cached_message.Message)
 		text := cached_message.Message.GetConversation()
 		if cached_message.Message.ExtendedTextMessage != nil {
@@ -128,15 +127,13 @@ func (handler *Handler) describe_cached_message(id string) string {
 			if cached_message.Message.DocumentMessage != nil {
 				message_type = "document"
 			}
+			if poll := GetAnyPollCreationMessage(&cached_message.Message); poll != nil {
+				message_type = fmt.Sprintf("poll „%s“", poll.GetName())
+			}
 			quote = fmt.Sprintf("%s from %s", message_type, cached_message.Timestamp.Format(time.RFC822))
 		}
 	}
 	return quote
-}
-
-func escape_text(text string) string {
-	// WhatsApp is a plain-text protocol (allowing < and >), but Pidgin expects HTML (demanding br and swallowing things which are looking like tags)
-	return strings.ReplaceAll(html.EscapeString(text), "\n", "<br>")
 }
 
 func (handler *Handler) handle_message(message *waE2E.Message, info types.MessageInfo, evt *events.Message) {
@@ -147,6 +144,11 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 			handler.log.Infof("Ignoring channel (newsletter) message.")
 			return
 		}
+	}
+	if llm := message.GetLiveLocationMessage(); llm != nil && message.LocationMessage == nil {
+		// Shown, and forwarded, as the position it was shared from.
+		message.LocationMessage = live_location(llm)
+		message.LiveLocationMessage = nil
 	}
 	text := ""
 	if info.MessageSource.Chat == types.StatusBroadcastJID {
@@ -180,20 +182,46 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 		handler.log.Infof("Ignoring SenderKeyDistributionMessage.")
 		return
 	}
+	if child := message.GetAssociatedChildMessage().GetMessage(); child != nil {
+		// another form of a medium sent before, such as a photo in HD, or else a message of its own
+		// elsewhere than in Pidgin's window, such a form is shown as a message of its own
+		if pidgin_shows_media() && handler.handle_associated_media(message, child, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.Sender.ToNonAD().String(), info.ID, info.Timestamp) {
+			// not shown, but known, should a reaction or a deletion name it
+			handler.add_to_cache(child, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)
+			return
+		}
+		message = child
+	}
 	isEdit := false
+	edited_id := ""
+	note := "" // HTML after the text: a deleted message's link to its versions
 	{
 		if pm := message.GetProtocolMessage(); pm != nil {
 			if em := pm.GetEditedMessage(); em != nil {
 				message = em
 				isEdit = true
+				edited_id = pm.GetKey().GetID()
 			} else if pm.Type != nil && pm.GetType() == waE2E.ProtocolMessage_REVOKE {
+				defer handler.forget_edited(pm.GetKey().GetID()) // once told of, below
 				// the sender deleted a message for everyone
 				// Type must be checked for presence since REVOKE is the enum's zero value
-				text += fmt.Sprintf("deleted %s.", handler.describe_cached_message(pm.GetKey().GetID()))
+				deleted_id := pm.GetKey().GetID()
+				described := handler.describe_cached_message(info.MessageSource.Chat, deleted_id)
+				versions := handler.versions_note(info.MessageSource.Chat, deleted_id)
+				// struck out, or taken out, where it stands; wiped, nothing of it told any more
+				if handler.show_deletion(info.MessageSource.Chat, info.MessageSource.IsGroup, handler.deleted_is_own(info.MessageSource.IsFromMe, pm.GetKey()), deleted_id, handler.sent_at(deleted_id), wipe_as_set) {
+					described, versions = "a message", ""
+				}
+				text += fmt.Sprintf("deleted %s.", described)
+				note = versions
+				handler.forget_cached_message(deleted_id)
 			}
 		}
 	}
 	text += message.GetConversation()
+	// WhatsApp's own invitation to a group: its caption, the invitation told after it
+	text += message.GetGroupInviteMessage().GetCaption()
+	quote := "" // HTML, before the text
 	{
 		etm := message.ExtendedTextMessage
 		if etm != nil {
@@ -201,18 +229,9 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 			// link messages have message.Conversation set to nil anyway
 			// it should be safe to overwrite here
 			// quoted message repeats the text
-			ci := etm.ContextInfo
-			if ci != nil {
-				cm := ci.QuotedMessage
-				// the quoted message may itself be an extended text (a reply, a mention or a link)
-				quoted := cm.GetConversation()
-				if quoted == "" {
-					quoted = cm.GetExtendedTextMessage().GetText()
-				}
-				if quoted != "" {
-					quotelines := strings.Split(quoted, "\n")
-					text = "> " + strings.Join(quotelines, "\n> ") + "\n"
-				}
+			if ci := etm.ContextInfo; ci != nil && ci.QuotedMessage != nil {
+				// a reply: who wrote what it answers, linked to it, over its text
+				quote = handler.quote_header(info.MessageSource.Chat, ci)
 			}
 			if etm.Text != nil {
 				etmText := *etm.Text
@@ -237,12 +256,14 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 	{
 		rm := message.GetReactionMessage()
 		if rm != nil && rm.Text != nil && rm.Key != nil && rm.Key.ID != nil {
-			quote := handler.describe_cached_message(rm.Key.GetID())
+			quote := handler.describe_cached_message(info.MessageSource.Chat, rm.Key.GetID())
 			if *rm.Text == "" {
 				text += fmt.Sprintf("removed their reaction to %s.", quote)
 			} else {
 				text += fmt.Sprintf("reacted with %s to %s.", *rm.Text, quote)
 			}
+			// the line of reactions under the message too
+			handler.note_reaction(info.MessageSource.Chat, info.MessageSource.IsGroup, info.MessageSource.Sender, rm.Key.GetID(), rm.GetText())
 		}
 	}
 	{
@@ -262,25 +283,30 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 			selectable_options := pcm.GetSelectableOptionsCount()
 			switch selectable_options {
 			case 0:
-				text += "One may chose multiple answers."
+				text += "One may choose multiple answers."
 			case 1:
-				text += "One may chose one answer."
+				text += "One may choose one answer."
 			default:
-				text += fmt.Sprintf("One may chose up to %d answers.", selectable_options)
+				text += fmt.Sprintf("One may choose up to %d answers.", selectable_options)
 			}
 		}
 	}
+	// links after the text, as HTML
+	links := ""
 	{
 		if lm := message.GetLocationMessage(); lm != nil {
 			text = format_location(lm)
+			links = location_link(lm)
 		}
 		if cm := message.GetContactMessage(); cm != nil {
 			text = format_contact(cm.GetDisplayName(), cm.GetVcard())
+			links = handler.contact_link(cm.GetDisplayName(), cm.GetVcard(), info.ID, 1)
 		}
 		if cam := message.GetContactsArrayMessage(); cam != nil {
 			contacts := make([]string, 0, len(cam.GetContacts()))
-			for _, cm := range cam.GetContacts() {
+			for i, cm := range cam.GetContacts() {
 				contacts = append(contacts, format_contact(cm.GetDisplayName(), cm.GetVcard()))
+				links += handler.contact_link(cm.GetDisplayName(), cm.GetVcard(), info.ID, i+1)
 			}
 			text = strings.Join(contacts, "\n")
 		}
@@ -296,6 +322,11 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 				if err != nil {
 					handler.log.Warnf("Failed to decrypt poll vote: %v", err)
 				} else {
+					hashes := []string{}
+					for _, option_hash := range decrypted.SelectedOptions {
+						hashes = append(hashes, fmt.Sprintf("%X", option_hash))
+					}
+					defer handler.note_vote(info.MessageSource.Chat, info.MessageSource.IsGroup, info.MessageSource.Sender, cached_message.ID, hashes, vote_given(pum, info.Timestamp))
 					pcm := GetAnyPollCreationMessage(&cached_message.Message)
 					text = fmt.Sprintf("voted in poll „%s“ for", pcm.GetName())
 					if len(decrypted.SelectedOptions) == 0 {
@@ -331,17 +362,53 @@ func (handler *Handler) handle_message(message *waE2E.Message, info types.Messag
 			}
 		}
 	}
-	if text != "" {
-		if isEdit {
-			text = "[EDIT] " + text
-		}
-		text := escape_text(text)
-		// note: info.PushName always denotes the sender (not the chat)
-		purple_display_text_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, false, info.MessageSource.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, text, &info.ID)
+	if !isEdit && is_forwarded(message) {
+		// said before the message, as the phone does: a line of its own, the message's own after it;
+		// its first part, under its ID, so taken out with it, while its body is the next part
+		purple_display_text_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, false, info.MessageSource.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, "<i>Forwarded</i>", &info.ID)
 	}
-	if !isEdit { // edited messages contain the changed texts, but attachments are absent since they cannot be changed
-		handler.handle_attachment(message, info.ID, info.MessageSource, info.Timestamp)
+	if isEdit {
+		// the edited message's new text or caption; its attachments cannot change
+		if text == "" {
+			text = message_text(message)
+		}
+		handler.show_edit(info.MessageSource.Chat, info.MessageSource.IsGroup, info.MessageSource.Sender, &info.PushName, info.Timestamp, edited_id, message, text)
+		return
+	}
+	if info.MessageSource.IsGroup && !info.MessageSource.IsFromMe && handler.mentions_me(message) {
+		remember_mentioning(handler.account, info.ID)
+	}
+	if text != "" {
+		text := quote + escape_text(text) + links
+		// note: info.PushName always denotes the sender (not the chat)
+		purple_display_text_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, false, info.MessageSource.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, text+note, &info.ID)
+	}
+	handler.handle_attachment(message, info.ID, info.MessageSource, evt.Info.MessageSource, info.Timestamp)
+	if evt.IsViewOnce {
+		mark_view_once(message)
+	}
+	if unhandled := describe_unhandled(message); unhandled != "" {
+		// what they say is the sender's, and not for the debug log
+		handler.log.Warnf("Message %s has parts not handled.", info.ID)
+		purple_display_text_message(handler.account, info.MessageSource.Chat.ToNonAD().String(), info.MessageSource.IsGroup, false, info.MessageSource.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, escape_text(unhandled), &info.ID)
 	}
 	// evt.Info still holds the chat and sender as received, before the conversions above
 	handler.add_to_cache(message, info.ID, info.MessageSource.Chat, info.MessageSource.Sender, evt.Info.MessageSource, info.Timestamp)
+	/* Unread until seen here, or read elsewhere (see read_sync.go), and its receipt, as the setting
+	 * says when: not for our own, nor an edit (of a message receipted already), nor a status
+	 * (which would tell its author it was viewed) */
+	if !evt.Info.IsFromMe && !isEdit && evt.Info.Chat != types.StatusBroadcastJID {
+		chat := info.MessageSource.Chat.ToNonAD()
+		handler.note_unread(chat, evt.Info.ID, evt.Info.Chat, evt.Info.Sender)
+		handler.mark_read_defer(evt.Info.ID, chat, evt.Info.Chat, evt.Info.Sender)
+		handler.mark_read_if_on_receival(chat)
+	}
+	if !isEdit {
+		// an invitation in it told after it, once
+		handler.expand_invitations(message, info)
+	}
+	if GetAnyPollCreationMessage(message) != nil {
+		// its answers to vote for, under it, once it is known
+		handler.show_poll(info.MessageSource.Chat, info.MessageSource.IsGroup, info.ID)
+	}
 }

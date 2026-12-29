@@ -1,5 +1,8 @@
 #include "gowhatsapp.h"
 #include "constants.h"
+#include "libwhatsmeow.h"
+#include "member_mute.h"
+#include "pidgin_edit.h"
 
 void gowhatsapp_display_text_message(
     PurpleAccount *account, 
@@ -42,6 +45,12 @@ void gowhatsapp_display_text_message(
         }
     } else {
         flags |= PURPLE_MESSAGE_RECV;
+        // in a group, one mentioning the user, or answering one of the user's, as the sender's app says
+        // unless the member's mentions are muted, everywhere or in this group
+        if (isGroup && messageId != NULL && gowhatsapp_go_mentions_me(account, (char *)messageId) &&
+            !gowhatsapp_member_mentions_muted(account, remoteJid, senderJid)) {
+            flags |= PURPLE_MESSAGE_NICK;
+        }
     }
 
     // add message ID to visible text
@@ -53,6 +62,20 @@ void gowhatsapp_display_text_message(
         text_with_id = g_strdup(text); // MEMCHECK: released here (see below)
     }
     
+    // In Pidgin, the log keeps which message a line is, as a comment after it, which the conversation
+    // takes out again, so that the line read back from the log can be edited and reacted to too.
+    // Not where the message may go on to others, as through a bridge.
+    if (messageId != NULL && !(flags & PURPLE_MESSAGE_SYSTEM) && purple_strequal(purple_core_get_ui(), "gtk-gaim") &&
+        !purple_account_get_bool(account, GOWHATSAPP_BRIDGE_COMPATIBILITY_OPTION, FALSE)) {
+        char *marked = g_strdup_printf("%s" GOWHATSAPP_LOG_MARKER_START "%s" GOWHATSAPP_LOG_MARKER_END, text_with_id, messageId);
+        g_free(text_with_id);
+        text_with_id = marked;
+    }
+
+    // Pidgin's window marks where the message is, so that an edit can be written over it; not a notice about it
+    gowhatsapp_pidgin_writing_message(flags & PURPLE_MESSAGE_SYSTEM ? NULL : messageId);
+    // one's own sent from here, echoed once sent: a reply's with its quote
+    gowhatsapp_echo_quote((flags & PURPLE_MESSAGE_SEND) && !(flags & PURPLE_MESSAGE_REMOTE_SEND) ? messageId : NULL);
     if (isGroup) {
         gowhatsapp_enter_group_chat(connection, remoteJid, NULL);
         purple_serv_got_chat_in(connection, g_str_hash(remoteJid), senderJid, flags, text_with_id, timestamp);
@@ -72,6 +95,7 @@ void gowhatsapp_display_text_message(
             purple_serv_got_im(connection, remoteJid, text_with_id, flags, timestamp);
         }
     }
+    gowhatsapp_pidgin_writing_message(NULL);
     
     g_free(text_with_id);
 }

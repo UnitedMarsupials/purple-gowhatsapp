@@ -1,6 +1,8 @@
 #include "gowhatsapp.h"
+#include "pidgin_edit.h"
 #include "constants.h"
 #include "libwhatsmeow.h" // for gowhatsapp_go_query_contacts
+#include "pidgin_edit.h"
 
 static const char *gowhatsapp_message_type_string[] = {
     FOREACH_MESSAGE_TYPE(GENERATE_STRING)
@@ -25,9 +27,20 @@ static gboolean gowhatsapp_message_is_old(gowhatsapp_message_t *gwamsg) {
  * 
  * Additionally requests the profile picture of each buddy.
  */
+/* Coming online brings whole conversations into being at once, one per group
+ * where chats are joined automatically, and every one of them would otherwise
+ * read as the user opening it. See glue/history.c. */
+#define GOWHATSAPP_HISTORY_GRACE_SECONDS 15
+
 static void gowhatsapp_connection_set_online(PurpleConnection *connection) {
     PurpleAccount *account = purple_connection_get_account(connection);
+    WhatsappProtocolData *wpd = (WhatsappProtocolData *)purple_connection_get_protocol_data(connection);
     purple_connection_set_state(connection, PURPLE_CONNECTION_CONNECTED);
+    gowhatsapp_title_group_chats(account);
+
+    if (wpd != NULL) {
+        wpd->history_requests_from = time(NULL) + GOWHATSAPP_HISTORY_GRACE_SECONDS;
+    }
 
     // display all buddies as "away"
     gowhatsapp_for_all_buddies(account, gowhatsapp_assume_buddy_away);
@@ -66,6 +79,11 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
     if (!gwamsg->timestamp) {
         gwamsg->timestamp = time(NULL);
     }
+
+    /* Handling a message can bring its conversation into being, whatever kind of
+     * message it is, and that is not the user opening it. See glue/history.c. */
+    gowhatsapp_history_suppress_requests(TRUE);
+
     switch(gwamsg->msgtype) {
         case gowhatsapp_message_type_error:
             if (gwamsg->subtype == 0) {
@@ -80,12 +98,19 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
             break;
         case gowhatsapp_message_type_pairing_succeeded:
             gowhatsapp_close_qrcode(gwamsg->account);
+            // linked by this version, which asks for history as it links
+            gowhatsapp_history_linked(gwamsg->account);
             break;
         case gowhatsapp_message_type_credentials:
             gowhatsapp_store_credentials(gwamsg->account, gwamsg->text);
             break;
         case gowhatsapp_message_type_connected:
             gowhatsapp_close_qrcode(gwamsg->account);
+            gowhatsapp_history_offer_link(pc);
+            if (gwamsg->name != NULL && gwamsg->name[0] != '\0') {
+                // as Pidgin names us in a group's members and our own lines, without an alias of the account
+                purple_connection_set_display_name(pc, gwamsg->name);
+            }
             if (purple_account_get_bool(gwamsg->account, GOWHATSAPP_REQUEST_CONTACTS_AFTER_LOGIN_OPTION, TRUE)) {
                 // after connecting, fetch contacts.
                 // results will come in asyncronously, see next case
@@ -107,6 +132,9 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
                 gowhatsapp_roomlist_get_list(pc);
             } else {
                 gowhatsapp_ensure_buddy_in_blist(gwamsg->account, gwamsg->remoteJid, gwamsg->name);
+                if (gwamsg->subtype == 1) {
+                    gowhatsapp_buddy_in_contacts(gwamsg->account, gwamsg->remoteJid);
+                }
             }
             break;
         case gowhatsapp_message_type_disconnected:
@@ -114,11 +142,50 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
             gowhatsapp_close_qrcode(gwamsg->account);
             break;
         case gowhatsapp_message_type_text:
-            if (!gowhatsapp_message_is_old(gwamsg)) {
+            if (gwamsg->subtype == gowhatsapp_text_subtype_history) {
+                // a replay requested from the primary device, not fresh news;
+                // deliberately exempt from the discard-old-messages gate
+                gowhatsapp_display_history_message(gwamsg);
+            } else if (!gowhatsapp_message_is_old(gwamsg)) {
                 gowhatsapp_display_text_message(gwamsg->account, gwamsg->senderJid, gwamsg->remoteJid, gwamsg->text, gwamsg->timestamp, gwamsg->isGroup, gwamsg->isOutgoing, gwamsg->name, 0, gwamsg->messageId);
             }
             break;
+        case gowhatsapp_message_type_deletion:
+            gowhatsapp_hide_poll(gwamsg);
+            gowhatsapp_show_deletion(gwamsg);
+            break;
+        case gowhatsapp_message_type_forward_file:
+            gowhatsapp_forward_file(gwamsg);
+            break;
+        case gowhatsapp_message_type_reactions:
+            gowhatsapp_show_reactions(gwamsg);
+            break;
+        case gowhatsapp_message_type_history_log:
+            gowhatsapp_pidgin_history_logged(gwamsg);
+            break;
+        case gowhatsapp_message_type_chat_action:
+            gowhatsapp_chat_action(gwamsg);
+            break;
+        case gowhatsapp_message_type_read_elsewhere: {
+            PurpleConversation *conv = purple_find_conversation_with_account(gwamsg->isGroup ? PURPLE_CONV_TYPE_CHAT : PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, gwamsg->account);
+            if (conv != NULL) {
+                gowhatsapp_pidgin_read_elsewhere(conv);
+            }
+            break;
+        }
+        case gowhatsapp_message_type_poll:
+            gowhatsapp_show_poll(gwamsg);
+            break;
+        case gowhatsapp_message_type_edit:
+            if (!gowhatsapp_message_is_old(gwamsg)) {
+                gowhatsapp_show_edit(gwamsg);
+            }
+            break;
         case gowhatsapp_message_type_system:
+            if (gwamsg->subtype == 1 && purple_find_conversation_with_account(PURPLE_CONV_TYPE_IM, gwamsg->remoteJid, gwamsg->account) == NULL) {
+                // a notice only for a conversation open
+                break;
+            }
             gowhatsapp_display_text_message(gwamsg->account, gwamsg->senderJid, gwamsg->remoteJid, gwamsg->text, gwamsg->timestamp, gwamsg->isGroup, gwamsg->isOutgoing, gwamsg->name, PURPLE_MESSAGE_SYSTEM, gwamsg->messageId);
             break;
         case gowhatsapp_message_type_typing:
@@ -133,16 +200,46 @@ gowhatsapp_process_message(gowhatsapp_message_t *gwamsg)
         case gowhatsapp_message_type_attachment:
             if (!gowhatsapp_message_is_old(gwamsg)) {
                 gowhatsapp_handle_attachment(gwamsg);
+            } else {
+                if (gwamsg->download_handle) {
+                    gowhatsapp_go_delete_handle(gwamsg->download_handle);
+                    gwamsg->download_handle = 0;
+                }
+                g_free(gwamsg->blob); // the thumbnail
             }
             break;
         case gowhatsapp_message_type_profile_picture:
             gowhatsapp_handle_profile_picture(gwamsg);
             break;
+        case gowhatsapp_message_type_blocked:
+            gowhatsapp_handle_blocked(gwamsg);
+            break;
+        case gowhatsapp_message_type_invite:
+            gowhatsapp_handle_invite(pc, gwamsg);
+            break;
         case gowhatsapp_message_type_group:
             gowhatsapp_handle_group(pc, gwamsg);
+            break;
+        case gowhatsapp_message_type_media:
+            gowhatsapp_media_fetched(gwamsg);
+            break;
+        case gowhatsapp_message_type_media_variant:
+            // one of an old message, as of before the account signed on, is said only where that message is shown
+            gowhatsapp_media_variant_added(gwamsg, gowhatsapp_message_is_old(gwamsg));
+            break;
+        case gowhatsapp_message_type_media_verdict:
+            gowhatsapp_media_verdict(gwamsg);
+            break;
+        case gowhatsapp_message_type_info:
+            gowhatsapp_show_info(gwamsg);
+            break;
+        case gowhatsapp_message_type_group_update:
+            gowhatsapp_show_group_update(gwamsg);
             break;
         default:
             purple_debug_info(GOWHATSAPP_NAME, "Handling this message type is not implemented.\n");
             g_free(gwamsg->blob);
     }
+
+    gowhatsapp_history_suppress_requests(FALSE);
 }

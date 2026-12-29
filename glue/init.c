@@ -21,7 +21,16 @@
   * I still have no idea what I am doing.
   */
 
+#include "invite.h"
+#include "pidgin_poll_window.h"
 #include "gowhatsapp.h"
+#include "pidgin_edit.h"
+#include "pidgin_paste.h"
+#include "pidgin_tab_menu.h"
+#include "pidgin_tray.h"
+#include "pidgin_member_menu.h"
+#include "pidgin_reply.h"
+#include "pidgin_jump.h"
 #include "libwhatsmeow.h" // for gowhatsapp_go_init
 #include <gmodule.h>
 
@@ -79,6 +88,12 @@ static void action_logout(PurplePluginAction* action) {
   gowhatsapp_go_logout(account);
 }
 
+#ifdef GOWHATSAPP_PIDGIN_UI
+static void action_media_cache(PurplePluginAction* action) {
+  gowhatsapp_open_media_cache();
+}
+#endif
+
 static GList * actions(PurplePlugin *plugin, gpointer context) {
     GList* actions = NULL;
     {
@@ -89,12 +104,40 @@ static GList * actions(PurplePlugin *plugin, gpointer context) {
         PurplePluginAction *act = purple_plugin_action_new("Logout", &action_logout);
         actions = g_list_append(actions, act);
     }
+#ifdef GOWHATSAPP_PIDGIN_UI
+    {
+        PurplePluginAction *act = purple_plugin_action_new("Open the Folder of Downloads", &action_media_cache);
+        actions = g_list_append(actions, act);
+    }
+#endif
     return actions;
+}
+
+// A reply picked while a message is edited in the input field: the edit given up, its draft back
+static void
+give_up_edit(PurpleConversation *conv)
+{
+    g_free(gowhatsapp_pidgin_take_edit(conv));
 }
 
 static gboolean
 libpurple2_plugin_load(PurplePlugin *plugin)
 {
+    gowhatsapp_media_init(plugin);
+    gowhatsapp_pidgin_edit_init(plugin);
+    gowhatsapp_info_init(plugin);
+    gowhatsapp_deletions_init(plugin);
+    gowhatsapp_forward_init(plugin);
+    gowhatsapp_pidgin_paste_init(plugin);
+    gowhatsapp_links_init(plugin);
+    gowhatsapp_account_removal_init(plugin);
+    gowhatsapp_pidgin_tab_menu_init(plugin);
+    gowhatsapp_pidgin_tray_init(plugin);
+    gowhatsapp_pidgin_member_menu_init(plugin);
+    gowhatsapp_mute_commands_init();
+    pidgin_ui_reply_init(plugin, give_up_edit);
+    gowhatsapp_pidgin_jump_init();
+    gowhatsapp_send_init(plugin);
     return TRUE;
 }
 
@@ -102,6 +145,23 @@ static gboolean
 libpurple2_plugin_unload(PurplePlugin *plugin)
 {
     purple_signals_disconnect_by_handle(plugin);
+    // the poll windows still open would call into the plug-in unloaded
+    gowhatsapp_pidgin_poll_window_unload();
+    gowhatsapp_media_uninit();
+    gowhatsapp_forward_uninit();
+    gowhatsapp_pidgin_edit_uninit();
+    gowhatsapp_deletions_uninit();
+    gowhatsapp_pidgin_paste_uninit();
+    gowhatsapp_info_uninit();
+    gowhatsapp_account_removal_uninit();
+    gowhatsapp_pidgin_tab_menu_uninit();
+    gowhatsapp_pidgin_tray_uninit();
+    gowhatsapp_pidgin_member_menu_uninit();
+    gowhatsapp_mute_commands_uninit();
+    gowhatsapp_links_uninit();
+    pidgin_ui_reply_uninit();
+    gowhatsapp_pidgin_jump_uninit();
+    gowhatsapp_send_uninit();
     return TRUE;
 }
 
@@ -119,6 +179,7 @@ static PurplePluginProtocolInfo prpl_info = {
     .chat_info = gowhatsapp_chat_info,
     .chat_info_defaults = gowhatsapp_chat_info_defaults,
     .join_chat = gowhatsapp_join_chat,
+    .chat_invite = gowhatsapp_chat_invite,
     .get_chat_name = gowhatsapp_get_chat_name,
     .find_blist_chat = gowhatsapp_find_blist_chat,
     .chat_send = gowhatsapp_send_chat,
@@ -129,6 +190,11 @@ static PurplePluginProtocolInfo prpl_info = {
     // managing buddies (contacts)
     .add_buddy = gowhatsapp_add_buddy,
     .tooltip_text = gowhatsapp_tooltip_text,
+    .blist_node_menu = gowhatsapp_blist_node_menu,
+    .get_info = gowhatsapp_get_info,
+    // blocking: libpurple's own "Block" and "Unblock"
+    .add_deny = gowhatsapp_add_deny,
+    .rem_deny = gowhatsapp_rem_deny,
     // file transfer
     .new_xfer = gowhatsapp_new_xfer,
     .send_typing = gowhatsapp_send_typing,

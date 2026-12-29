@@ -6,8 +6,10 @@ package main
 import "C"
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,16 +23,19 @@ import (
 
 // based on https://github.com/tulir/whatsmeow/blob/main/mdtest/main.go
 func (handler *Handler) send_file(who string, filename string) string {
-	isGroup := false // TODO: there is a gowhatsapp_chat_send_file, respect the group chat.
 	recipient, err := parseJID(who)
 	if err != nil {
 		return fmt.Sprintf("%#v", err)
 	}
+	// a group's address says it is one, whether the file came through chat_send_file or not
+	isGroup := recipient.Server == types.GroupServer
+	// a reply picked for it, taken whether it is sent or not
+	reply := handler.take_file_reply(recipient)
 	data, err := os.ReadFile(filename)
 	if err != nil {
 		return fmt.Sprintf("Failed to open %s: %v", filename, err)
 	}
-	_, err = handler.send_file_bytes(recipient, isGroup, data, filepath.Base(filename), true, "")
+	_, err = handler.send_file_reply(recipient, isGroup, data, filepath.Base(filename), true, "", reply)
 	if err != nil {
 		return err.Error()
 	}
@@ -43,7 +48,13 @@ func (handler *Handler) send_file(who string, filename string) string {
  * The filename shall only be the basename, not the full path.
  */
 // TODO: The allowDocument parameter feels whacky. Do that check in the caller.
-func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data []byte, filename string, allowDocument bool, caption string) (*whatsmeow.SendResponse, error) {
+// Uploaded, the file's message is sent only if each of may_send, if any, says so.
+func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data []byte, filename string, allowDocument bool, caption string, may_send ...func() bool) (*whatsmeow.SendResponse, error) {
+	return handler.send_file_reply(recipient, isGroup, data, filename, allowDocument, caption, nil, may_send...)
+}
+
+// As send_file_bytes, the message answering the one reply quotes, if any
+func (handler *Handler) send_file_reply(recipient types.JID, isGroup bool, data []byte, filename string, allowDocument bool, caption string, reply *waE2E.ContextInfo, may_send ...func() bool) (*whatsmeow.SendResponse, error) {
 	var err error = nil
 	var msg *waE2E.Message = nil
 	mimetype := http.DetectContentType(data) // Do not trust the server-supplied mime-type. The server may be misconfigured or mistaken.
@@ -69,7 +80,7 @@ func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data 
 	case "video/mp4":
 		err = check_mp4(data)
 		if err == nil {
-			msg, err = handler.send_file_video(data, "video/mp4", caption)
+			msg, err = handler.send_file_video(data, "video/mp4", filename, caption)
 		} else {
 			handler.log.Infof("An mp4 video file was provided, but it was invalid due to %v.", err)
 			err = nil // reset error for retrying to send as document
@@ -81,16 +92,35 @@ func (handler *Handler) send_file_bytes(recipient types.JID, isGroup bool, data 
 		}
 	}
 	if msg == nil && err == nil {
+		// its preview by its whole name, whose extension may tell its type
+		var preview []byte
+		var width, height uint32
+		if handler.sends_previews() {
+			preview, width, height = preview_by_thumbnailer(data, preview_mimetype(mimetype, filename), filename)
+		}
 		// WhatsApp server seems to add extention, so we must remove it.
 		filename = strings.TrimSuffix(filename, filepath.Ext(filename))
 		msg, err = handler.send_file_document(data, mimetype, filename, caption)
+		if err == nil && preview != nil {
+			msg.DocumentMessage.JPEGThumbnail = preview
+			msg.DocumentMessage.ThumbnailWidth = proto.Uint32(width)
+			msg.DocumentMessage.ThumbnailHeight = proto.Uint32(height)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to upload file: %v", err)
 	}
+	handler.expire_file_message(msg)
+	for _, may := range may_send {
+		if !may() {
+			return nil, fmt.Errorf("Cancelled.")
+		}
+	}
+	set_reply_context(msg, reply)
 	send_response, err := handler.client.SendMessage(context.Background(), recipient, msg)
 	if err != nil {
-		return nil, fmt.Errorf("error sending file: %v", err)
+		// sent, perhaps, without an answer in time: the message's ID kept, for deleting it
+		return &send_response, fmt.Errorf("error sending file: %v", err)
 	}
 	msg.Conversation = &filename // this ends up in the cache, so the message may be looked up by the name of the file
 	handler.add_to_cache(msg, send_response.ID, recipient, send_response.Sender, types.MessageSource{Chat: recipient, Sender: send_response.Sender, IsFromMe: true, IsGroup: isGroup}, send_response.Timestamp)
@@ -111,6 +141,14 @@ func (handler *Handler) send_file_image(data []byte, mimetype string, caption st
 		FileSHA256:    uploaded.FileSHA256,
 		FileLength:    proto.Uint64(uint64(len(data))),
 	}}
+	// its size and preview, which the receiving apps show before the picture is there
+	if config, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		msg.ImageMessage.Width = proto.Uint32(uint32(config.Width))
+		msg.ImageMessage.Height = proto.Uint32(uint32(config.Height))
+	}
+	if handler.sends_previews() {
+		msg.ImageMessage.JPEGThumbnail = preview_of_picture(data, mimetype)
+	}
 	if caption != "" {
 		msg.ImageMessage.Caption = proto.String(caption)
 	}
@@ -193,7 +231,7 @@ func (handler *Handler) send_file_audio(data []byte, mimetype string, seconds ui
 	return msg, nil
 }
 
-func (handler *Handler) send_file_video(data []byte, mimetype string, caption string) (*waE2E.Message, error) {
+func (handler *Handler) send_file_video(data []byte, mimetype string, filename string, caption string) (*waE2E.Message, error) {
 	uploaded, err := handler.client.Upload(context.Background(), data, whatsmeow.MediaVideo)
 	if err != nil {
 		return nil, err
@@ -207,6 +245,18 @@ func (handler *Handler) send_file_video(data []byte, mimetype string, caption st
 		FileSHA256:    uploaded.FileSHA256,
 		FileLength:    proto.Uint64(uint64(len(data))),
 	}}
+	// its length, size and preview, which the receiving apps show before the video is there
+	seconds, width, height := video_info(data)
+	if seconds > 0 {
+		msg.VideoMessage.Seconds = proto.Uint32(seconds)
+	}
+	if width > 0 && height > 0 {
+		msg.VideoMessage.Width = proto.Uint32(width)
+		msg.VideoMessage.Height = proto.Uint32(height)
+	}
+	if handler.sends_previews() {
+		msg.VideoMessage.JPEGThumbnail, _, _ = preview_by_thumbnailer(data, mimetype, filename)
+	}
 	if caption != "" {
 		msg.VideoMessage.Caption = proto.String(caption)
 	}

@@ -8,9 +8,13 @@ import "C"
 import (
 	"fmt"
 	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -22,14 +26,22 @@ import (
  */
 type Handler struct {
 	account          *PurpleAccount
+	closed           atomic.Bool // the account signed off: "handlers" is not to be read in the background
 	username         string
+	proxy_address    string // the account's proxy, if any
 	log              waLog.Logger
 	container        *sqlstore.Container
 	client           *whatsmeow.Client
 	deferredReceipts map[types.JID]map[types.JID][]types.MessageID // holds ID and sender of a received message so the receipt can be sent later.
 	cachedMessages   []CachedMessage                               // for looking up reactions and quotes
+	cacheMutex       sync.Mutex                                    // cachedMessages is reached from purple's thread as well, see handle_history.go
+	historyRequests  map[string]time.Time                          // chats a history request was recently sent for, see request_history
 	pictureRequests  chan ProfilePictureRequest
 	httpClient       *http.Client // for executing picture requests
+	media            media_store  // media of received messages, until they are fetched
+	groupsClosed     bool         // closed: learns nothing more of its groups (under group_kinds_mutex)
+	user_dir         string       // purple's, where the plug-in keeps its files
+	media_retries    retry_store  // requests to the phone to upload a medium again
 }
 
 /*
@@ -72,6 +84,9 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 			go handler.fetch_channel_names()
 		}
 		handler.handle_connected()
+		handler.in_blocklist_order(handler.sync_blocklist)
+		// the kinds of the groups, for the forward dialog
+		go handler.learn_groups()
 	case *events.Disconnected:
 		// TODO: Find out if it would be more sensible to handle this as a non-error disconnect.
 		purple_error(handler.account, "Disconnected.", ERROR_TRANSIENT)
@@ -88,6 +103,7 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 	case *events.Message:
 		handler.handle_message(evt.Message, evt.Info, evt)
 	case *events.Receipt:
+		handler.handle_read_elsewhere(evt)
 		switch evt.Type {
 		case types.ReceiptTypeRead, types.ReceiptTypeReadSelf:
 			log.Infof("%v was read by %s at %s", evt.MessageIDs, evt.SourceString(), evt.Timestamp)
@@ -98,8 +114,17 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 		handler.handle_presence(evt)
 	case *events.ChatPresence:
 		handler.handle_chat_presence(evt)
+	case *events.GroupInfo:
+		handler.handle_group_info(evt)
+	case *events.JoinedGroup:
+		// received when being added to a group directly
+		// NOTE: Spectrum users are not notified if they have been joined to a group. Their XMPP client always needs to join explicitly.
+		handler.handle_joined_group(evt)
+	case *events.MediaRetry:
+		handler.media_retried(evt)
 	case *events.Picture:
 		handler.request_profile_picture(handler.lidToPn(evt.JID, "handling picture update"), "", evt.PictureID)
+		handler.handle_group_picture(evt)
 	case *events.HistorySync:
 		// this happens after initial logon via QR code (after AppStateSyncComplete)
 		if purple_get_bool(handler.account, C.GOWHATSAPP_FETCH_CONTACTS_AFTER_LINKING_OPTION, true) {
@@ -115,11 +140,40 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 				}
 			}
 		}
-		// TODO: handle historical conversations obtained by evt.Data.GetConversations() utilising client.ParseWebMessage
+		if evt.Data.GetSyncType() == waHistorySync.HistorySync_ON_DEMAND {
+			// the phone answering a request_history call, see handle_history.go
+			handler.handle_history_sync(evt.Data)
+		}
+		// TODO: handle the initial historical conversations (INITIAL_BOOTSTRAP, RECENT) the same way
 	case *events.AppState:
 		log.Debugf("App state event: %+v / %+v", evt.Index, evt.SyncActionValue)
+	case *events.DeleteForMe:
+		// done on another device; a full sync replays what was done long ago: let be
+		if !evt.FromFullSync {
+			handler.handle_delete_for_me(evt.ChatJID, evt.MessageID)
+		}
+	case *events.ClearChat:
+		if !evt.FromFullSync {
+			handler.handle_clear_chat(evt.JID, false)
+		}
+	case *events.DeleteChat:
+		if !evt.FromFullSync {
+			handler.handle_clear_chat(evt.JID, true)
+		}
 	case *events.LoggedOut:
-		purple_error(handler.account, "Logged out. Please link again.", ERROR_FATAL)
+		if evt.OnConnect {
+			purple_error(handler.account, fmt.Sprintf("Logged out (%s). Please link again.", evt.Reason), ERROR_FATAL)
+		} else {
+			purple_error(handler.account, "Logged out. Please link again.", ERROR_FATAL)
+		}
+	case *events.TemporaryBan:
+		purple_error(handler.account, ban_text(evt), ERROR_FATAL)
+	case *events.ClientOutdated:
+		purple_error(handler.account, "WhatsApp rejects this version of whatsmeow as outdated. The plug-in needs to be built with a newer whatsmeow.", ERROR_FATAL)
+	case *events.ConnectFailure:
+		purple_error(handler.account, fmt.Sprintf("WhatsApp refused the connection (%s).", evt.Reason), ERROR_TRANSIENT)
+	case *events.IdentityChange:
+		handler.handle_identity_change(evt)
 	case *events.QR:
 		handler.handle_qrcode(evt.Codes)
 	case *events.PairSuccess:
@@ -147,22 +201,20 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 		sender := handler.lidToPn(bcm.CallCreator, "handling call offer notice")
 		text := "This contact is trying to make you notice a call, but whatsmeow does not support calls."
 		purple_display_text_message(handler.account, chat.ToNonAD().String(), true, false, sender.ToNonAD().String(), nil, bcm.Timestamp, text, nil)
+	case *events.CallAccept:
+		handler.call_taken_elsewhere(evt.BasicCallMeta, "answered")
+	case *events.CallReject:
+		handler.call_taken_elsewhere(evt.BasicCallMeta, "declined")
 	case *events.CallRelayLatency:
 		// related to calls. ignore silently.
 	case *events.CallTerminate:
 		// related to calls. ignore silently.
-	//case *events.JoinedGroup:
-	// TODO
-	// received when being added to a group directly
-	// NOTE: Spectrum users are not notified if they have been joined to a group. Their XMPP client always needs to join explicitly.
-	// &events.JoinedGroup{Reason:"", GroupInfo:types.GroupInfo{JID:types.JID{User:"REDACTED", Agent:0x0, Device:0x0, Server:"g.us", AD:false}, OwnerJID:types.JID{User:"", Agent:0x0, Device:0x0, Server:"", AD:false}, GroupName:types.GroupName{Name:"Testgruppe", NameSetAt:time.Date(2020, time.July, 18, 22, 14, 30, 0, time.Local), NameSetBy:types.JID{User:"", Agent:0x0, Device:0x0, Server:"", AD:false}}, GroupTopic:types.GroupTopic{Topic:"", TopicID:"", TopicSetAt:time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC), TopicSetBy:types.JID{User:"", Agent:0x0, Device:0x0, Server:"", AD:false}}, GroupLocked:types.GroupLocked{IsLocked:false}, GroupAnnounce:types.GroupAnnounce{IsAnnounce:false, AnnounceVersionID:"REDACTED"}, GroupEphemeral:types.GroupEphemeral{IsEphemeral:false, DisappearingTimer:0x0}, GroupCreated:time.Date(2020, time.July, 18, 22, 14, 30, 0, time.Local), ParticipantVersionID:"REDACTED", Participants:[]types.GroupParticipant{types.GroupParticipant{JID:types.JID{User:"REDACTED", Agent:0x0, Device:0x0, Server:"s.whatsapp.net", AD:false}, IsAdmin:false, IsSuperAdmin:false}, types.GroupParticipant{JID:types.JID{User:"REDACTED", Agent:0x0, Device:0x0, Server:"s.whatsapp.net", AD:false}, IsAdmin:true, IsSuperAdmin:false}}}}
 	case *events.OfflineSyncCompleted:
 	// TODO
 	// no idea what this does
 	// &events.OfflineSyncCompleted{Count:0}
 	case *events.Blocklist:
-	// TODO
-	// &events.Blocklist{Action:"", DHash:"REDACTED", PrevDHash:"REDACTED", Changes:[]events.BlocklistChange{events.BlocklistChange{JID:types.JID{User:"REDACTED", RawAgent:0x0, Device:0x0, Integrator:0x0, Server:"s.whatsapp.net"}, Action:"block"}}}
+		handler.handle_blocklist(evt)
 	case *events.UndecryptableMessage:
 		if evt.UnavailableType == "sender_drop" {
 			handler.log.Warnf("Silently ignroing sender_drop message. I do not know what they mean.")

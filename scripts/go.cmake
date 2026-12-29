@@ -74,19 +74,59 @@ endif()
 # partly taken from https://github.com/mutse/go-cmake
 set(GO_SRCS
   ${CMAKE_SOURCE_DIR}/bridge.go
+  ${CMAKE_SOURCE_DIR}/chat_muted.go
+  ${CMAKE_SOURCE_DIR}/mentions.go
+  ${CMAKE_SOURCE_DIR}/member_id.go
+  ${CMAKE_SOURCE_DIR}/invite.go
+  ${CMAKE_SOURCE_DIR}/invite_notices.go
   ${CMAKE_SOURCE_DIR}/login.go
+  ${CMAKE_SOURCE_DIR}/server_notices.go
   ${CMAKE_SOURCE_DIR}/handler.go
   ${CMAKE_SOURCE_DIR}/send_message.go
+  ${CMAKE_SOURCE_DIR}/send_poll.go
   ${CMAKE_SOURCE_DIR}/handle_message.go
+  ${CMAKE_SOURCE_DIR}/live_location.go
+  ${CMAKE_SOURCE_DIR}/unhandled.go
   ${CMAKE_SOURCE_DIR}/handle_attachment.go
+  ${CMAKE_SOURCE_DIR}/embedded_picture.go
   ${CMAKE_SOURCE_DIR}/logger.go
+  ${CMAKE_SOURCE_DIR}/account_removal.go
   ${CMAKE_SOURCE_DIR}/send_file.go
+  ${CMAKE_SOURCE_DIR}/send_preview.go
   ${CMAKE_SOURCE_DIR}/mark_read.go
   ${CMAKE_SOURCE_DIR}/presence.go
   ${CMAKE_SOURCE_DIR}/profile.go
   ${CMAKE_SOURCE_DIR}/send_file_checks.go
   ${CMAKE_SOURCE_DIR}/message_cache.go
+  ${CMAKE_SOURCE_DIR}/edit_message.go
+  ${CMAKE_SOURCE_DIR}/reactions.go
+  ${CMAKE_SOURCE_DIR}/poll_votes.go
+  ${CMAKE_SOURCE_DIR}/delete_message.go
+  ${CMAKE_SOURCE_DIR}/expire_message.go
+  ${CMAKE_SOURCE_DIR}/reply_message.go
   ${CMAKE_SOURCE_DIR}/groups.go
+  ${CMAKE_SOURCE_DIR}/forward.go
+  ${CMAKE_SOURCE_DIR}/media.go
+  ${CMAKE_SOURCE_DIR}/media_retry.go
+  ${CMAKE_SOURCE_DIR}/inspect.go
+  ${CMAKE_SOURCE_DIR}/identify.go
+  ${CMAKE_SOURCE_DIR}/mark_windows.go
+  ${CMAKE_SOURCE_DIR}/mark_darwin.go
+  ${CMAKE_SOURCE_DIR}/mark_xdg.go
+  ${CMAKE_SOURCE_DIR}/mark_other.go
+  ${CMAKE_SOURCE_DIR}/media_atime_atim.go
+  ${CMAKE_SOURCE_DIR}/media_atime_atimespec.go
+  ${CMAKE_SOURCE_DIR}/media_atime_windows.go
+  ${CMAKE_SOURCE_DIR}/media_atime_other.go
+  ${CMAKE_SOURCE_DIR}/message_store.go
+  ${CMAKE_SOURCE_DIR}/info.go
+  ${CMAKE_SOURCE_DIR}/wipe_deleted.go
+  ${CMAKE_SOURCE_DIR}/blocking.go
+  ${CMAKE_SOURCE_DIR}/group_updates.go
+  ${CMAKE_SOURCE_DIR}/formatting.go
+  ${CMAKE_SOURCE_DIR}/attachments.go
+  ${CMAKE_SOURCE_DIR}/contact_links.go
+  ${CMAKE_SOURCE_DIR}/invite_links.go
   ${CMAKE_SOURCE_DIR}/bridge.c
   ${CMAKE_SOURCE_DIR}/bridge.h
   ${CMAKE_SOURCE_DIR}/constants.c

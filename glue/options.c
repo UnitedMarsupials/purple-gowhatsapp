@@ -73,6 +73,13 @@ gowhatsapp_add_account_options(GList *account_options)
                 );
     account_options = g_list_append(account_options, option);
 
+    option = purple_account_option_int_new(
+                "History to fetch from the phone, messages at a time (0: none; the device must be linked anew, scanning a new QR code, once before the phone answers)",
+                GOWHATSAPP_FETCH_HISTORY_OPTION,
+                0
+                );
+    account_options = g_list_append(account_options, option);
+
     option = purple_account_option_int_new( // MEMCHECK: account_options takes ownership
         "QR code size (pixels)",
         GOWHATSAPP_QRCODE_SIZE_OPTION,
@@ -102,6 +109,26 @@ gowhatsapp_add_account_options(GList *account_options)
         );
     account_options = g_list_append(account_options, option);
     #endif
+
+    {
+        // the cache shared by the accounts, named, for whoever wants to look there or clean it up
+        char *directory = g_build_filename(purple_user_dir(), "whatsapp-media", NULL);
+        char *label = g_strdup_printf("Keep files in %s unopened for (days, 0: for ever)", directory);
+        option = purple_account_option_int_new( // MEMCHECK: account_options takes ownership
+            label,
+            GOWHATSAPP_MEDIA_CACHE_DAYS_OPTION,
+            GOWHATSAPP_MEDIA_CACHE_DAYS_DEFAULT
+            );
+        account_options = g_list_append(account_options, option);
+        g_free(label);
+        g_free(directory);
+    }
+    option = purple_account_option_bool_new( // MEMCHECK: account_options takes ownership
+        "Send previews of pictures, videos and documents (by the desktop's thumbnailers)",
+        GOWHATSAPP_SEND_PREVIEWS_OPTION,
+        TRUE
+        );
+    account_options = g_list_append(account_options, option);
 
     option = purple_account_option_int_new(
         "Maximum linked file-size (MB)",
@@ -133,7 +160,7 @@ gowhatsapp_add_account_options(GList *account_options)
     {
         GList *choices = NULL;
         choices = add_choice(choices, "download to user-defined location and show", GOWHATSAPP_HANDLE_IMAGES_CHOICE_BOTH);
-        choices = add_choice(choices, "download to temporary location and show", GOWHATSAPP_HANDLE_IMAGES_CHOICE_INLINE);
+        choices = add_choice(choices, "download to the folder of downloads and show only", GOWHATSAPP_HANDLE_IMAGES_CHOICE_INLINE);
         choices = add_choice(choices, "download to user-defined location only", GOWHATSAPP_HANDLE_IMAGES_CHOICE_ATTACHMENT);
         option = purple_account_option_list_new( // MEMCHECK: account_options takes ownership
             "How to handle images",
@@ -142,6 +169,34 @@ gowhatsapp_add_account_options(GList *account_options)
         );
         account_options = g_list_append(account_options, option);
     }
+
+    option = purple_account_option_bool_new( // MEMCHECK: account_options takes ownership
+        "Download media automatically (each conversation can override it)",
+        GOWHATSAPP_DOWNLOAD_MEDIA_OPTION,
+        TRUE
+        );
+    account_options = g_list_append(account_options, option);
+
+    option = purple_account_option_bool_new( // MEMCHECK: account_options takes ownership
+        "Keep messages deleted for everyone, struck out (else removed; each conversation can override it)",
+        GOWHATSAPP_KEEP_DELETED_MESSAGES_OPTION,
+        TRUE
+        );
+    account_options = g_list_append(account_options, option);
+
+    option = purple_account_option_bool_new( // MEMCHECK: account_options takes ownership
+        "Wipe my own deleted messages from the logs, and from the phone (each conversation can override it)",
+        GOWHATSAPP_WIPE_OWN_DELETED_OPTION,
+        TRUE
+        );
+    account_options = g_list_append(account_options, option);
+
+    option = purple_account_option_bool_new( // MEMCHECK: account_options takes ownership
+        "Wipe others' deleted messages from the logs (each conversation can override it)",
+        GOWHATSAPP_WIPE_OTHERS_DELETED_OPTION,
+        FALSE
+        );
+    account_options = g_list_append(account_options, option);
 
     option = purple_account_option_bool_new( // MEMCHECK: account_options takes ownership
         "Discard old messages",

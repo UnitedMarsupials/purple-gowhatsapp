@@ -1,17 +1,24 @@
 #include "gowhatsapp.h"
 #include "libwhatsmeow.h" // for gowhatsapp_go_login
+#include "pidgin_edit.h" // for gowhatsapp_pidgin_history_forget
 
 void
 gowhatsapp_login(PurpleAccount *account)
 {
     PurpleConnection *pc = purple_account_get_connection(account);
     
-    // this protocol does not support anything special right now
+    // formatting is sent as WhatsApp's marks (bold, italic, strikethrough); fonts and colours are not
     PurpleConnectionFlags pc_flags;
     pc_flags = purple_connection_get_flags(pc);
+    pc_flags |= PURPLE_CONNECTION_HTML;
     pc_flags |= PURPLE_CONNECTION_NO_FONTSIZE;
     pc_flags |= PURPLE_CONNECTION_NO_BGCOLOR;
     purple_connection_set_flags(pc, pc_flags);
+
+    // WhatsApp's privacy, as tdlib-purple sets Telegram's: those listed are blocked, all others may
+    // write. In purple's default, "allow all", libpurple's "Block" would unblock every one blocked
+    // before (see blocking.c).
+    purple_account_set_privacy_type(account, PURPLE_PRIVACY_DENY_USERS);
 
     purple_connection_set_state(pc, PURPLE_CONNECTION_CONNECTING);
     
@@ -63,6 +70,7 @@ gowhatsapp_login(PurpleAccount *account)
     g_free(proxy_address);
     
     gowhatsapp_receipts_init(pc);
+    gowhatsapp_history_init(pc);
 }
 
 void
@@ -71,7 +79,9 @@ gowhatsapp_close(PurpleConnection *pc)
     PurpleAccount * account = purple_connection_get_account(pc);
     char *username = (char *)purple_account_get_username(account); // cgo does not suport const
     char *user_dir = (char *)purple_user_dir(); // cgo does not suport const
+    gowhatsapp_send_file_cancel_all(account);
     gowhatsapp_go_close(account, user_dir, username);
+    gowhatsapp_pidgin_history_forget(account);
     
     WhatsappProtocolData *wpd = (WhatsappProtocolData *)purple_connection_get_protocol_data(pc);
     purple_connection_set_protocol_data(pc, NULL);

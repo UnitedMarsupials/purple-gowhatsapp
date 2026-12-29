@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
@@ -52,13 +53,41 @@ func (handler *Handler) prepare_reply(chat types.JID, text string) (bool, *Cache
 	parts := strings.Split(text, " ")
 	if len(parts) >= 3 && (parts[0] == "?reply" || parts[0] == "?r") {
 		cached_message := handler.lookup_cached_message_by_id(parts[1])
-		if cached_message == nil {
+		if cached_message == nil || cached_message.Chat.ToNonAD() != chat.ToNonAD() {
+			// a message of another chat is none to answer here
 			cached_message = handler.lookup_cached_message_by_substring(chat, parts[1])
+		}
+		if cached_message != nil && text_lost(&cached_message.Message) {
+			// or one the cache has not whole (a location, a contact), the store has
+			cached_message = handler.stored_message(cached_message.ID)
+			if cached_message != nil && cached_message.Chat.ToNonAD() != chat.ToNonAD() {
+				cached_message = nil
+			}
+		}
+		if cached_message != nil && (cached_message.unread || text_lost(&cached_message.Message)) {
+			// nothing to quote; reacted to or deleted by its ID, it still can be
+			cached_message = nil
 		}
 		text = strings.Join(parts[2:], " ")
 		return true, cached_message, text
 	}
 	return false, nil, text
+}
+
+// Where the first space outside an HTML tag is in the markup, or -1
+func space_outside_tags(markup string) int {
+	in_tag := false
+	for i, r := range markup {
+		switch {
+		case r == '<':
+			in_tag = true
+		case r == '>':
+			in_tag = false
+		case r == ' ' && !in_tag:
+			return i
+		}
+	}
+	return -1
 }
 
 /*
@@ -89,19 +118,20 @@ func parse_vote_command(text string) (bool, string, []int, error) {
 }
 
 /*
- * Votes in a poll from the message cache, replacing any earlier vote.
+ * Votes in a poll from the message cache (NULL if it was not found), replacing any earlier vote.
  *
  * Returns true on success.
  */
-func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_reference string, choices []int) bool {
+func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, cached_message *CachedMessage, choices []int) bool {
 	report := func(text string) {
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, text)
 	}
-	cached_message := handler.lookup_cached_poll(recipient, poll_reference)
 	if cached_message == nil {
 		report("Unable to vote: Poll not found in cache.")
 		return false
 	}
+	// taken from the cache before the send, which a message coming or deleted meanwhile may rearrange
+	id := cached_message.ID
 	pcm := GetAnyPollCreationMessage(&cached_message.Message)
 	options := pcm.GetOptions()
 	option_names := []string{}
@@ -130,7 +160,7 @@ func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_r
 			IsGroup:  cached_message.Chat.Server == types.GroupServer,
 		}
 	}
-	poll_info := types.MessageInfo{MessageSource: source, ID: cached_message.ID, Timestamp: cached_message.Timestamp}
+	poll_info := types.MessageInfo{MessageSource: source, ID: id, Timestamp: cached_message.Timestamp}
 	vote, err := handler.client.BuildPollVote(context.TODO(), &poll_info, option_names)
 	if err != nil {
 		report(fmt.Sprintf("Unable to vote: %v", err))
@@ -140,6 +170,10 @@ func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_r
 	if err != nil {
 		report(fmt.Sprintf("Error sending vote: %v", err))
 		return false
+	}
+	if own := handler.client.Store.ID; own != nil {
+		// no echo of it comes to this device
+		handler.note_vote(recipient, isGroup, *own, id, option_hashes(option_names), vote_given(vote.GetPollUpdateMessage(), time.Now()))
 	}
 	if len(option_names) == 0 {
 		report(fmt.Sprintf("Removed your vote in poll „%s“.", pcm.GetName()))
@@ -159,48 +193,153 @@ func (handler *Handler) send_poll_vote(recipient types.JID, isGroup bool, poll_r
  *
  * Returns true on success.
  */
-func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pango_message string) bool {
+func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pango_message string, expiration uint32) bool {
+	// a reply picked in Pidgin comes as "?reply ID " before the markup: taken off first, so that a
+	// picture may still lead the markup, and the command is not echoed
+	reply_to := ""
+	if rest, ok := strings.CutPrefix(pango_message, "?reply "); ok {
+		// a reference typed, part of a message's text, read as decompose_html reads the rest: its markup
+		// and entities taken out; it ends at a space outside the tags in it
+		if end := space_outside_tags(rest); end > 0 {
+			reply_to, pango_message = rest[:end], rest[end+1:]
+			if plain, _, err := decompose_html(reply_to); err == nil {
+				reply_to = plain
+			}
+		}
+	}
 	body_text, image_ids, err := decompose_html(pango_message)
 	if err != nil {
+		if is_edit, _, _ := parse_edit_command(body_text); is_edit {
+			// a picture amid the text: the text told is all of it, not what comes before the picture
+			whole, _, _ := decompose_html(without_images(pango_message))
+			_, _, new_text := parse_edit_command(whole)
+			return handler.edit_refused(recipient, isGroup, "an edit cannot add a picture.", new_text)
+		}
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, err.Error())
 		return false
 	}
+	body_text = command_outside_marks(body_text)
+	if reply_to != "" && len(image_ids) == 0 {
+		body_text = "?reply " + reply_to + " " + body_text
+	}
 	handler.log.Infof("After decomposing, message is „%s“ with %d images.", body_text, len(image_ids))
+	if expiration == 0 {
+		// typed with markup, the command shows only now
+		before := body_text
+		expiration, body_text, err = parse_expire_command(body_text)
+		if err != nil {
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, err.Error())
+			return false
+		}
+		if expiration > 0 {
+			// nor is the command echoed
+			pango_message = strings.Replace(pango_message, strings.TrimSuffix(before, body_text), "", 1)
+		}
+	}
+	if is_reaction, reference, emoji := parse_react_command(body_text); is_reaction && reply_to == "" {
+		if len(image_ids) > 0 {
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to react: a reaction cannot carry a picture.")
+			return false
+		}
+		return handler.send_reaction(recipient, isGroup, reference, emoji)
+	}
+	if is_deletion, reference := parse_delete_command(body_text); is_deletion && reply_to == "" {
+		if len(image_ids) > 0 {
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to delete: a deletion cannot carry a picture.")
+			return false
+		}
+		return handler.send_deletion(recipient, isGroup, reference)
+	}
+	// a reply's caption is no command, whatever it starts with
+	if is_edit, reference, new_text := parse_edit_command(body_text); is_edit && reply_to == "" {
+		if len(image_ids) > 0 {
+			handler.edit_refused(recipient, isGroup, "an edit cannot add a picture.", new_text)
+			return false
+		}
+		if expiration > 0 {
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to edit: an edit cannot be sent to disappear.")
+			return false
+		}
+		return handler.send_edit(recipient, isGroup, reference, new_text)
+	}
+	if strings.TrimSpace(body_text) == "?paste" {
+		return handler.paste_from_clipboard(recipient, isGroup)
+	}
+	if parts := handler.split_at_placeholders(recipient.ToNonAD().String(), strings.TrimPrefix(body_text, "?reply "+reply_to+" ")); parts != nil {
+		if len(image_ids) > 0 {
+			// the picture put into the message would go, and the files not
+			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to send: a picture put into the message cannot go with files pasted. Paste the picture too, or send it apart.")
+			return false
+		}
+		var reply *waE2E.ContextInfo
+		if reply_to != "" {
+			if reply = handler.reply_context(recipient, reply_to); reply == nil {
+				purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to prepare reply: Quoted message not found in cache.")
+				return false
+			}
+		}
+		return handler.send_with_attachments(recipient, isGroup, parts, reply)
+	}
 	if len(image_ids) > 1 {
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "May only sent one image per message.")
 		return false
 	}
+	if len(image_ids) == 1 && expiration > 0 {
+		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to send: a picture cannot be sent to disappear from here.")
+		return false
+	}
 	if len(image_ids) == 1 {
 		data := purple_imgstore_find_by_id(image_ids[0])
-		send_response, err := handler.send_file_bytes(recipient, isGroup, data, "image", false, body_text)
+		// a picture answering a message: its context the reply's, its echo with its quote
+		var reply *waE2E.ContextInfo
+		if reply_to != "" {
+			if reply = handler.reply_context(recipient, reply_to); reply == nil {
+				purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to prepare reply: Quoted message not found in cache.")
+				return false
+			}
+		}
+		send_response, err := handler.send_file_reply(recipient, isGroup, data, "image", false, body_text, reply)
 		if err != nil {
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, err.Error())
 			return false
 		}
 		setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
+		var echo_id *string
+		// the quote kept only for an echo to take
+		if reply != nil && (setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_INTERNAL) || setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)) {
+			note_sent_quote(send_response.ID, handler.quote_header(recipient, reply))
+			if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_INTERNAL) {
+				handler.note_sent(send_response.ID)
+			}
+			echo_id = &send_response.ID
+		}
 		if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) {
 			// injects the original message (with the image tag)
-			purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, send_response.Timestamp, pango_message, nil)
+			purple_display_text_message(handler.account, recipient.ToNonAD().String(), isGroup, true, handler.client.Store.ID.ToNonAD().String(), nil, send_response.Timestamp, pango_message, echo_id)
 		}
+		handler.note_echo(send_response.ID)
 		return true
 	}
+	// a reply's text is no command, whatever it starts with
 	is_vote, poll_reference, choices, err := parse_vote_command(pango_message)
-	if is_vote {
+	if is_vote && reply_to == "" {
 		if err != nil {
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, fmt.Sprintf("Unable to vote: %v", err))
 			return false
 		}
-		return handler.send_poll_vote(recipient, isGroup, poll_reference, choices)
+		return handler.send_poll_vote(recipient, isGroup, handler.lookup_cached_poll(recipient, poll_reference), choices)
 	}
 	msg := &waE2E.Message{Conversation: &body_text}
-	expiration_days := purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0)
-	expiration_seconds := uint32(expiration_days) * 24 * 60 * 60
-	if expiration_seconds > 0 {
+	expires_in := expiration
+	if expires_in == 0 {
+		expires_in = expiration_seconds(max(purple_get_int(handler.account, C.GOWHATSAPP_EXPIRATION_OPTION, 0), 0))
+	}
+	if expires_in > 0 {
 		msg = &waE2E.Message{
 			ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 				Text: &body_text,
 				ContextInfo: &waE2E.ContextInfo{
-					Expiration: proto.Uint32(expiration_seconds),
+					Expiration: proto.Uint32(expires_in),
 				},
 			},
 		}
@@ -224,12 +363,12 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 					ContextInfo: &waE2E.ContextInfo{
 						StanzaID:      &cached_message.ID,
 						Participant:   &participant,
-						QuotedMessage: &cached_message.Message,
+						QuotedMessage: proto.Clone(&cached_message.Message).(*waE2E.Message), // its own copy: an edit of the message quoted changes the cache's, not the quote sent
 					},
 				},
 			}
-			if expiration_seconds > 0 {
-				msg.ExtendedTextMessage.ContextInfo.Expiration = proto.Uint32(expiration_seconds)
+			if expires_in > 0 {
+				msg.ExtendedTextMessage.ContextInfo.Expiration = proto.Uint32(expires_in)
 			}
 		}
 	}
@@ -241,7 +380,18 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 	} else {
 		// inject message back to self to indicate success
 		setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
+		// the echo of a reply starts with the quote of what it answers, as a reply received does
+		quote := ""
+		if ci := msg.GetExtendedTextMessage().GetContextInfo(); ci != nil {
+			quote = handler.quote_header(recipient, ci)
+		}
+		if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_INTERNAL) {
+			// for purple's echo, written once the sending returns
+			handler.note_sent(send_response.ID)
+			note_sent_quote(send_response.ID, quote)
+		}
 		if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS) {
+			note_sent_quote(send_response.ID, quote)
 			ownJid := handler.client.Store.ID.ToNonAD().String()
 			recipientJid := recipient.ToNonAD().String()
 			msgID := send_response.ID
@@ -264,6 +414,11 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
  * Returns true on success.
  */
 func (handler *Handler) send_message(who string, message string, isGroup bool) bool {
+	expiration, message, err := parse_expire_command(message)
+	if err != nil {
+		purple_display_system_message(handler.account, who, isGroup, err.Error())
+		return false
+	}
 	recipient, err := parseJID(who)
 	if err != nil {
 		purple_error(handler.account, fmt.Sprintf("%#v", err), ERROR_FATAL)
@@ -272,18 +427,17 @@ func (handler *Handler) send_message(who string, message string, isGroup bool) b
 		// I am interacting with this recipient. Mark all messages they have sent as "read".
 		handler.mark_read_if_on_answer(recipient)
 		// now do the actual sending
-		if handler.is_link_only_message(message) {
+		// Pidgin, writing HTML, sends a link as an anchor: its text is the URL, as the check wants it
+		plain, images, err := decompose_html(message)
+		// a file sent for a link would not disappear
+		if expiration == 0 && err == nil && len(images) == 0 && handler.is_link_only_message(plain) {
 			// this is a link-only message – try to send the linked file, if compatible
-			if handler.send_link_message(recipient, isGroup, message) {
+			if handler.send_link_message(recipient, isGroup, plain) {
 				return true
-			} else {
-				// sending the link message failed. just send as a normal text message
-				return handler.send_text_message(recipient, isGroup, message)
 			}
-		} else {
-			// this is a normal message
-			return handler.send_text_message(recipient, isGroup, message)
+			// sending the link message failed. just send as a normal text message, as it was written
 		}
+		return handler.send_text_message(recipient, isGroup, message, expiration)
 	}
 }
 
@@ -348,18 +502,33 @@ func (handler *Handler) send_link_message(recipient types.JID, isGroup bool, lin
 	}
 	data := b.Bytes()
 	filename := filepath.Base(resp.Request.URL.Path)
-	_, err = handler.send_file_bytes(recipient, isGroup, data, filename, handler.check_url_trust(link), link)
+	send_response, err := handler.send_file_bytes(recipient, isGroup, data, filename, handler.check_url_trust(link), link)
 	if err != nil {
 		handler.log.Infof("Error while sending file: %s", err)
 		return false
 	} else {
+		handler.note_echo(send_response.ID)
 		purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, fmt.Sprintf("%s has been forwarded.", link)) // TODO: specify whether image, video, audio or document message has been chosen
 		return true
 	}
 }
 
+// The markup without the pictures in it
+func without_images(htmldata string) string {
+	var rest strings.Builder
+	tokenizer := html.NewTokenizer(strings.NewReader(htmldata))
+	for tokenizer.Next() != html.ErrorToken {
+		raw := string(tokenizer.Raw()) // before Token(), which goes on from there
+		if token := tokenizer.Token(); !strings.EqualFold(token.Data, "img") || token.Type == html.TextToken {
+			rest.WriteString(raw)
+		}
+	}
+	return rest.String()
+}
+
 func decompose_html(htmldata string) (string, []int, error) {
-	var plaintext strings.Builder
+	// formatting as WhatsApp's marks
+	var plaintext marked_text
 	var image_ids []int
 	var err error
 	tokenizer := html.NewTokenizer(strings.NewReader(htmldata))
@@ -388,17 +557,15 @@ func decompose_html(htmldata string) (string, []int, error) {
 					}
 				}
 			case strings.EqualFold(token.Data, "br"):
-				plaintext.WriteString("\n")
-			case strings.EqualFold(token.Data, "b"):
-				// TODO
-			case strings.EqualFold(token.Data, "i"):
-				// TODO
+				plaintext.write("\n")
+			default:
+				plaintext.open(token.Data)
 			}
 		case next == html.EndTagToken:
-			// TODO
+			plaintext.close(tokenizer.Token().Data)
 		case next == html.TextToken:
 			token := tokenizer.Token()
-			plaintext.WriteString(token.Data)
+			plaintext.write(token.Data)
 		}
 	}
 }

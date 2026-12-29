@@ -173,10 +173,20 @@ void gowhatsapp_handle_group(PurpleConnection *pc, gowhatsapp_message_t *gwamsg)
                 gowhatsapp_chat_set_participants(conv_chat, gwamsg->participants);
             }
         }
-        // automatically join all chats (if user wants to)
-        if (purple_account_get_bool(gwamsg->account, GOWHATSAPP_AUTO_JOIN_CHAT_OPTION, FALSE)) {
+        // automatically join all chats (if user wants to), but not again as a group known already changes
+        if (gwamsg->subtype == 0 && purple_account_get_bool(gwamsg->account, GOWHATSAPP_AUTO_JOIN_CHAT_OPTION, FALSE)) {
             gowhatsapp_enter_group_chat(pc, gwamsg->remoteJid, gwamsg->participants); 
         }
+    }
+}
+
+/*
+ * Says what changed in a group, in its conversation, if open: a group's changes do not open it.
+ */
+void gowhatsapp_show_group_update(gowhatsapp_message_t *gwamsg) {
+    PurpleConversation *conv = purple_find_conversation_with_account(PURPLE_CONV_TYPE_CHAT, gwamsg->remoteJid, gwamsg->account);
+    if (conv != NULL) {
+        purple_conversation_write(conv, NULL, gwamsg->text, PURPLE_MESSAGE_SYSTEM, gwamsg->timestamp);
     }
 }
 
@@ -196,6 +206,23 @@ gowhatsapp_chat_set_participants(PurpleConvChat *conv_chat, char **participants)
     for(char **participant_ptr = participants; participant_ptr != NULL && *participant_ptr != NULL; participant_ptr++) {
         PurpleConvChatBuddyFlags flags = 0;
         purple_conv_chat_add_user(conv_chat, *participant_ptr, NULL, flags, FALSE);
+    }
+}
+
+/*
+ * Gives the groups' conversations titled with a JID the group's name, now that we are connected.
+ *
+ * purple finds no chat in the buddy list before that, and titles a conversation entered then with
+ * its JID: that of a group with a message received before the contacts are all there. Nothing
+ * changes that later, as the group's name in the buddy list is right already.
+ */
+void gowhatsapp_title_group_chats(PurpleAccount *account) {
+    for (GList *chats = purple_get_chats(); chats != NULL; chats = chats->next) {
+        PurpleConversation *conv = chats->data;
+        if (purple_conversation_get_account(conv) == account &&
+            purple_strequal(purple_conversation_get_title(conv), purple_conversation_get_name(conv))) {
+            purple_conversation_autoset_title(conv);
+        }
     }
 }
 

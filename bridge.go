@@ -29,10 +29,13 @@ import "C"
 
 import (
 	"context"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"runtime/cgo"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -68,6 +71,7 @@ func gowhatsapp_go_close(account *PurpleAccount, purple_user_dir *C.char, userna
 	if ok {
 		handler.close(account, C.GoString(purple_user_dir), C.GoString(username))
 	}
+	forget_pasted(account)
 }
 
 //export gowhatsapp_go_logout
@@ -99,7 +103,11 @@ func gowhatsapp_go_send_message(account *PurpleAccount, who *C.char, message *C.
 		setting := purple_get_string(handler.account, C.GOWHATSAPP_ECHO_OPTION, C.GOWHATSAPP_ECHO_CHOICE_ON_SUCCESS)
 		if setting == C.GoString(C.GOWHATSAPP_ECHO_CHOICE_INTERNAL) {
 			// blocking mode
+			handler.note_sent("")
 			if handler.send_message(C.GoString(who), C.GoString(message), Cint_to_bool(is_group)) {
+				if took_echo(account) {
+					return 0 // sent, and shown part by part already: no echo
+				}
 				return 1 // indicate success for purple
 			} else {
 				return -1 // indicate error for purple
@@ -147,6 +155,29 @@ func gowhatsapp_go_download_attachment(account *PurpleAccount, local_file_path *
 	return C.CString("Not connected.")
 }
 
+//export gowhatsapp_go_fetch_media
+func gowhatsapp_go_fetch_media(account *PurpleAccount, who *C.char, id *C.char, variant *C.char, local_file_path *C.char, sha256_hex *C.char) {
+	chat, message_id, variant_key := C.GoString(who), C.GoString(id), C.GoString(variant)
+	handler, ok := handlers[account]
+	if !ok {
+		purple_media_fetched(account, chat, message_id, variant_key, "", verdict{}, errors.New("Not connected."))
+		return
+	}
+	handler.fetch_media(chat, message_id, variant_key, C.GoString(local_file_path), C.GoString(sha256_hex))
+}
+
+// pidgin_shows_media tells whether the front-end shows other forms of a medium as links to its message
+func pidgin_shows_media() bool {
+	return C.gowhatsapp_pidgin_ui_available() != 0
+}
+
+//export gowhatsapp_go_media_path
+func gowhatsapp_go_media_path(account *PurpleAccount, who *C.char, id *C.char, local_file_path *C.char) {
+	if handler, ok := handlers[account]; ok {
+		handler.media.set_path(C.GoString(who), C.GoString(id), C.GoString(local_file_path))
+	}
+}
+
 //export gowhatsapp_go_delete_handle
 func gowhatsapp_go_delete_handle(download_handle C.uintptr_t) {
 	h := cgo.Handle(download_handle)
@@ -158,6 +189,16 @@ func gowhatsapp_go_mark_read_conversation(account *PurpleAccount, who *C.char) {
 	handler, ok := handlers[account]
 	if ok {
 		handler.mark_read_conversation(C.GoString(who))
+	} else {
+		// no connection, fail silently
+	}
+}
+
+//export gowhatsapp_go_request_history
+func gowhatsapp_go_request_history(account *PurpleAccount, who *C.char, count C.int) {
+	handler, ok := handlers[account]
+	if ok {
+		handler.request_history(C.GoString(who), int(count))
 	} else {
 		// no connection, fail silently
 	}
@@ -231,11 +272,12 @@ func gowhatsapp_go_query_groups(account *PurpleAccount) {
 	handler, ok := handlers[account]
 	if ok {
 		go func() {
-			groups, err := handler.client.GetJoinedGroups(context.TODO())
+			groups, err := handler.query_joined_groups()
 			if err != nil {
 				purple_error(account, fmt.Sprintf("Unable to get list of groups: %#v", err), ERROR_FATAL)
 			} else {
 				for _, group := range groups {
+					handler.learn_group(group, false) // for the forward dialog, fresh
 					group.Participants = handler.groupChatParticipantsLidToPn(group.Participants, "group chat query")
 					purple_update_group(account, group)
 				}
@@ -272,6 +314,10 @@ func gowhatsapp_go_get_contacts(account *PurpleAccount, flush C.int) {
 					name := info.FullName
 					if name == "" {
 						name = info.FirstName
+					}
+					if name != "" {
+						// in the phone's address book, not only known by the name they chose
+						cmessage.subtype = 1
 					}
 					if name == "" {
 						name = info.BusinessName
@@ -384,10 +430,12 @@ func purple_pairing_succeeded(account *PurpleAccount) {
 /*
  * This will inform purple that the account has been connected.
  */
-func purple_connected(account *PurpleAccount) {
+func purple_connected(account *PurpleAccount, own_name string) {
 	cmessage := C.struct_gowhatsapp_message{
 		account: account,
 		msgtype: C.char(C.gowhatsapp_message_type_connected),
+		// our name as WhatsApp has it, which Pidgin shows for us where we have no alias
+		name: C.CString(own_name),
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)
 }
@@ -428,6 +476,91 @@ func purple_display_text_message(account *PurpleAccount, remoteJid string, isGro
 }
 
 /*
+ * This will show that a message was edited: in Pidgin, written over its earlier version.
+ * id is the edited message's ID, original the time it was sent at (zero if not known).
+ */
+func purple_display_edit(account *PurpleAccount, remoteJid string, isGroup bool, senderJid string, pushName *string, timestamp time.Time, original time.Time, text string, id string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_edit),
+		remoteJid: C.CString(remoteJid),
+		senderJid: C.CString(senderJid),
+		messageId: C.CString(id),
+		timestamp: C.time_t(timestamp.Unix()),
+		text:      C.CString(text),
+		isGroup:   bool_to_Cchar(isGroup),
+	}
+	if !original.IsZero() {
+		cmessage.original_timestamp = C.time_t(original.Unix())
+	}
+	if pushName != nil {
+		cmessage.name = C.CString(*pushName)
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * This will display one message fetched from the primary device's history.
+ * It travels the same path as a live text message, but marked as history so
+ * the C part shows it as a delayed replay instead of fresh news.
+ */
+func purple_display_history_message(account *PurpleAccount, remoteJid string, isGroup bool, senderJid string, pushName *string, timestamp time.Time, text string, id string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_text),
+		subtype:   C.char(C.gowhatsapp_text_subtype_history),
+		remoteJid: C.CString(remoteJid),
+		senderJid: C.CString(senderJid),
+		messageId: C.CString(id),
+		timestamp: C.time_t(timestamp.Unix()),
+		text:      C.CString(text),
+		isGroup:   bool_to_Cchar(isGroup),
+	}
+	if pushName != nil {
+		cmessage.name = C.CString(*pushName)
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * This will write the line of a message's reactions under it, in Pidgin's window.
+ * See show_reactions for the text.
+ */
+func purple_show_reactions(account *PurpleAccount, remoteJid string, isGroup bool, id string, text string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_reactions),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
+		text:      C.CString(text),
+		isGroup:   bool_to_Cchar(isGroup),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * This will strike out, or take out, a message deleted for everyone, where Pidgin's window shows it;
+ * wiped, also blank it in the logs, from when it was sent (zero if not known) on.
+ */
+func purple_show_deletion(account *PurpleAccount, remoteJid string, isGroup bool, id string, wipe bool, sent time.Time) {
+	var timestamp int64
+	if !sent.IsZero() {
+		timestamp = sent.Unix()
+	}
+	// not as its timestamp, which, zero, becomes the time it is shown
+	cmessage := C.struct_gowhatsapp_message{
+		account:            account,
+		msgtype:            C.char(C.gowhatsapp_message_type_deletion),
+		subtype:            bool_to_Cchar(wipe),
+		original_timestamp: C.time_t(timestamp),
+		remoteJid:          C.CString(remoteJid),
+		messageId:          C.CString(id),
+		isGroup:            bool_to_Cchar(isGroup),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
  * This will display a system message.
  * For soft errors regarding a specific conversation.
  * Single participants and group chats.
@@ -439,6 +572,21 @@ func purple_display_system_message(account *PurpleAccount, remoteJid string, isG
 		remoteJid: C.CString(remoteJid),
 		text:      C.CString(text),
 		isGroup:   bool_to_Cchar(isGroup),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * A notice in the conversation with a contact, only if it is open: a notice that is not worth
+ * opening one for.
+ */
+func purple_display_notice_if_open(account *PurpleAccount, remoteJid string, text string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_system),
+		remoteJid: C.CString(remoteJid),
+		text:      C.CString(text),
+		subtype:   C.char(1),
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)
 }
@@ -463,6 +611,8 @@ func purple_update_name(account *PurpleAccount, remoteJid string, pushName strin
  */
 func purple_handle_attachment(account *PurpleAccount, remoteJid string, isGroup bool, senderJid string, caption string, id string, timestamp time.Time,
 	data_type C.int, filename string, extension string, mimetype string, hash_hex string, length uint64, message whatsmeow.DownloadableMessage,
+	width uint32, height uint32, thumbnail []byte, thumbnail_width int, thumbnail_height int, has_cover bool, variants []media_variant,
+	local_path string,
 ) {
 	cmessage := C.struct_gowhatsapp_message{
 		account:         account,
@@ -480,8 +630,128 @@ func purple_handle_attachment(account *PurpleAccount, remoteJid string, isGroup 
 		filesize:        C.uint64_t(length),
 		download_handle: C.uintptr_t(cgo.NewHandle(message)),
 		text:            C.CString(caption),
+		width:           C.uint32_t(width),
+		height:          C.uint32_t(height),
+		variants:        variants_to_ntcstrarray(variants),
+		hasCover:        bool_to_Cchar(has_cover),
+	}
+	if local_path != "" {
+		// downloaded before, found by its hash
+		cmessage.local_path = C.CString(local_path)
+	}
+	if len(thumbnail) > 0 {
+		// RGBA, four bytes a pixel, rows one after another
+		cmessage.blob = C.CBytes(thumbnail)
+		cmessage.blobsize = C.size_t(len(thumbnail))
+		cmessage.thumbnailWidth = C.uint32_t(thumbnail_width)
+		cmessage.thumbnailHeight = C.uint32_t(thumbnail_height)
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+// variants_to_ntcstrarray lists a medium's variants as "key<TAB>label<TAB>sha256 in hex<TAB>MIME type<TAB>what its file name adds"
+func variants_to_ntcstrarray(variants []media_variant) **C.char {
+	var cvariants **C.char = nil
+	cvariants = (**C.char)(C.calloc(C.size_t(len(variants)+1), C.size_t(unsafe.Sizeof(cvariants))))
+	view := unsafe.Slice((**C.char)(cvariants), len(variants))
+	for i, variant := range variants {
+		// the fields are separated by tabs: none is in them
+		fields := []string{variant.key, variant.label, hex.EncodeToString(variant.sha256), variant.mimetype, variant.extension, variant.note}
+		for f := range fields {
+			fields[f] = strings.ReplaceAll(fields[f], "\t", " ")
+		}
+		view[i] = C.CString(strings.Join(fields, "\t"))
+	}
+	return cvariants
+}
+
+/*
+ * Tells purple the cover of a video or document, decoded, or why it could not be had.
+ */
+func purple_media_cover(account *PurpleAccount, remoteJid string, id string, pixels []byte, width int, height int, err error) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_media),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
+		filename:  C.CString(media_variant_cover),
+	}
+	if err != nil {
+		cmessage.subtype = 1
+		cmessage.text = C.CString(err.Error())
+	} else {
+		// RGBA, as for thumbnails
+		cmessage.blob = C.CBytes(pixels)
+		cmessage.blobsize = C.size_t(len(pixels))
+		cmessage.width = C.uint32_t(width)
+		cmessage.height = C.uint32_t(height)
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * Tells purple of another form a message's medium can be had in, which came later.
+ */
+func purple_media_variant(account *PurpleAccount, remoteJid string, id string, variant media_variant, timestamp time.Time) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		timestamp: C.time_t(timestamp.Unix()),
+		msgtype:   C.char(C.gowhatsapp_message_type_media_variant),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
+		isGroup:   bool_to_Cchar(strings.HasSuffix(remoteJid, "@"+types.GroupServer)),
+		variants:  variants_to_ntcstrarray([]media_variant{variant}),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * Tells purple the outcome of fetching a medium: where its file is, or its data, or why it failed.
+ */
+func purple_media_fetched(account *PurpleAccount, remoteJid string, id string, variant string, path string, found verdict, err error) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_media),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
+		filename:  C.CString(variant),
+	}
+	if err != nil {
+		cmessage.subtype = 1
+		cmessage.text = C.CString(err.Error())
+	} else {
+		cmessage.text = C.CString(path)
+		set_verdict(&cmessage, found)
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * Tells purple what was found in the start of a medium's file, while the rest is still coming.
+ */
+func purple_media_verdict(account *PurpleAccount, remoteJid string, id string, variant string, found verdict) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_media_verdict),
+		remoteJid: C.CString(remoteJid),
+		messageId: C.CString(id),
+		filename:  C.CString(variant),
+	}
+	set_verdict(&cmessage, found)
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+func set_verdict(cmessage *C.struct_gowhatsapp_message, found verdict) {
+	if found.note != "" {
+		// what was found, said next to the link
+		cmessage.name = C.CString(found.note)
+	}
+	if found.withhold {
+		cmessage.verdict |= C.GOWHATSAPP_VERDICT_WITHHOLD
+	}
+	if found.unclickable {
+		cmessage.verdict |= C.GOWHATSAPP_VERDICT_UNCLICKABLE
+	}
 }
 
 /*
@@ -576,6 +846,38 @@ func purple_error(account *PurpleAccount, message string, fatal bool) {
 	C.gowhatsapp_process_message_bridge(cmessage)
 }
 
+// The messages edited since the plug-in started, by account and ID; kept apart from the cache, which may keep none
+var edited_messages sync.Map
+
+func edited_key(account *PurpleAccount, id types.MessageID) string {
+	return fmt.Sprintf("%p\t%s", account, id)
+}
+
+func (handler *Handler) forget_edited(id types.MessageID) {
+	edited_messages.Delete(edited_key(handler.account, id))
+}
+
+/*
+ * The note an edited message's deletion notice ends with, leading to its versions, as HTML: in
+ * Pidgin only, which opens them; "" for a message not known to be edited. Asked before a deletion
+ * is sent, which may fail and be tried again: the mark is forgotten once it is deleted.
+ */
+func (handler *Handler) versions_note(chat types.JID, id types.MessageID) string {
+	if _, edited := edited_messages.Load(edited_key(handler.account, id)); !edited || C.gowhatsapp_account_exists(handler.account) != 1 {
+		return ""
+	}
+	c_chat := C.CString(chat.ToNonAD().String())
+	defer C.free(unsafe.Pointer(c_chat))
+	c_id := C.CString(id)
+	defer C.free(unsafe.Pointer(c_id))
+	note := C.gowhatsapp_versions_note(handler.account, c_chat, c_id)
+	if note == nil {
+		return ""
+	}
+	defer C.g_free(C.gpointer(note))
+	return C.GoString(note)
+}
+
 /*
  * Get int from the purple account's settings.
  */
@@ -638,15 +940,45 @@ func purple_set_credentials(account *PurpleAccount, credentials string) {
 }
 
 /*
+ * This will say in a group's conversation, if it is open, what changed in the group.
+ */
+func purple_display_group_update(account *PurpleAccount, remoteJid string, timestamp time.Time, text string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_group_update),
+		remoteJid: C.CString(remoteJid),
+		timestamp: C.time_t(timestamp.Unix()),
+		text:      C.CString(text),
+		isGroup:   bool_to_Cchar(true),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
  * This will forward group information to purple.
  */
 func purple_update_group(account *PurpleAccount, group *types.GroupInfo) {
+	purple_update_group_info(account, group, false)
+}
+
+/*
+ * Group information, as purple_update_group forwards it; refreshed is information on a group
+ * known already, queried again after it changed, which joins no conversation. What goes is the
+ * latest known of the group, in place of an older answer.
+ */
+func purple_update_group_info(account *PurpleAccount, group *types.GroupInfo, refreshed bool) {
 	if group != nil {
+		group_answers.Lock()
+		defer group_answers.Unlock()
+		group = newest_group(account, group)
 		cmessage := C.struct_gowhatsapp_message{
 			account:   account,
 			msgtype:   C.char(C.gowhatsapp_message_type_group),
 			remoteJid: C.CString(group.JID.ToNonAD().String()),
 			name:      C.CString(group.Name),
+		}
+		if refreshed {
+			cmessage.subtype = 1
 		}
 		cmessage.participants = participants_to_ntcstrarray(group.Participants)
 		C.gowhatsapp_process_message_bridge(cmessage)
@@ -675,4 +1007,66 @@ func purple_imgstore_find_by_id(image_id int) []byte {
 }
 
 func main() {
+}
+
+/*
+ * This will block a contact in purple's list of those blocked, or unblock them, as WhatsApp has it.
+ */
+func purple_set_blocked(account *PurpleAccount, remoteJid string, blocked bool) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_blocked),
+		remoteJid: C.CString(remoteJid),
+	}
+	if blocked {
+		cmessage.subtype = 1
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * This will make purple's list of those blocked WhatsApp's, as a whole; unless complete, those
+ * not in it are kept.
+ */
+func purple_set_blocklist(account *PurpleAccount, jids []string, complete bool) {
+	participants := make([]types.GroupParticipant, 0, len(jids))
+	for _, jid := range jids {
+		parsed, err := types.ParseJID(jid)
+		if err == nil {
+			participants = append(participants, types.GroupParticipant{JID: parsed})
+		}
+	}
+	cmessage := C.struct_gowhatsapp_message{
+		account: account,
+		msgtype: C.char(C.gowhatsapp_message_type_blocked),
+		subtype: 2,
+	}
+	if !complete {
+		cmessage.subtype = 3
+	}
+	cmessage.participants = participants_to_ntcstrarray(participants)
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * Whether the contact is in the phone's address book, rather than known only by the name they
+ * chose, as a stranger who writes is: for the buddy list's group to put them in.
+ */
+//export gowhatsapp_go_in_contacts
+func gowhatsapp_go_in_contacts(account *PurpleAccount, who *C.char) C.int {
+	handler, ok := handlers[account]
+	if !ok {
+		// signing off: none can be told to be a contact, and a later fetch of the contacts moves
+		// one who is
+		return 0
+	}
+	jid, err := parseJID(C.GoString(who))
+	if err != nil {
+		return 1
+	}
+	info, err := handler.client.Store.Contacts.GetContact(context.TODO(), jid)
+	if err != nil || !info.Found || (info.FullName == "" && info.FirstName == "") {
+		return 0
+	}
+	return 1
 }
