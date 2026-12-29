@@ -207,8 +207,9 @@ Vote with the second account while the account in Pidgin is offline, then connec
 
 * The vote is counted after the reconnection; our own vote is still there.
 
-While offline, choose an answer in a poll which allows one, and press "Vote" in one which allows
-several.
+Then take the account in Pidgin offline again. In a poll which allows one answer choose one, other
+than our vote. In a poll which allows several and has no vote of ours yet, tick an answer (the
+button cannot be pressed before that) and press "Vote".
 
 * A window tells that the account is not connected. The round buttons go back to our vote, and the
   ticks stay: after the reconnection both can be voted with.
