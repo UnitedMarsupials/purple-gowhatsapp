@@ -153,11 +153,21 @@ func (handler *Handler) picked_reply_context(chat types.JID, id string) *waE2E.C
 	return cached_context(cached_message)
 }
 
+// The sender of a message quoted, exactly as WhatsApp names them in its chat (LID or phone number)
+func quoted_participant(cached_message *CachedMessage) string {
+	sender := cached_message.Source.Sender
+	if sender.IsEmpty() {
+		// cached before the message source was stored
+		sender = cached_message.Sender
+	}
+	return sender.ToNonAD().String()
+}
+
 func cached_context(cached_message *CachedMessage) *waE2E.ContextInfo {
 	if cached_message == nil {
 		return nil
 	}
-	participant := cached_message.Sender.ToNonAD().String()
+	participant := quoted_participant(cached_message)
 	return &waE2E.ContextInfo{
 		StanzaID:      proto.String(cached_message.ID),
 		Participant:   &participant,

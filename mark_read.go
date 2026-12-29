@@ -129,6 +129,7 @@ func (handler *Handler) mark_read_unconditionally(chat types.JID) {
  */
 func (handler *Handler) mark_read(ids []types.MessageID, chat types.JID, sender types.JID) {
 	handler.log.Infof("Sending read receipt to %s...", sender.ToNonAD().String())
+	// the chat stays as its messages came (see mark_read_defer), by LID or by number: it needs no pnToLid
 	err := handler.client.MarkRead(context.TODO(), ids, time.Now(), chat, sender)
 	if err != nil {
 		handler.log.Warnf("Sending read receipt failed: %#v", err)

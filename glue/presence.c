@@ -75,7 +75,7 @@ gowhatsapp_tooltip_text(PurpleBuddy *buddy, PurpleNotifyUserInfo *info, gboolean
         time_t t = last_seen;
         const size_t bufsize = 100;
         char buf[bufsize];
-        strftime(buf, bufsize, "%c", gmtime(&t));
+        strftime(buf, bufsize, "%c", localtime(&t));
         purple_notify_user_info_add_pair(info, "Last seen", buf);
     }
     const char *picture_id = purple_blist_node_get_string(&buddy->node, "picture_id");

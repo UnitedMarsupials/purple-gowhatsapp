@@ -350,7 +350,7 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to prepare reply: Quoted message not found in cache.")
 			return false
 		} else {
-			participant := cached_message.Sender.ToNonAD().String()
+			participant := quoted_participant(cached_message)
 			msg = &waE2E.Message{
 				ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 					Text: &body_text,
