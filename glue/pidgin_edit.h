@@ -22,6 +22,13 @@
 // Looks Pidgin up, and follows what its conversation window writes once it can
 void gowhatsapp_pidgin_edit_init(PurplePlugin *plugin);
 void gowhatsapp_pidgin_edit_uninit(void);
+struct gowhatsapp_message;
+// A message of the phone's history, written to a log of its own; with no ID, the answer's end
+void gowhatsapp_pidgin_history_logged(struct gowhatsapp_message *gwamsg);
+// Whether conversations are filled from their logs, and scrolled back into the phone's history
+gboolean gowhatsapp_pidgin_history_available(void);
+// Forgets the answers of the phone an account was getting, as its connection closes
+void gowhatsapp_pidgin_history_forget(PurpleAccount *account);
 // The conversation emptied, filled anew from its logs after the notice that it was cleared
 void gowhatsapp_pidgin_history_cleared(PurpleConversation *conv);
 
