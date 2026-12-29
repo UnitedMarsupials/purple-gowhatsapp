@@ -1022,6 +1022,7 @@ its picture. In a group, reply to a text and with a picture to messages of other
 * The log has `<presence ... to="...@lid" type="subscribe">` for the contacts whose hidden ID is
   known, and presences come in answer; contacts online in the phone are so in the buddy list, and
   those who go offline follow.
+* Pointing at a contact who went offline shows "Last seen", in local time.
 * The second account is told that we are typing.
 * Its new picture appears in the buddy list, with no reconnection.
 * The phone shows each reply with the message answered over it, under its sender's name.
