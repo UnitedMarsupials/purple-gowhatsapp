@@ -91,9 +91,31 @@ func (handler *Handler) cached_now() []CachedMessage {
 func (handler *Handler) drop_cached(drop func(*CachedMessage) bool) {
 	handler.cacheMutex.Lock()
 	defer handler.cacheMutex.Unlock()
-	for i := len(handler.cachedMessages) - 1; i >= 0; i-- {
+	// the stretches between those dropped, put together at once, however many there are
+	var kept [][]CachedMessage
+	from := 0
+	for i := range handler.cachedMessages {
 		if drop(&handler.cachedMessages[i]) {
-			handler.cachedMessages = slices.Concat(handler.cachedMessages[:i], handler.cachedMessages[i+1:])
+			kept = append(kept, handler.cachedMessages[from:i])
+			from = i + 1
+		}
+	}
+	if from > 0 {
+		handler.cachedMessages = slices.Concat(append(kept, handler.cachedMessages[from:])...)
+	}
+}
+
+/*
+ * Gives a message in the cache a new text. Looked for now, in the cache as it is: one found before
+ * may be in an earlier cache, others having been added or taken out since.
+ */
+func (handler *Handler) set_cached_text(id types.MessageID, text string) {
+	handler.cacheMutex.Lock()
+	defer handler.cacheMutex.Unlock()
+	for i := range handler.cachedMessages {
+		if handler.cachedMessages[i].ID == id {
+			set_message_text(&handler.cachedMessages[i].Message, text)
+			return
 		}
 	}
 }

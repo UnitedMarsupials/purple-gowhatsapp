@@ -2011,15 +2011,14 @@ static gboolean load_earlier(gpointer data);
 /*
  * The oldest message of the logs with an ID: the ID, whether ours, when; FALSE if there is none.
  * And when the logs start, with their oldest line, an ID or not (lines logged before IDs were):
- * what the phone tells from then on, the logs have already; of that very second, only the
- * messages with the IDs given, spaces between them (NULL if a line there has none).
+ * what the phone tells from then on, the logs have already; of that very second, only the messages
+ * with the IDs given, spaces between them (start_sure: every line there has one). With them are those
+ * sent before, but logged after: a file offered, and accepted later.
  */
-static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *ours, time_t *when, time_t *start, char **start_ids) {
+static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *ours, time_t *when, time_t *start, char **start_ids, gboolean *start_sure) {
     GPtrArray *paths = list_logs(conv);
     GString *ids = g_string_new(NULL);
     gboolean found = FALSE, all_known = TRUE;
-    // the second of the start, as a line of that time has it: the minute depends on the log's time zone
-    char *second = NULL;
     *start = 0;
     // to the end: a file accepted later is logged late, with the time it was sent
     for (guint p = 0; p < paths->len; p++) {
@@ -2036,15 +2035,12 @@ static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *our
             // a message's line, its time in its header: not a notice's, which starts with its time
             const char *line_time = strstr(line, LOG_TIME_START);
             if (line_time != NULL && line_time != line) {
+                time_t logged_at = gowhatsapp_logged_time(path, line);
                 if (*start == 0) {
-                    *start = gowhatsapp_logged_time(path, line);
-                    second = g_strdup(purple_utf8_strftime("%S", localtime(start)));
+                    *start = logged_at;
                 }
-                // the time read only where it can be that one, there being many lines
-                const char *time_end = strstr(line_time, LOG_TIME_END);
-                gssize length = time_end != NULL ? time_end - line_time : -1;
-                if (g_strstr_len(line_time, length, second) == NULL || gowhatsapp_logged_time(path, line) != *start) {
-                    // of another time
+                if (logged_at == 0 || logged_at > *start) {
+                    // not known, or later
                 } else if (end == NULL) {
                     all_known = FALSE;
                 } else {
@@ -2069,8 +2065,8 @@ static gboolean oldest_logged(PurpleConversation *conv, char **id, gboolean *our
         }
     }
     g_ptr_array_free(paths, TRUE);
-    g_free(second);
-    *start_ids = g_string_free(ids, !all_known);
+    *start_ids = g_string_free(ids, FALSE);
+    *start_sure = all_known;
     return found;
 }
 
@@ -2123,11 +2119,11 @@ static void ask_phone(PurpleConversation *conv, history_state *state) {
     state->asked_phone = TRUE;
     state->awaiting_phone = time(NULL);
     char *id = NULL, *start_ids = NULL;
-    gboolean ours = FALSE;
+    gboolean ours = FALSE, start_sure = FALSE;
     time_t when = 0, start = 0;
-    oldest_logged(conv, &id, &ours, &when, &start, &start_ids);
+    oldest_logged(conv, &id, &ours, &when, &start, &start_ids, &start_sure);
     purple_debug_info(GOWHATSAPP_NAME, "Asking the phone for %d messages of %s before %s.\n", count, purple_conversation_get_name(conv), id != NULL ? id : "the newest it knows");
-    state->phone_token = gowhatsapp_go_request_history_before(account, (char *)purple_conversation_get_name(conv), id != NULL ? id : "", ours, (long)when, (long)start, start_ids, count);
+    state->phone_token = gowhatsapp_go_request_history_before(account, (char *)purple_conversation_get_name(conv), id != NULL ? id : "", ours, (long)when, (long)start, start_ids, start_sure, count);
     if (state->phone_token == 0) {
         // not asked at all: nothing will come, asked again as scrolled to the top again
         state->awaiting_phone = 0;
