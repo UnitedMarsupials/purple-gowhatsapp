@@ -123,7 +123,8 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 	case *events.MediaRetry:
 		handler.media_retried(evt)
 	case *events.Picture:
-		handler.request_profile_picture(handler.lidToPn(evt.JID, "handling picture update"), "", evt.PictureID)
+		// not by evt.PictureID: that is the new one's, and the ID given is of the one we have, not to be sent again
+		handler.request_profile_picture(handler.lidToPn(evt.JID, "handling picture update"), "", "")
 		handler.handle_group_picture(evt)
 	case *events.HistorySync:
 		// this happens after initial logon via QR code (after AppStateSyncComplete)

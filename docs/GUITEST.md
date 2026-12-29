@@ -1016,8 +1016,9 @@ do: a buddy already listed keeps the group it is in).
 ### L2. Contacts by their hidden IDs
 
 WhatsApp takes a person's hidden ID (`...@lid`) where Pidgin has their number. Connect, with
-Pidgin's debug log kept (`pidgin -d`), and have the second account come online, write, and change
-its picture. In a group, reply to a text and with a picture to messages of others.
+Pidgin's debug log kept (`pidgin -d`) and "Download user profile pictures" in the account's settings
+set to "preview", and have the second account come online, write, and change its picture. In a group,
+reply to a text and with a picture to messages of others.
 
 * The log has `<presence ... to="...@lid" type="subscribe">` for the contacts whose hidden ID is
   known, and presences come in answer; contacts online in the phone are so in the buddy list, and
@@ -1028,5 +1029,5 @@ its picture. In a group, reply to a text and with a picture to messages of other
 * The phone shows each reply with the message answered over it, under its sender's name.
 * No conversation or buddy named by a hidden ID appears.
 
-Since: online statuses were asked for by numbers, and none came; a changed picture was fetched for
-the hidden ID, which no buddy has.
+Since: online statuses were asked for by numbers, and none came; a changed picture was asked for as
+one we have already, and would have been set for the hidden ID, which no buddy has.
