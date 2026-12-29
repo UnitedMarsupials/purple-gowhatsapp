@@ -103,7 +103,7 @@ func info_http_client(proxy_address string) (*http.Client, error) {
 
 // the picture, scaled down to info_picture_size, or nothing
 func (handler *Handler) info_picture(jid types.JID, community bool) []byte {
-	ppi, err := handler.client.GetProfilePictureInfo(context.TODO(), jid, &whatsmeow.GetProfilePictureParams{Preview: false, IsCommunity: community})
+	ppi, err := handler.client.GetProfilePictureInfo(context.TODO(), handler.pnToLid(jid, "requesting a picture to show"), &whatsmeow.GetProfilePictureParams{Preview: false, IsCommunity: community})
 	if err != nil || ppi == nil || ppi.URL == "" {
 		return nil
 	}
