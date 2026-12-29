@@ -67,9 +67,10 @@ func (handler *Handler) subscribe_presence(who string) {
 		handler.log.Warnf("%s is not a valid JID: %#v", who, err)
 		return
 	}
+	jid = handler.pnToLid(jid, "subscribing to presence")
 	err = handler.client.SubscribePresence(context.TODO(), jid)
 	if err != nil {
-		handler.log.Warnf("Unable to subscribe for presence updates of %s.", jid.String())
+		handler.log.Warnf("Unable to subscribe for presence updates of %s: %v", jid.String(), err)
 	}
 }
 
@@ -82,6 +83,7 @@ func (handler *Handler) send_typing(who string, typing bool) {
 		handler.log.Warnf("send_typing: %v is not a valid JID: %v", who, err)
 		return
 	}
+	recipient = handler.pnToLid(recipient, "sending typing notification")
 	state := types.ChatPresencePaused
 	if typing {
 		state = types.ChatPresenceComposing

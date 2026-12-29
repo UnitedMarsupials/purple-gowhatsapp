@@ -15,7 +15,7 @@ import (
 )
 
 type ProfilePictureRequest struct {
-	jid          types.JID // JID of the contact whos profile picture is being requested
+	jid          types.JID // JID of the contact whos profile picture is being requested (as known by purple)
 	picture_date string    // age of profile picture currently being displayed (may be "" in case of no picture)
 	picture_id   string    // id of profile picture currently being displayed (may be "" in case of no picture)
 }
@@ -66,7 +66,7 @@ func (handler *Handler) profile_picture_downloader() {
 		want_preview := setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_PREVIEW)
 		ppi, _ := handler.client.GetProfilePictureInfo(
 			context.TODO(),
-			pdr.jid, &whatsmeow.GetProfilePictureParams{
+			handler.pnToLid(pdr.jid, "requesting profile picture"), &whatsmeow.GetProfilePictureParams{
 				Preview:     want_preview,
 				ExistingID:  pdr.picture_id,
 				IsCommunity: false, // TODO: find out if we do or do not want this
@@ -115,6 +115,28 @@ func (handler *Handler) lidToPn(jid types.JID, application_context string) types
 			}
 		} else {
 			handler.log.Warnf("Error while looking up LID \"%s\" for %s: %v", jid.ToNonAD().String(), application_context, err)
+		}
+	}
+	return jid
+}
+
+/*
+ * Counterpart to lidToPn. Use this for addressing individual contacts in requests to WhatsApp servers.
+ *
+ * Purple knows contacts by their phone number ID, but WhatsApp servers appear to prefer the ID from
+ * the hidden user server (LID), notably for presence subscriptions.
+ * In case the LID is not known (yet), the phone number ID is returned as a fallback.
+ * IDs of groups, channels etc. are returned unmodified.
+ */
+func (handler *Handler) pnToLid(jid types.JID, application_context string) types.JID {
+	if jid.Server == types.DefaultUserServer {
+		lid, err := handler.client.Store.LIDs.GetLIDForPN(context.TODO(), jid)
+		if err != nil {
+			handler.log.Warnf("Error while looking up LID for \"%s\" for %s: %v", jid.ToNonAD().String(), application_context, err)
+		} else if lid.IsEmpty() {
+			handler.log.Infof("No LID known for \"%s\" for %s. Falling back to phone number.", jid.ToNonAD().String(), application_context)
+		} else {
+			jid = lid
 		}
 	}
 	return jid

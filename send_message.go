@@ -211,7 +211,13 @@ func (handler *Handler) send_text_message(recipient types.JID, isGroup bool, pan
 			purple_display_system_message(handler.account, recipient.ToNonAD().String(), isGroup, "Unable to prepare reply: Quoted message not found in cache.")
 			return false
 		} else {
-			participant := cached_message.Sender.ToNonAD().String()
+			// refer to the sender exactly as WhatsApp does in this chat (LID or phone number)
+			quoted_sender := cached_message.Source.Sender
+			if quoted_sender.IsEmpty() {
+				// cached before the message source was stored
+				quoted_sender = cached_message.Sender
+			}
+			participant := quoted_sender.ToNonAD().String()
 			msg = &waE2E.Message{
 				ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 					Text: &body_text,

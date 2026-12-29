@@ -99,7 +99,7 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 	case *events.ChatPresence:
 		handler.handle_chat_presence(evt)
 	case *events.Picture:
-		handler.request_profile_picture(evt.JID, "", evt.PictureID)
+		handler.request_profile_picture(handler.lidToPn(evt.JID, "handling picture update"), "", evt.PictureID)
 	case *events.HistorySync:
 		// this happens after initial logon via QR code (after AppStateSyncComplete)
 		if purple_get_bool(handler.account, C.GOWHATSAPP_FETCH_CONTACTS_AFTER_LINKING_OPTION, true) {
@@ -107,7 +107,11 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 			for _, p := range pushnames {
 				if p.ID != nil && p.Pushname != nil {
 					handler.log.Infof("HistorySync Pushname: %#v", p)
-					purple_update_name(handler.account, *p.ID, *p.Pushname)
+					who := *p.ID
+					if jid, err := types.ParseJID(who); err == nil {
+						who = handler.lidToPn(jid, "handling history sync pushname").ToNonAD().String()
+					}
+					purple_update_name(handler.account, who, *p.Pushname)
 				}
 			}
 		}
@@ -165,12 +169,14 @@ func (handler *Handler) eventHandler(rawEvt interface{}) {
 		} else {
 			info := evt.Info
 			source := info.MessageSource
+			chat := handler.lidToPn(source.Chat, "handling undecryptable message chat")
+			sender := handler.lidToPn(source.Sender, "handling undecryptable message sender")
 			unavailable_type := ""
 			if evt.UnavailableType != "" {
 				unavailable_type = fmt.Sprintf(" %s", evt.UnavailableType)
 			}
 			text := fmt.Sprintf("sent an undecryptable%s message. The message might arrive here later.", unavailable_type)
-			purple_display_text_message(handler.account, source.Chat.ToNonAD().String(), source.IsGroup, false, source.Sender.ToNonAD().String(), &info.PushName, info.Timestamp, text, &info.ID)
+			purple_display_text_message(handler.account, chat.ToNonAD().String(), source.IsGroup, false, sender.ToNonAD().String(), &info.PushName, info.Timestamp, text, &info.ID)
 		}
 	default:
 		log.Warnf("Event type not handled: %#v", rawEvt)

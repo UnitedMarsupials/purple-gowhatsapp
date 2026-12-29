@@ -1,3 +1,8 @@
+# Unreleased
+
+* Change: Address contacts by their hidden user server (`@lid`) IDs in presence subscriptions, typing notifications, read receipts, profile picture requests and quoted replies (was: phone number IDs). Phone number IDs remain as a fallback and for identifying buddies in purple.
+* Bugfix: Resolve `@lid` IDs for profile picture updates, undecryptable messages and names from the history sync.
+
 # 1.28.0
 
 * Update: Depend on whatsmeow v0.0.0-20261116172437-19d61352436f.
