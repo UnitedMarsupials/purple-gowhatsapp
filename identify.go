@@ -145,6 +145,9 @@ func program_by_start(data []byte) string {
 		return "application/x-mach-binary"
 	case bytes.HasPrefix(data, []byte("#!")):
 		return "application/x-shellscript"
+	case bytes.HasPrefix(data, []byte("L\x00\x00\x00\x01\x14\x02\x00")):
+		// a shortcut of Windows, which may start any program
+		return "application/x-ms-shortcut"
 	}
 	return ""
 }
