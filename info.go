@@ -8,6 +8,7 @@ import "C"
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"image"
@@ -111,19 +112,71 @@ func (handler *Handler) info_picture(jid types.JID, community bool) []byte {
 	if err != nil {
 		return nil
 	}
-	resp, err := client.Get(ppi.URL)
+	data, _, err := download_picture(client, ppi.URL, "")
 	if err != nil {
 		return nil
 	}
+	picture, withheld := inspected_picture(data, info_picture_size)
+	if picture == nil {
+		handler.log.Warnf("The picture of %s is not shown: %s.", jid.ToNonAD().String(), withheld)
+	}
+	return picture
+}
+
+/*
+ * A contact's or a group's picture, once inspected as a file sent to a chat is (see inspect.go):
+ * WhatsApp has them as JPEG, and one which is anything else, a program above all, was made so on
+ * purpose. Then as scaled_picture makes it; else nothing, and why.
+ */
+func inspected_picture(data []byte, size int) ([]byte, string) {
+	if found := inspect("", data[:min(len(data), inspect_bytes)], "image/jpeg"); found.withhold {
+		return nil, found.note
+	}
+	if picture := scaled_picture(data, size); picture != nil {
+		return picture, ""
+	}
+	return nil, "damaged, or too big"
+}
+
+// no picture downloaded is longer
+const picture_max_bytes = 16 << 20
+
+/*
+ * The picture at the address WhatsApp gave for it, and when it was last changed. Nothing, if not
+ * since the time given (if one).
+ */
+func download_picture(client *http.Client, address string, since string) ([]byte, string, error) {
+	req, err := http.NewRequest("GET", address, nil)
+	if err != nil {
+		return nil, "", errors.New("its address is not to be used")
+	}
+	if since != "" {
+		req.Header.Add("If-Modified-Since", since)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		// without the address, by which anyone could fetch it
+		var failed *url.Error
+		if errors.As(err, &failed) {
+			err = failed.Err
+		}
+		return nil, "", err
+	}
 	defer resp.Body.Close()
+	if since != "" && resp.StatusCode == http.StatusNotModified {
+		return nil, "", nil
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil
+		return nil, "", errors.New(resp.Status)
 	}
-	var b bytes.Buffer
-	if _, err := io.Copy(&b, io.LimitReader(resp.Body, 16<<20)); err != nil {
-		return nil
+	data, err := io.ReadAll(io.LimitReader(resp.Body, picture_max_bytes+1))
+	if err != nil {
+		return nil, "", err
 	}
-	return scaled_picture(b.Bytes(), info_picture_size)
+	if len(data) > picture_max_bytes {
+		return nil, "", fmt.Errorf("longer than %d bytes", picture_max_bytes)
+	}
+	return data, resp.Header.Get("Last-Modified"), nil
 }
 
 /*
@@ -136,11 +189,15 @@ const info_picture_size = 320
 // the biggest picture decoded; WhatsApp's are 640 by 640
 const info_picture_pixels = 20_000_000
 
-// the picture made no bigger than size on its longest side (averaging the pixels it takes in), as JPEG
+/*
+ * The picture as it came, if no bigger than size on its longest side, else made so (averaging the
+ * pixels it takes in), as JPEG; nothing, if it is none. Decoded in full by Go's decoders first,
+ * which cannot overrun a buffer: a damaged one does not get to those in C, of Pidgin's.
+ */
 func scaled_picture(data []byte, size int) []byte {
 	// decoding takes memory for each pixel the header declares, however small the file
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || int64(config.Width)*int64(config.Height) > info_picture_pixels {
+	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > info_picture_pixels {
 		return nil
 	}
 	picture, _, err := image.Decode(bytes.NewReader(data))

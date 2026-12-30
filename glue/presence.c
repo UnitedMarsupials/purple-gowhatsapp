@@ -29,13 +29,47 @@ gowhatsapp_handle_presence(PurpleAccount *account, char *remoteJid, char online,
     }
 }
 
+// which profile pictures to download where the user has not chosen: Pidgin shows them, a terminal does not
+const char *
+gowhatsapp_icons_default(void)
+{
+    return purple_strequal(purple_core_get_ui(), "gtk-gaim") ? GOWHATSAPP_ICONS_CHOICE_PREVIEW : GOWHATSAPP_ICONS_CHOICE_NO;
+}
+
+const char *
+gowhatsapp_icons_setting(PurpleAccount *account)
+{
+    return purple_account_get_string(account, GOWHATSAPP_ICONS_OPTION, gowhatsapp_icons_default());
+}
+
 /*
  * A profile picture has been downloaded.
- * Set icon and store date for caching.
+ * Set icon and store date for caching. One of no bytes: the contact has none any more, or, with
+ * a note in its name, the one downloaded is not to be shown, which the contact's tooltip tells.
  */
 void
 gowhatsapp_handle_profile_picture(gowhatsapp_message_t *gwamsg)
 {
+    PurpleBuddy *pictured = purple_blist_find_buddy(gwamsg->account, gwamsg->remoteJid);
+    if (gwamsg->name != NULL) {
+        if (pictured != NULL) {
+            purple_blist_node_set_string(&pictured->node, "picture_note", gwamsg->name);
+        }
+        return;
+    }
+    if (pictured != NULL) {
+        purple_blist_node_remove_setting(&pictured->node, "picture_note");
+    }
+    if (gwamsg->blobsize == 0) {
+        g_free(gwamsg->blob);
+        gwamsg->blob = NULL;
+        purple_buddy_icons_set_for_user(gwamsg->account, gwamsg->remoteJid, NULL, 0, NULL);
+        if (pictured != NULL) {
+            purple_blist_node_remove_setting(&pictured->node, "picture_id");
+            purple_blist_node_remove_setting(&pictured->node, "picture_date");
+        }
+        return;
+    }
     purple_buddy_icons_set_for_user(gwamsg->account, gwamsg->remoteJid, gwamsg->blob, gwamsg->blobsize, NULL);
     // no g_free(gwamsg->blob) here – purple takes ownership
     const char *buddy_alias = gwamsg->senderJid;
@@ -85,6 +119,12 @@ gowhatsapp_tooltip_text(PurpleBuddy *buddy, PurpleNotifyUserInfo *info, gboolean
     const char *picture_date = purple_blist_node_get_string(&buddy->node, "picture_date");
     if (picture_date != NULL) {
         purple_notify_user_info_add_pair(info, "Picture date", picture_date);
+    }
+    const char *picture_note = purple_blist_node_get_string(&buddy->node, "picture_note");
+    if (picture_note != NULL) {
+        char *escaped = g_markup_escape_text(picture_note, -1);
+        purple_notify_user_info_add_pair(info, "New picture not shown", escaped);
+        g_free(escaped);
     }
     const char *server_alias = purple_blist_node_get_string(&buddy->node, "server_alias");
     if (server_alias != NULL) {
@@ -140,9 +180,14 @@ gowhatsapp_subscribe_presence_updates(PurpleAccount *account, PurpleBuddy *buddy
 void gowhatsapp_request_profile_picture(PurpleAccount *account, PurpleBuddy *buddy) {
     g_return_if_fail(buddy != NULL);
 
-    if (!purple_strequal(purple_account_get_string(account, GOWHATSAPP_ICONS_OPTION, GOWHATSAPP_ICONS_CHOICE_NO), GOWHATSAPP_ICONS_CHOICE_NO)) {
-        const char *picture_id = purple_blist_node_get_string(&buddy->node, "picture_id");
-        const char *picture_date = purple_blist_node_get_string(&buddy->node, "picture_date");
+    if (!purple_strequal(gowhatsapp_icons_setting(account), GOWHATSAPP_ICONS_CHOICE_NO)) {
+        // of the picture there, if it still is: else it would not be sent again
+        PurpleBuddyIcon *icon = purple_buddy_icons_find(account, buddy->name);
+        const char *picture_id = icon != NULL ? purple_blist_node_get_string(&buddy->node, "picture_id") : NULL;
+        const char *picture_date = icon != NULL ? purple_blist_node_get_string(&buddy->node, "picture_date") : NULL;
+        if (icon != NULL) {
+            purple_buddy_icon_unref(icon);
+        }
         gowhatsapp_go_request_profile_picture(account, buddy->name, (char *)picture_date, (char *)picture_id); // cgo does not suport const
     }
 }

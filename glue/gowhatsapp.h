@@ -162,6 +162,7 @@ void gowhatsapp_set_presence(PurpleAccount *account, PurpleStatus *status);
 void gowhatsapp_subscribe_presence_updates(PurpleAccount *account, PurpleBuddy *buddy);
 
 // profile pictures
+const char *gowhatsapp_icons_default(void);
 void gowhatsapp_request_profile_picture(PurpleAccount *account, PurpleBuddy *buddy);
 void gowhatsapp_handle_profile_picture(gowhatsapp_message_t *gwamsg);
 

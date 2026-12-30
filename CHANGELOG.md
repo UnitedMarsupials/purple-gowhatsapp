@@ -3,6 +3,8 @@
 * Change: Address contacts by their hidden user server (`@lid`) IDs in presence subscriptions, typing notifications, profile picture requests and quoted replies (was: phone number IDs). Phone number IDs remain as a fallback and for identifying buddies in purple.
 * Bugfix: Resolve `@lid` IDs for profile picture updates, undecryptable messages and names from the history sync.
 * Bugfix: Fetch a contact's changed profile picture (was: asked for as if already here).
+* Change: In Pidgin, contacts' profile pictures are downloaded by default, as previews (was: not). An account whose settings were ever saved keeps what was saved.
+* Change: Profile pictures are fetched through the account's proxy, one a second, no longer than 16 MB, and inspected as files sent to chats are before purple gets them. One the contact took away, or hid, is not shown any more.
 * Bugfix: Show when a contact was last seen in local time (was: UTC).
 
 # 1.28.0

@@ -1031,3 +1031,18 @@ reply to a text and with a picture to messages of others.
 
 Since: online statuses were asked for by numbers, and none came; a changed picture was asked for as
 one we have already, and would have been set for the hidden ID, which no buddy has.
+
+### L3. Contacts' pictures
+
+In the account's settings, set "Download user profile pictures" to "preview", and connect with
+Pidgin's debug log kept.
+
+* A new account has "preview" chosen already; in Finch, "no".
+* The buddy list shows the contacts' pictures, coming one a second or so; Pidgin answers at once
+  meanwhile. Connected again, those not changed are not downloaded again.
+* A contact's new picture replaces the old one; one taken away is shown no more.
+* The pictures in `~/.purple/icons` are all JPEG, of 640 by 640 at most.
+* With the account's proxy set, the pictures come through it.
+* "Get Info" shows the contact's picture as before.
+
+Since: they came to Pidgin not looked at, however big, past the proxy, all at once.
