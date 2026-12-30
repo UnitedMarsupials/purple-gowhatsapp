@@ -108,10 +108,11 @@ func TestJpegPicture(t *testing.T) {
 }
 
 func TestSettleType(t *testing.T) {
-	photo, program := []byte("\xff\xd8\xff\xe0"), []byte("MZ\x90\x00")
+	photo, program, shortcut := []byte("\xff\xd8\xff\xe0"), []byte("MZ\x90\x00"), []byte("L\x00\x00\x00\x01\x14\x02\x00\x00\x00")
 	for _, test := range []struct{ guessed, system, data, want string }{
 		{"application/octet-stream", "windows", string(photo), ""},
 		{"application/octet-stream", "windows", string(program), "application/x-msdownload"},
+		{"application/octet-stream", "windows", string(shortcut), "application/x-ms-shortcut"},
 		{"text/plain", "windows", "hello", "text/plain"},
 		{"application/octet-stream", "freebsd", string(photo), "application/octet-stream"},
 		{"image/jpeg", "freebsd", string(photo), "image/jpeg"},
@@ -125,5 +126,11 @@ func TestSettleType(t *testing.T) {
 	inspect_type(&inspected)
 	if len(inspected.findings) != 0 {
 		t.Errorf("a photo not known: %+v", inspected.findings)
+	}
+	// a shortcut said to be a document cannot be clicked on
+	inspected = inspection{claimed: "application/pdf", detected: "application/x-ms-shortcut"}
+	inspect_program(&inspected)
+	if len(inspected.findings) != 1 || !inspected.findings[0].unclickable {
+		t.Errorf("a shortcut: %+v", inspected.findings)
 	}
 }
