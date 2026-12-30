@@ -73,7 +73,14 @@ func (handler *Handler) profile_picture_downloader() {
 			// drop requests while not connected to WhatsApp
 			continue
 		}
-		if errors.Is(handler.update_profile_picture(pdr, log), whatsmeow.ErrIQRateOverLimit) {
+		setting := purple_icons_setting(handler.account)
+		if setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_NO) {
+			// chosen since they were asked for
+			continue
+		}
+		// small previews or big original pictures
+		preview := setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_PREVIEW)
+		if errors.Is(handler.update_profile_picture(pdr, preview, log), whatsmeow.ErrIQRateOverLimit) {
 			time.Sleep(profile_picture_long_pause)
 		} else {
 			time.Sleep(profile_picture_pause)
@@ -85,14 +92,12 @@ func (handler *Handler) profile_picture_downloader() {
  * Asks for a contact's picture, and gives it to purple if it is another than the one there, or
  * takes that away if the contact has none any more. The error is WhatsApp's answer, if one.
  */
-func (handler *Handler) update_profile_picture(pdr ProfilePictureRequest, log waLog.Logger) error {
+func (handler *Handler) update_profile_picture(pdr ProfilePictureRequest, preview bool, log waLog.Logger) error {
 	who := pdr.jid.ToNonAD().String()
-	// small previews or big original pictures; with NO, none is asked for
-	want_preview := purple_icons_setting(handler.account) == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_PREVIEW)
 	ppi, err := handler.client.GetProfilePictureInfo(
 		context.TODO(),
 		handler.pnToLid(pdr.jid, "requesting profile picture"), &whatsmeow.GetProfilePictureParams{
-			Preview:     want_preview,
+			Preview:     preview,
 			ExistingID:  pdr.picture_id,
 			IsCommunity: false, // TODO: find out if we do or do not want this
 		},
@@ -109,6 +114,9 @@ func (handler *Handler) update_profile_picture(pdr ProfilePictureRequest, log wa
 	data, picture_date, err := download_picture(handler.httpClient, ppi.URL, pdr.picture_date)
 	if err != nil {
 		log.Warnf("Error downloading profile picture for %s: %v", who, err)
+		if errors.Is(err, picture_too_long) {
+			purple_withhold_profile_picture(handler.account, who, err.Error())
+		}
 		return nil
 	}
 	if data == nil {

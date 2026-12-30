@@ -132,6 +132,14 @@ func inspected_picture(data []byte, size int) ([]byte, string) {
 	if found := inspect("", data[:min(len(data), inspect_bytes)], "image/jpeg"); found.withhold {
 		return nil, found.note
 	}
+	return jpeg_picture(data, size)
+}
+
+// the picture as scaled_picture makes it, if it is JPEG by its contents, whether GIO knows that or not
+func jpeg_picture(data []byte, size int) ([]byte, string) {
+	if _, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && format != "jpeg" {
+		return nil, "not JPEG, but " + format
+	}
 	if picture := scaled_picture(data, size); picture != nil {
 		return picture, ""
 	}
@@ -140,6 +148,8 @@ func inspected_picture(data []byte, size int) ([]byte, string) {
 
 // no picture downloaded is longer
 const picture_max_bytes = 16 << 20
+
+var picture_too_long = fmt.Errorf("longer than %d MB", picture_max_bytes>>20)
 
 /*
  * The picture at the address WhatsApp gave for it, and when it was last changed. Nothing, if not
@@ -174,7 +184,7 @@ func download_picture(client *http.Client, address string, since string) ([]byte
 		return nil, "", err
 	}
 	if len(data) > picture_max_bytes {
-		return nil, "", fmt.Errorf("longer than %d bytes", picture_max_bytes)
+		return nil, "", picture_too_long
 	}
 	return data, resp.Header.Get("Last-Modified"), nil
 }

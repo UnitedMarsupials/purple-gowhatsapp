@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/jpeg"
 	"net/http"
@@ -44,7 +45,7 @@ func TestDownloadPicture(t *testing.T) {
 		t.Errorf("as long as may be: %d bytes, %v", len(data), err)
 	}
 	for _, path := range []string{"/longer", "/gone"} {
-		if data, _, err := download_picture(client, server.URL+path, ""); data != nil || err == nil {
+		if data, _, err := download_picture(client, server.URL+path, ""); data != nil || err == nil || errors.Is(err, picture_too_long) != (path == "/longer") {
 			t.Errorf("%s: %d bytes, %v", path, len(data), err)
 		}
 	}
@@ -80,6 +81,7 @@ func TestInspectedPicture(t *testing.T) {
 		"a page":         []byte("<!DOCTYPE html><html><body>hello</body></html>"),
 		"another format": test_picture(t, 64, 64),
 		"cut short":      good[:len(good)/2],
+		"without an end": good[:len(good)-2],
 		"overwritten":    append(append([]byte{}, good[:len(good)/3]...), bytes.Repeat([]byte{0xff, 0xda}, 500)...),
 		"nothing":        {},
 	} {
@@ -88,5 +90,40 @@ func TestInspectedPicture(t *testing.T) {
 			t.Errorf("%s: %d bytes, %q", name, len(picture), withheld)
 		}
 		t.Logf("%s: %s", name, withheld)
+	}
+}
+
+// where GIO knows no type of anything, as on Windows
+func TestJpegPicture(t *testing.T) {
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, 64, 64)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if picture, withheld := jpeg_picture(b.Bytes(), profile_picture_size); withheld != "" || !bytes.Equal(picture, b.Bytes()) {
+		t.Errorf("JPEG: %d bytes, %q", len(picture), withheld)
+	}
+	if picture, withheld := jpeg_picture(test_picture(t, 64, 64), profile_picture_size); picture != nil || withheld != "not JPEG, but png" {
+		t.Errorf("PNG: %d bytes, %q", len(picture), withheld)
+	}
+}
+
+func TestSettleType(t *testing.T) {
+	photo, program := []byte("\xff\xd8\xff\xe0"), []byte("MZ\x90\x00")
+	for _, test := range []struct{ guessed, system, data, want string }{
+		{"application/octet-stream", "windows", string(photo), ""},
+		{"application/octet-stream", "windows", string(program), "application/x-msdownload"},
+		{"text/plain", "windows", "hello", "text/plain"},
+		{"application/octet-stream", "freebsd", string(photo), "application/octet-stream"},
+		{"image/jpeg", "freebsd", string(photo), "image/jpeg"},
+	} {
+		if got := settle_type(test.guessed, []byte(test.data), test.system); got != test.want {
+			t.Errorf("%+v: %q", test, got)
+		}
+	}
+	// and nothing told is no mismatch
+	inspected := inspection{claimed: "image/jpeg", detected: ""}
+	inspect_type(&inspected)
+	if len(inspected.findings) != 0 {
+		t.Errorf("a photo not known: %+v", inspected.findings)
 	}
 }
