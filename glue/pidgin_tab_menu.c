@@ -1,4 +1,5 @@
 #include "pidgin_tab_menu.h"
+#include "pidgin_check_items.h"
 #include "gowhatsapp.h"
 
 #ifdef GOWHATSAPP_PIDGIN_UI
@@ -153,7 +154,10 @@ static void add_items(GtkWidget *gtk_menu, gint *position, GList *menu, PurpleCo
             continue;
         }
         g_hash_table_insert(seen, action->label, action->label);
-        GtkWidget *item = p_gtk_menu_item_new_with_label(action->label);
+        GtkWidget *item = gowhatsapp_pidgin_check_widget(action->label, action->data);
+        if (item == NULL) {
+            item = p_gtk_menu_item_new_with_label(action->label);
+        }
         GList *item_path = NULL;
         for (GList *p = path; p != NULL; p = p->next) {
             item_path = g_list_append(item_path, g_strdup(p->data));

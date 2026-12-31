@@ -1,4 +1,5 @@
 #include "gowhatsapp.h"
+#include "pidgin_check_items.h"
 #include "constants.h"
 #include "pidgin_edit.h"
 #include "log_wipe.h"
@@ -153,8 +154,8 @@ gboolean gowhatsapp_wipes_deleted(PurpleAccount *account, const char *chat, gboo
     return wipesDeletedMessages(account, chat_node(account, chat, isGroup), own);
 }
 
-// The data of a menu item choosing to wipe or to keep
-#define WIPE_CHOICE(own, wipe) GINT_TO_POINTER(((own) ? 2 : 0) | ((wipe) ? 1 : 0))
+// The value of a menu item choosing to wipe or to keep
+#define WIPE_CHOICE(own, wipe) (((own) ? 2 : 0) | ((wipe) ? 1 : 0))
 
 static void wipe_picked(PurpleBlistNode *node, gpointer data) {
     PurpleAccount *account;
@@ -162,7 +163,7 @@ static void wipe_picked(PurpleBlistNode *node, gpointer data) {
     gboolean isGroup;
     PurpleBlistNode *chosen = choice_node(node, &account, &chat, &isGroup);
     if (chosen != NULL) {
-        setWipesDeletedMessages(chosen, (GPOINTER_TO_INT(data) & 2) != 0, (GPOINTER_TO_INT(data) & 1) != 0);
+        setWipesDeletedMessages(chosen, (gowhatsapp_check_value(data) & 2) != 0, (gowhatsapp_check_value(data) & 1) != 0);
     }
 }
 
@@ -172,7 +173,7 @@ static void deleted_picked(PurpleBlistNode *node, gpointer data) {
     gboolean isGroup;
     PurpleBlistNode *chosen = choice_node(node, &account, &chat, &isGroup);
     if (chosen != NULL) {
-        purple_blist_node_set_int(chosen, GOWHATSAPP_KEEP_DELETED_NODE_KEY, GPOINTER_TO_INT(data));
+        purple_blist_node_set_int(chosen, GOWHATSAPP_KEEP_DELETED_NODE_KEY, data != NULL ? gowhatsapp_check_value(data) : DELETED_AS_ACCOUNT);
     }
 }
 
@@ -188,29 +189,24 @@ static void deleted_menu(PurpleBlistNode *node, GList **menu, gpointer data) {
     if (chosen == NULL) {
         return;
     }
-    if (gowhatsapp_keeps_deleted(account, chat, isGroup)) {
-        *menu = g_list_append(*menu, purple_menu_action_new("Take Out Messages Deleted for Everyone", PURPLE_CALLBACK(deleted_picked), GINT_TO_POINTER(DELETED_REMOVED), NULL));
-    } else {
-        *menu = g_list_append(*menu, purple_menu_action_new("Strike Out Messages Deleted for Everyone", PURPLE_CALLBACK(deleted_picked), GINT_TO_POINTER(DELETED_KEPT), NULL));
-    }
+    static const gowhatsapp_check_item taken_out = {TRUE, "Uncheck to cross out deleted messages, instead of taking them out", DELETED_KEPT};
+    static const gowhatsapp_check_item struck_out = {FALSE, "Check to take deleted messages out, instead of crossing them out", DELETED_REMOVED};
+    gboolean kept = gowhatsapp_keeps_deleted(account, chat, isGroup);
+    *menu = g_list_append(*menu, gowhatsapp_check_action("Take Out Messages Deleted for Everyone", kept ? &struck_out : &taken_out, PURPLE_CALLBACK(deleted_picked)));
     if (node_keeps_deleted(chosen) != DELETED_AS_ACCOUNT) {
-        *menu = g_list_append(*menu, purple_menu_action_new("Messages Deleted for Everyone as for the Account", PURPLE_CALLBACK(deleted_picked), GINT_TO_POINTER(DELETED_AS_ACCOUNT), NULL));
+        *menu = g_list_append(*menu, purple_menu_action_new("Messages Deleted for Everyone as for the Account", PURPLE_CALLBACK(deleted_picked), NULL, NULL));
     }
-    if (gowhatsapp_keeps_deleted(account, chat, isGroup)) {
+    if (kept) {
         // nothing to choose of the logs
         return;
     }
     // taken out, whether they are wiped from the logs too
-    if (wipesDeletedMessages(account, chosen, TRUE)) {
-        *menu = g_list_append(*menu, purple_menu_action_new("Keep My Deleted Messages in the Log", PURPLE_CALLBACK(wipe_picked), WIPE_CHOICE(TRUE, FALSE), NULL));
-    } else {
-        *menu = g_list_append(*menu, purple_menu_action_new("Wipe My Deleted Messages from the Log", PURPLE_CALLBACK(wipe_picked), WIPE_CHOICE(TRUE, TRUE), NULL));
-    }
-    if (wipesDeletedMessages(account, chosen, FALSE)) {
-        *menu = g_list_append(*menu, purple_menu_action_new("Keep Others' Deleted Messages in the Log", PURPLE_CALLBACK(wipe_picked), WIPE_CHOICE(FALSE, FALSE), NULL));
-    } else {
-        *menu = g_list_append(*menu, purple_menu_action_new("Wipe Others' Deleted Messages from the Log", PURPLE_CALLBACK(wipe_picked), WIPE_CHOICE(FALSE, TRUE), NULL));
-    }
+    static const gowhatsapp_check_item own_wiped = {TRUE, "Uncheck to leave messages you delete in the log", WIPE_CHOICE(TRUE, FALSE)};
+    static const gowhatsapp_check_item own_left = {FALSE, "Check to wipe messages you delete from the log, and from your phone", WIPE_CHOICE(TRUE, TRUE)};
+    static const gowhatsapp_check_item others_wiped = {TRUE, "Uncheck to leave messages others delete in the log", WIPE_CHOICE(FALSE, FALSE)};
+    static const gowhatsapp_check_item others_left = {FALSE, "Check to wipe messages others delete from the log", WIPE_CHOICE(FALSE, TRUE)};
+    *menu = g_list_append(*menu, gowhatsapp_check_action("Wipe My Deleted Messages from the Log", wipesDeletedMessages(account, chosen, TRUE) ? &own_wiped : &own_left, PURPLE_CALLBACK(wipe_picked)));
+    *menu = g_list_append(*menu, gowhatsapp_check_action("Wipe Others' Deleted Messages from the Log", wipesDeletedMessages(account, chosen, FALSE) ? &others_wiped : &others_left, PURPLE_CALLBACK(wipe_picked)));
 }
 
 static guint connect_source = 0;

@@ -76,7 +76,7 @@ Since: a photo was shown only once downloaded, on the main loop, which stopped P
 
 ### P2. Not downloaded
 
-Pick "Stop downloading media automatically" from the test group's menu (in the buddy list, or
+Untick "Download media automatically" in the test group's menu (in the buddy list, or
 Conversation > More), and send the group another photo.
 
 * It stays a blurred stand-in, with a link below it giving its size; the log has no `Fetching`
@@ -560,10 +560,13 @@ message from Pidgin, right-click it, and pick "Delete Message...".
 
 Right-click the test group in the buddy list (or its conversation's tab, or Conversation > More).
 
-* With the account keeping deleted messages, the menu offers "Take Out Messages Deleted for
-  Everyone"; picked, a message then deleted for everyone in that group (as in D2) is taken out,
-  while another chat's are still struck out. The menu now offers "Strike Out Messages Deleted
-  for Everyone" and "Messages Deleted for Everyone as for the Account".
+* With the account keeping deleted messages, the menu has "Take Out Messages Deleted for
+  Everyone" unticked, and pointing at it says what ticking it does; ticked, a message then deleted
+  for everyone in that group (as in D2) is taken out, while another chat's are still struck out.
+  The menu now has it ticked, with the opposite said of it, and offers "Messages Deleted for
+  Everyone as for the Account".
+* The box and the tooltip are the same in all three menus. "Sounds" and "Download media
+  automatically" there have theirs too.
 * "Messages Deleted for Everyone as for the Account" brings the account's setting back, and the
   item goes from the menu.
 * With the message store, a conversation filled again from the logs (closed and opened) shows its
@@ -577,7 +580,7 @@ Right-click the group: while its deleted messages are struck out (the default), 
 of the logs. Send a message from Pidgin, and delete it (D2), "Wipe it from the log too" being
 unticked: it is struck out, stays in the log, and the phone says "You deleted this message".
 
-Pick "Take Out Messages Deleted for Everyone" there. With the account's "Wipe my own deleted messages
+Tick "Take Out Messages Deleted for Everyone" there. With the account's "Wipe my own deleted messages
 from the logs, and from the phone" ticked (the default), send the test group a message with a picture and a caption from Pidgin, edit its
 caption (E3), and delete it for everyone (D2).
 
@@ -594,13 +597,13 @@ caption (E3), and delete it for everyone (D2).
   the messages in the database, nothing of it.
 
 Have the second account send and delete a message: with "Wipe others' deleted messages" unticked
-(the default), it stays in the log. Right-click the group and pick "Wipe Others'
+(the default), it stays in the log. Right-click the group and tick "Wipe Others'
 Deleted Messages from the Log", and repeat: now it is wiped (not from anyone's phone), and the menu
-offers "Keep Others' Deleted Messages in the Log". "Keep My Deleted Messages in the Log" likewise
-leaves our own as in D2 before.
+has the item ticked. "Wipe My Deleted Messages from the Log", ticked by default, likewise leaves our
+own as in D2 before once unticked.
 
 Untick "Wipe it from the log too" in the dialog of D2: that message stays in the log, while the chat
-still wipes the next one. Pick "Strike Out Messages Deleted for Everyone": the menu has nothing of
+still wipes the next one. Untick "Take Out Messages Deleted for Everyone": the menu has nothing of
 the logs again. Ticked in the dialog all the same, a message is wiped, "(deleted)" in its place in the
 tab. Typed, `?delete <ID> keep` and `?delete <ID> wipe` choose likewise.
 
