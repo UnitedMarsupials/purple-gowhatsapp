@@ -255,7 +255,8 @@ caption (E3), and delete it for everyone (D2).
 * On the phone, the message is gone, not "You deleted this message". Debug log: `Deleted message
   <ID> from the phone`.
 * A reply quoting it keeps its quote.
-* Closed and opened, the conversation does not show the message.
+* Closed and opened, the conversation shows "(deleted)" where the message was; in a build which keeps
+  the messages in the database, nothing of it.
 
 Have the second account send and delete a message: with "Wipe others' deleted messages" unticked
 (the default), it stays in the log. Right-click the group and pick "Wipe Others'
