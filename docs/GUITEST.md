@@ -573,11 +573,15 @@ Since: the choice for a chat.
 
 ### D4. Deleted messages wiped from the logs
 
-With the account's "Wipe my own deleted messages from the logs, and from the phone" ticked (the
-default), send the test group a message with a picture and a caption from Pidgin, edit its
+Right-click the group: while its deleted messages are struck out (the default), the menu has nothing
+of the logs. Send a message from Pidgin, and delete it (D2), "Wipe it from the log too" being
+unticked: it is struck out, stays in the log, and the phone says "You deleted this message".
+
+Pick "Take Out Messages Deleted for Everyone" there. With the account's "Wipe my own deleted messages
+from the logs, and from the phone" ticked (the default), send the test group a message with a picture and a caption from Pidgin, edit its
 caption (E3), and delete it for everyone (D2).
 
-* In the tab, its text and picture give way to "(deleted)"; the notice says "deleted a message."
+* It is gone from the tab, its picture too; the notice says "deleted a message."
   with no text of it, and no "(edited)".
 * Every log of the group since it was sent has blanks where its text, its picture and its edit's
   new caption were: the file is as long as before, its lines where they were, the time, the
@@ -586,19 +590,22 @@ caption (E3), and delete it for everyone (D2).
 * On the phone, the message is gone, not "You deleted this message". Debug log: `Deleted message
   <ID> from the phone`.
 * A reply quoting it keeps its quote.
-* Closed and opened, the conversation shows "(deleted)" where the message was.
+* Closed and opened, the conversation shows "(deleted)" where the message was; in a build which keeps
+  the messages in the database, nothing of it.
 
 Have the second account send and delete a message: with "Wipe others' deleted messages" unticked
-(the default), it stays in the log, as D1 has it. Right-click the group and pick "Wipe Others'
+(the default), it stays in the log. Right-click the group and pick "Wipe Others'
 Deleted Messages from the Log", and repeat: now it is wiped (not from anyone's phone), and the menu
 offers "Keep Others' Deleted Messages in the Log". "Keep My Deleted Messages in the Log" likewise
 leaves our own as in D2 before.
 
-Untick "Wipe it from the log too" in the dialog of D2: that message stays in the log, struck out,
-while the chat still wipes the next one. Ticked where the chat keeps them, it is wiped. Typed,
-`?delete <ID> keep` and `?delete <ID> wipe` choose likewise.
+Untick "Wipe it from the log too" in the dialog of D2: that message stays in the log, while the chat
+still wipes the next one. Pick "Strike Out Messages Deleted for Everyone": the menu has nothing of
+the logs again. Ticked in the dialog all the same, a message is wiped, "(deleted)" in its place in the
+tab. Typed, `?delete <ID> keep` and `?delete <ID> wipe` choose likewise.
 
-Since: a deleted message stayed in the logs, with its pictures, and on the phone.
+Since: a deleted message stayed in the logs, with its pictures, and on the phone; then ours were wiped
+also where deleted messages are to be kept.
 
 ## History
 
