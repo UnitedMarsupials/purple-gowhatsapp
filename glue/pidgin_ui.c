@@ -42,6 +42,7 @@ static gint (*p_gtk_text_view_get_left_margin)(GtkTextView *text_view);
 static gint (*p_gtk_text_view_get_right_margin)(GtkTextView *text_view);
 static GtkWidget *(*p_gtk_widget_get_parent)(GtkWidget *widget);
 static void (*p_gtk_widget_set_tooltip_text)(GtkWidget *widget, const gchar *text);
+static gint (*p_gdk_screen_width)(void);
 static PangoLayout *(*p_gtk_widget_create_pango_layout)(GtkWidget *widget, const gchar *text);
 static void (*p_pango_layout_get_pixel_size)(PangoLayout *layout, int *width, int *height);
 static void (*p_gtk_imhtml_insert_html_at_iter)(GtkIMHtml *imhtml, const gchar *text, GtkIMHtmlOptions options, GtkTextIter *iter);
@@ -96,6 +97,7 @@ gboolean gowhatsapp_pidgin_ui_init(gowhatsapp_link_clicked_cb link_clicked) {
         LOOK_UP(self, gtk_text_view_get_right_margin) &&
         LOOK_UP(self, gtk_widget_get_parent) &&
         LOOK_UP(self, gtk_widget_set_tooltip_text) &&
+        LOOK_UP(self, gdk_screen_width) &&
         LOOK_UP(self, gtk_widget_create_pango_layout) &&
         LOOK_UP(self, pango_layout_get_pixel_size) &&
         LOOK_UP(self, gtk_imhtml_insert_html_at_iter) &&
@@ -174,14 +176,18 @@ static int line_height(GtkIMHtml *imhtml) {
     return height;
 }
 
+/*
+ * The most a picture is decoded in: as tall as the font allows, and as wide as the screen, which no
+ * conversation is wider than. The conversation's own width is not known until its tab is laid out
+ * (GTK says 200x200 before), and may change later: Pidgin itself fits the picture to it, then and
+ * whenever the window is resized.
+ */
 void gowhatsapp_pidgin_picture_limits(PurpleConversation *conv, int *width, int *height) {
     GtkIMHtml *imhtml = get_imhtml(conv);
     int line = imhtml ? line_height(imhtml) : 0;
-    int room_height;
     *height = GOWHATSAPP_PICTURE_LINES * (line > 0 ? line : GOWHATSAPP_DEFAULT_LINE_HEIGHT);
-    if (imhtml == NULL || !get_room(imhtml, width, &room_height)) {
-        *width = GOWHATSAPP_PICTURE_UNMEASURED_WIDTH * *height;
-    }
+    // GDK is there only where the conversation is
+    *width = imhtml ? p_gdk_screen_width() : GOWHATSAPP_PICTURE_SHRINK_WIDER * *height;
 }
 
 static const char ANIMATION_KEY[] = "gowhatsapp-animation";
@@ -354,7 +360,7 @@ static gboolean shown_size(PurpleConversation *conv, int width, int height, int 
     gowhatsapp_fit_size(shown_width, shown_height, max_width, max_height);
     return width > 0 && height > 0 &&
         (gint64)height <= (gint64)GOWHATSAPP_PICTURE_SHRINK_MAX * max_height &&
-        (gint64)width <= (gint64)GOWHATSAPP_PICTURE_SHRINK_MAX * GOWHATSAPP_PICTURE_UNMEASURED_WIDTH * max_height;
+        (gint64)width <= (gint64)GOWHATSAPP_PICTURE_SHRINK_MAX * GOWHATSAPP_PICTURE_SHRINK_WIDER * max_height;
 }
 
 typedef struct {
@@ -998,7 +1004,7 @@ gboolean gowhatsapp_pidgin_ui_available(void) {
 
 void gowhatsapp_pidgin_picture_limits(PurpleConversation *conv, int *width, int *height) {
     *height = GOWHATSAPP_PICTURE_LINES * GOWHATSAPP_DEFAULT_LINE_HEIGHT;
-    *width = GOWHATSAPP_PICTURE_UNMEASURED_WIDTH * *height;
+    *width = GOWHATSAPP_PICTURE_SHRINK_WIDER * *height;
 }
 
 gboolean gowhatsapp_pidgin_load_picture(PurpleConversation *conv, const char *path, const char *mimetype, gboolean shrink, struct _GdkPixbuf **still, struct _GdkPixbufAnimation **animation) {

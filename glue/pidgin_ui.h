@@ -33,12 +33,11 @@ gboolean gowhatsapp_pidgin_ui_available(void);
 // Pictures are shown no taller than so many lines of the conversation's text, nor wider than it
 #define GOWHATSAPP_PICTURE_LINES 23
 #define GOWHATSAPP_DEFAULT_LINE_HEIGHT 16 // where the conversation's font is not known yet
-// where the conversation's width is not known yet, pictures are no wider than so many times the height they may have
-#define GOWHATSAPP_PICTURE_UNMEASURED_WIDTH 3
 // a picture more than so many times as big, either way, as the biggest the font allows (as many lines
 // tall, three times as wide), which its file says it is, is not decoded at all, however big the window:
 // gdk-pixbuf decodes all but JPEG in full before shrinking it
 #define GOWHATSAPP_PICTURE_SHRINK_MAX 17
+#define GOWHATSAPP_PICTURE_SHRINK_WIDER 3
 // a picture's file is given to its loader so much at a time, an animation's frames counted after each
 #define GOWHATSAPP_PICTURE_CHUNK (64 * 1024)
 // an animation (GIF or WebP, as gdk-pixbuf has them) is shown only from a file no bigger than this

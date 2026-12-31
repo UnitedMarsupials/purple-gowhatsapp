@@ -190,6 +190,9 @@ preferences), and send another photo.
 * No picture is taller than 23 lines of the conversation's text, or wider than it: a bigger one
   is shrunk, keeping its shape, a smaller one shown as it is. The second photo is taller, with the
   bigger font.
+* Close the group's tab, and forward the photo to the group from the phone, so that it opens the
+  tab: it is as big there as in a tab open before. In a window made narrower than the photo it is
+  shrunk to fit; made wide again, the window shows it as big as before.
 * The PDF's preview and the video's cover are shown in their own size, or shrunk to the same
   limit, never enlarged; clicking one opens the file.
 * Each file opened from its link is as sent, in full.
