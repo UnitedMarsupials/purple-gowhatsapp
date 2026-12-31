@@ -82,6 +82,8 @@ func (handler *Handler) profile_picture_downloader() {
 		preview := setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_PREVIEW)
 		if errors.Is(handler.update_profile_picture(pdr, preview, log), whatsmeow.ErrIQRateOverLimit) {
 			time.Sleep(profile_picture_long_pause)
+			// after the others, or, with too many of them, when the account connects again
+			handler.request_profile_picture(pdr.jid, pdr.picture_date, pdr.picture_id)
 		} else {
 			time.Sleep(profile_picture_pause)
 		}
