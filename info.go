@@ -125,20 +125,24 @@ func (handler *Handler) info_picture(jid types.JID, community bool) []byte {
 
 /*
  * A contact's or a group's picture, once inspected as a file sent to a chat is (see inspect.go):
- * WhatsApp has them as JPEG, and one which is anything else, a program above all, was made so on
- * purpose. Then as scaled_picture makes it; else nothing, and why.
+ * WhatsApp has them as JPEG, and a few as PNG; one which is anything else, a program above all, was
+ * made so on purpose. Then as scaled_picture makes it; else nothing, and why.
  */
 func inspected_picture(data []byte, size int) ([]byte, string) {
-	if found := inspect("", data[:min(len(data), inspect_bytes)], "image/jpeg"); found.withhold {
+	claimed := "image/jpeg"
+	if bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+		claimed = "image/png"
+	}
+	if found := inspect("", data[:min(len(data), inspect_bytes)], claimed); found.withhold {
 		return nil, found.note
 	}
-	return jpeg_picture(data, size)
+	return decoded_picture(data, size)
 }
 
-// the picture as scaled_picture makes it, if it is JPEG by its contents, whether GIO knows that or not
-func jpeg_picture(data []byte, size int) ([]byte, string) {
-	if _, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && format != "jpeg" {
-		return nil, "not JPEG, but " + format
+// the picture as scaled_picture makes it, if it is JPEG or PNG by its contents, whether GIO knows that or not
+func decoded_picture(data []byte, size int) ([]byte, string) {
+	if _, format, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && format != "jpeg" && format != "png" {
+		return nil, "neither JPEG nor PNG, but " + format
 	}
 	if picture := scaled_picture(data, size); picture != nil {
 		return picture, ""

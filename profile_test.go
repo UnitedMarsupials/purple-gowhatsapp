@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"image"
+	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
@@ -73,17 +75,27 @@ func TestInspectedPicture(t *testing.T) {
 	if withheld != "" || !bytes.Equal(picture, good) {
 		t.Errorf("a good one is not left as it was: %d bytes of %d, %q", len(picture), len(good), withheld)
 	}
+	png := test_picture(t, 300, 300)
+	if picture, withheld := inspected_picture(png, profile_picture_size); withheld != "" || !bytes.Equal(picture, png) {
+		t.Errorf("PNG is not left as it was: %d bytes of %d, %q", len(picture), len(png), withheld)
+	}
+	var animated bytes.Buffer
+	if err := gif.Encode(&animated, source, nil); err != nil {
+		t.Fatal(err)
+	}
 	elf := append([]byte("\x7fELF\x02\x01\x01\x09"), make([]byte, 200)...)
 	elf[16], elf[18], elf[20] = 2, 62, 1 // an executable, of amd64
 	for name, data := range map[string][]byte{
-		"a program":      elf,
-		"a script":       []byte("#!/bin/sh\necho hello\n"),
-		"a page":         []byte("<!DOCTYPE html><html><body>hello</body></html>"),
-		"another format": test_picture(t, 64, 64),
-		"cut short":      good[:len(good)/2],
-		"without an end": good[:len(good)-2],
-		"overwritten":    append(append([]byte{}, good[:len(good)/3]...), bytes.Repeat([]byte{0xff, 0xda}, 500)...),
-		"nothing":        {},
+		"a program":                     elf,
+		"a script":                      []byte("#!/bin/sh\necho hello\n"),
+		"a page":                        []byte("<!DOCTYPE html><html><body>hello</body></html>"),
+		"another format":                animated.Bytes(),
+		"half a PNG":                    png[:len(png)/2],
+		"a PNG by its first bytes only": append([]byte("\x89PNG\r\n\x1a\n"), elf...),
+		"cut short":                     good[:len(good)/2],
+		"without an end":                good[:len(good)-2],
+		"overwritten":                   append(append([]byte{}, good[:len(good)/3]...), bytes.Repeat([]byte{0xff, 0xda}, 500)...),
+		"nothing":                       {},
 	} {
 		picture, withheld := inspected_picture(data, profile_picture_size)
 		if picture != nil || withheld == "" {
@@ -94,16 +106,19 @@ func TestInspectedPicture(t *testing.T) {
 }
 
 // where GIO knows no type of anything, as on Windows
-func TestJpegPicture(t *testing.T) {
-	var b bytes.Buffer
-	if err := jpeg.Encode(&b, image.NewGray(image.Rect(0, 0, 64, 64)), nil); err != nil {
-		t.Fatal(err)
+func TestDecodedPicture(t *testing.T) {
+	var b, g bytes.Buffer
+	small := image.NewPaletted(image.Rect(0, 0, 64, 64), color.Palette{color.Black, color.White})
+	if jpeg.Encode(&b, small, nil) != nil || gif.Encode(&g, small, nil) != nil {
+		t.Fatal("not encoded")
 	}
-	if picture, withheld := jpeg_picture(b.Bytes(), profile_picture_size); withheld != "" || !bytes.Equal(picture, b.Bytes()) {
-		t.Errorf("JPEG: %d bytes, %q", len(picture), withheld)
+	for name, data := range map[string][]byte{"JPEG": b.Bytes(), "PNG": test_picture(t, 64, 64)} {
+		if picture, withheld := decoded_picture(data, profile_picture_size); withheld != "" || !bytes.Equal(picture, data) {
+			t.Errorf("%s: %d bytes, %q", name, len(picture), withheld)
+		}
 	}
-	if picture, withheld := jpeg_picture(test_picture(t, 64, 64), profile_picture_size); picture != nil || withheld != "not JPEG, but png" {
-		t.Errorf("PNG: %d bytes, %q", len(picture), withheld)
+	if picture, withheld := decoded_picture(g.Bytes(), profile_picture_size); picture != nil || withheld != "neither JPEG nor PNG, but gif" {
+		t.Errorf("GIF: %d bytes, %q", len(picture), withheld)
 	}
 }
 

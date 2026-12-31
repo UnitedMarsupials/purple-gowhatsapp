@@ -1042,7 +1042,7 @@ Pidgin's debug log kept.
   meanwhile. Connected again, those not changed are not downloaded again.
 * A contact's new picture replaces the old one; one taken away is shown no more.
 * With "no" chosen while they come, no more are asked for.
-* The pictures put in `~/.purple/icons` during this test are all JPEG, of 640 by 640 at most (those
+* The pictures put in `~/.purple/icons` during this test are JPEG, a few PNG, of 640 by 640 at most (those
   there from before are kept as they were).
 * With the account's proxy set, the pictures come through it.
 * "Get Info" shows the contact's picture as before.
