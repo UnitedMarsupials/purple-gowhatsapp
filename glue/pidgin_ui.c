@@ -8,6 +8,9 @@ void gowhatsapp_fit_size(int *width, int *height, int max_width, int max_height)
     double ratio_w = (double)max_width / *width;
     double ratio_h = (double)max_height / *height;
     double ratio = ratio_w < ratio_h ? ratio_w : ratio_h;
+    if (ratio * 100 >= 100 - GOWHATSAPP_PICTURE_SPARED) {
+        return;
+    }
     *width = MAX((int)(*width * ratio), 1);
     *height = MAX((int)(*height * ratio), 1);
 }
