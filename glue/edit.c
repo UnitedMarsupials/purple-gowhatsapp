@@ -87,16 +87,20 @@ static int node_keeps_deleted(PurpleBlistNode *node) {
 
 /*
  * Whether messages deleted for everyone are struck out (else taken out): as set for the contact or
- * the group chat in the buddy list, else as set for the account.
+ * the group chat (node, if any), else as set for the account
  */
-gboolean gowhatsapp_keeps_deleted(PurpleAccount *account, const char *chat, gboolean isGroup) {
-    switch (node_keeps_deleted(chat_node(account, chat, isGroup))) {
+static gboolean keeps_deleted(PurpleAccount *account, PurpleBlistNode *node) {
+    switch (node_keeps_deleted(node)) {
     case DELETED_KEPT:
         return TRUE;
     case DELETED_REMOVED:
         return FALSE;
     }
     return purple_account_get_bool(account, GOWHATSAPP_KEEP_DELETED_MESSAGES_OPTION, TRUE);
+}
+
+gboolean gowhatsapp_keeps_deleted(PurpleAccount *account, const char *chat, gboolean isGroup) {
+    return keeps_deleted(account, chat_node(account, chat, isGroup));
 }
 
 /*
@@ -124,9 +128,13 @@ static PurpleBlistNode *choice_node(PurpleBlistNode *node, PurpleAccount **accou
 
 /*
  * Whether messages deleted for everyone, one's own or others', are wiped from the logs: as set for
- * the contact or the group chat (node, if any), else as set for the account
+ * the contact or the group chat (node, if any), else as set for the account; never where they are
+ * kept, struck out, as the conversation is filled from the logs again
  */
 gboolean wipesDeletedMessages(PurpleAccount *account, PurpleBlistNode *node, gboolean own) {
+    if (keeps_deleted(account, node)) {
+        return FALSE;
+    }
     const char *set = node != NULL ? purple_blist_node_get_string(node, own ? GOWHATSAPP_WIPE_OWN_DELETED_NODE_KEY : GOWHATSAPP_WIPE_OTHERS_DELETED_NODE_KEY) : NULL;
     if (purple_strequal(set, "wipe")) {
         return TRUE;
@@ -188,7 +196,11 @@ static void deleted_menu(PurpleBlistNode *node, GList **menu, gpointer data) {
     if (node_keeps_deleted(chosen) != DELETED_AS_ACCOUNT) {
         *menu = g_list_append(*menu, purple_menu_action_new("Messages Deleted for Everyone as for the Account", PURPLE_CALLBACK(deleted_picked), GINT_TO_POINTER(DELETED_AS_ACCOUNT), NULL));
     }
-    // and whether they are wiped from the logs
+    if (gowhatsapp_keeps_deleted(account, chat, isGroup)) {
+        // nothing to choose of the logs
+        return;
+    }
+    // taken out, whether they are wiped from the logs too
     if (wipesDeletedMessages(account, chosen, TRUE)) {
         *menu = g_list_append(*menu, purple_menu_action_new("Keep My Deleted Messages in the Log", PURPLE_CALLBACK(wipe_picked), WIPE_CHOICE(TRUE, FALSE), NULL));
     } else {

@@ -151,14 +151,14 @@ gowhatsapp_add_account_options(GList *account_options)
     account_options = g_list_append(account_options, option);
 
     option = purple_account_option_bool_new( // MEMCHECK: account_options takes ownership
-        "Wipe my own deleted messages from the logs, and from the phone (each conversation can override it)",
+        "Wipe my own deleted messages from the logs, and from the phone, unless they are struck out (each conversation can override it)",
         GOWHATSAPP_WIPE_OWN_DELETED_OPTION,
         TRUE
         );
     account_options = g_list_append(account_options, option);
 
     option = purple_account_option_bool_new( // MEMCHECK: account_options takes ownership
-        "Wipe others' deleted messages from the logs (each conversation can override it)",
+        "Wipe others' deleted messages from the logs, unless they are struck out (each conversation can override it)",
         GOWHATSAPP_WIPE_OTHERS_DELETED_OPTION,
         FALSE
         );
