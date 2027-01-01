@@ -60,8 +60,9 @@ void gowhatsapp_assume_buddy_away(PurpleAccount *account, PurpleBuddy *buddy) {
 static gboolean assume_some_away(gpointer data) {
     PurpleAccount *account = data;
     WhatsappProtocolData *wpd = purple_connection_get_protocol_data(purple_account_get_connection(account));
-    gint64 until = g_get_monotonic_time() + ASSUME_AWAY_TURN_MS * 1000;
-    while (wpd->assume_away != NULL && g_get_monotonic_time() < until) {
+    // GLib 2.24, as bundled for Windows, has no g_get_monotonic_time, nor g_slist_free_full
+    GTimer *timer = g_timer_new();
+    while (wpd->assume_away != NULL && g_timer_elapsed(timer, NULL) * 1000 < ASSUME_AWAY_TURN_MS) {
         char *name = wpd->assume_away->data;
         wpd->assume_away = g_slist_delete_link(wpd->assume_away, wpd->assume_away);
         PurpleBuddy *buddy = purple_blist_find_buddy(account, name); // may be removed by now
@@ -71,6 +72,7 @@ static gboolean assume_some_away(gpointer data) {
         }
         g_free(name);
     }
+    g_timer_destroy(timer);
     if (wpd->assume_away != NULL) {
         return TRUE;
     }
@@ -111,7 +113,8 @@ void gowhatsapp_assume_all_stop(WhatsappProtocolData *wpd) {
         purple_timeout_remove(wpd->assume_away_timer);
         wpd->assume_away_timer = 0;
     }
-    g_slist_free_full(wpd->assume_away, g_free);
+    g_slist_foreach(wpd->assume_away, (GFunc)g_free, NULL);
+    g_slist_free(wpd->assume_away);
     wpd->assume_away = NULL;
 }
 
