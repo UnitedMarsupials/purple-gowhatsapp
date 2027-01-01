@@ -1440,14 +1440,12 @@ void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg, gboolean old) 
 static void toggle_downloads(PurpleBlistNode *node, gpointer data) {
     PurpleAccount *account = NULL;
     const char *chat = NULL;
-    gboolean isGroup = FALSE;
     if (PURPLE_BLIST_NODE_IS_BUDDY(node)) {
         account = purple_buddy_get_account((PurpleBuddy *)node);
         chat = purple_buddy_get_name((PurpleBuddy *)node);
     } else if (PURPLE_BLIST_NODE_IS_CHAT(node)) {
         account = purple_chat_get_account((PurpleChat *)node);
         chat = g_hash_table_lookup(purple_chat_get_components((PurpleChat *)node), "name");
-        isGroup = TRUE;
     }
     if (account == NULL || chat == NULL) {
         return;
