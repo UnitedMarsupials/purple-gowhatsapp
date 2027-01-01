@@ -1,5 +1,6 @@
 #include "pidgin_tray.h"
 #include "gowhatsapp.h"
+#include "pidgin_check_items.h"
 #include "libwhatsmeow.h"
 #include "member_mute.h"
 
@@ -213,7 +214,7 @@ static void sounds_picked(PurpleBlistNode *node, gpointer data) {
         PurpleChat *chat = (PurpleChat *)node;
         const char *name = g_hash_table_lookup(purple_chat_get_components(chat), "name");
         if (name != NULL) {
-            set_sounds(purple_chat_get_account(chat), name, GPOINTER_TO_INT(data));
+            set_sounds(purple_chat_get_account(chat), name, data != NULL ? gowhatsapp_check_value(data) : SOUNDS_PHONE);
         }
     }
 }
@@ -226,13 +227,11 @@ static void extended_menu(PurpleBlistNode *node, GList **menu, gpointer data) {
     if (!PURPLE_BLIST_NODE_IS_CHAT(node) || !is_ours(purple_chat_get_account((PurpleChat *)node))) {
         return;
     }
-    if (purple_blist_node_get_bool(node, "gtk-mute-sound")) {
-        *menu = g_list_append(*menu, purple_menu_action_new("Sounds on", PURPLE_CALLBACK(sounds_picked), GINT_TO_POINTER(SOUNDS_ON), NULL));
-    } else {
-        *menu = g_list_append(*menu, purple_menu_action_new("Sounds off", PURPLE_CALLBACK(sounds_picked), GINT_TO_POINTER(SOUNDS_OFF), NULL));
-    }
+    static const gowhatsapp_check_item on = {TRUE, "Uncheck to have no sounds from this group", SOUNDS_OFF};
+    static const gowhatsapp_check_item off = {FALSE, "Check to hear this group's messages again", SOUNDS_ON};
+    *menu = g_list_append(*menu, gowhatsapp_check_action("Sounds", purple_blist_node_get_bool(node, "gtk-mute-sound") ? &off : &on, PURPLE_CALLBACK(sounds_picked)));
     if (is_set_in_pidgin(node, NULL, purple_blist_node_get_bool(node, "gtk-mute-sound"))) {
-        *menu = g_list_append(*menu, purple_menu_action_new("Sounds as on the phone", PURPLE_CALLBACK(sounds_picked), GINT_TO_POINTER(SOUNDS_PHONE), NULL));
+        *menu = g_list_append(*menu, purple_menu_action_new("Sounds as on the phone", PURPLE_CALLBACK(sounds_picked), NULL, NULL));
     }
 }
 
