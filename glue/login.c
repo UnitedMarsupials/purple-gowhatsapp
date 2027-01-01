@@ -85,6 +85,9 @@ gowhatsapp_close(PurpleConnection *pc)
     
     WhatsappProtocolData *wpd = (WhatsappProtocolData *)purple_connection_get_protocol_data(pc);
     purple_connection_set_protocol_data(pc, NULL);
+    if (wpd != NULL) {
+        gowhatsapp_assume_all_stop(wpd);
+    }
     g_free(wpd);
 }
 

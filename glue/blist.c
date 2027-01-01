@@ -48,6 +48,74 @@ void gowhatsapp_assume_buddy_away(PurpleAccount *account, PurpleBuddy *buddy) {
 }
 
 /*
+ * All buddies are displayed as "away" after connecting. The front-end updates its list at each change
+ * of a buddy it shows. Pidgin also puts the buddy in its place again, going through the group from the
+ * top, which takes some milliseconds each in a group of some hundred: together that kept it from
+ * answering for several seconds. Therefore it is done in turns of ASSUME_AWAY_TURN_MS, with a pause
+ * after each, in which the front-end goes on.
+ */
+#define ASSUME_AWAY_TURN_MS 20
+#define ASSUME_AWAY_PAUSE_MS 40
+
+static gboolean assume_some_away(gpointer data) {
+    PurpleAccount *account = data;
+    WhatsappProtocolData *wpd = purple_connection_get_protocol_data(purple_account_get_connection(account));
+    gint64 until = g_get_monotonic_time() + ASSUME_AWAY_TURN_MS * 1000;
+    while (wpd->assume_away != NULL && g_get_monotonic_time() < until) {
+        char *name = wpd->assume_away->data;
+        wpd->assume_away = g_slist_delete_link(wpd->assume_away, wpd->assume_away);
+        PurpleBuddy *buddy = purple_blist_find_buddy(account, name); // may be removed by now
+        // one WhatsApp told about in the meantime has a real status
+        if (buddy != NULL && !PURPLE_BUDDY_IS_ONLINE(buddy)) {
+            purple_prpl_got_user_status(account, name, GOWHATSAPP_STATUS_STR_AWAY, NULL);
+        }
+        g_free(name);
+    }
+    if (wpd->assume_away != NULL) {
+        return TRUE;
+    }
+    wpd->assume_away_timer = 0;
+    return FALSE;
+}
+
+/*
+ * To be called before the connection is regarded as connected: the front-end does not show
+ * the account's buddies yet, and the change costs next to nothing.
+ */
+void gowhatsapp_assume_all_mobile(PurpleAccount *account) {
+    if (!purple_account_get_bool(account, GOWHATSAPP_FAKE_ONLINE_OPTION, TRUE)) {
+        return;
+    }
+    for (GSList *buddies = purple_find_buddies(account, NULL); buddies != NULL; buddies = g_slist_delete_link(buddies, buddies)) {
+        purple_prpl_got_user_status(account, purple_buddy_get_name(buddies->data), GOWHATSAPP_STATUS_STR_MOBILE, NULL);
+    }
+}
+
+void gowhatsapp_assume_all_away(PurpleAccount *account) {
+    WhatsappProtocolData *wpd = purple_connection_get_protocol_data(purple_account_get_connection(account));
+    if (wpd == NULL || !purple_account_get_bool(account, GOWHATSAPP_FAKE_ONLINE_OPTION, TRUE)) {
+        return;
+    }
+    gowhatsapp_assume_all_stop(wpd);
+    wpd->assume_away = purple_find_buddies(account, NULL);
+    for (GSList *buddy = wpd->assume_away; buddy != NULL; buddy = buddy->next) {
+        buddy->data = g_strdup(purple_buddy_get_name(buddy->data)); // MEMCHECK: released in assume_some_away or gowhatsapp_assume_all_stop
+    }
+    if (wpd->assume_away != NULL) {
+        wpd->assume_away_timer = purple_timeout_add(ASSUME_AWAY_PAUSE_MS, assume_some_away, account);
+    }
+}
+
+void gowhatsapp_assume_all_stop(WhatsappProtocolData *wpd) {
+    if (wpd->assume_away_timer != 0) {
+        purple_timeout_remove(wpd->assume_away_timer);
+        wpd->assume_away_timer = 0;
+    }
+    g_slist_free_full(wpd->assume_away, g_free);
+    wpd->assume_away = NULL;
+}
+
+/*
  * Ensure buddy in the buddy list.
  * Updates alias non-destructively.
  * 

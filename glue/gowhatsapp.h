@@ -17,6 +17,9 @@ typedef struct {
     time_t connected_at_timestamp;
     // not before this may a new conversation ask the phone for history, see history.c
     time_t history_requests_from;
+    // names of the buddies yet to be displayed as "away" after connecting, and the timer doing so, see blist.c
+    GSList *assume_away;
+    guint assume_away_timer;
 } WhatsappProtocolData;
 
 // options
@@ -93,6 +96,9 @@ PurpleChat * gowhatsapp_find_blist_chat(PurpleAccount *account, const char *jid)
 void gowhatsapp_add_buddy(PurpleConnection *pc, PurpleBuddy *buddy, PurpleGroup *group);
 void gowhatsapp_tooltip_text(PurpleBuddy *buddy, PurpleNotifyUserInfo *info, gboolean full);
 void gowhatsapp_assume_buddy_away(PurpleAccount *account, PurpleBuddy *buddy);
+void gowhatsapp_assume_all_mobile(PurpleAccount *account);
+void gowhatsapp_assume_all_away(PurpleAccount *account);
+void gowhatsapp_assume_all_stop(WhatsappProtocolData *wpd);
 void gowhatsapp_for_all_buddies(PurpleAccount *account, void(*func)(PurpleAccount *, PurpleBuddy *));
 
 // send_message
