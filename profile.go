@@ -65,27 +65,29 @@ func (handler *Handler) profile_picture_downloader() {
 			log.Infof("WhatsApp session disconnected. Profile picture downloader is shutting down.")
 			return
 		}
-		if handler.httpClient == nil {
-			log.Infof("Profile picture downloader has been removed.")
-			return
-		}
-		if handler.client == nil || !handler.client.IsConnected() {
-			// drop requests while not connected to WhatsApp
-			continue
-		}
-		setting := purple_icons_setting(handler.account)
-		if setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_NO) {
-			// chosen since they were asked for
-			continue
-		}
-		// small previews or big original pictures
-		preview := setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_PREVIEW)
-		if errors.Is(handler.update_profile_picture(pdr, preview, log), whatsmeow.ErrIQRateOverLimit) {
-			time.Sleep(profile_picture_long_pause)
-			// after the others, or, with too many of them, when the account connects again
-			handler.request_profile_picture(pdr.jid, pdr.picture_date, pdr.picture_id)
-		} else {
-			time.Sleep(profile_picture_pause)
+		for again := true; again; {
+			if handler.httpClient == nil {
+				log.Infof("Profile picture downloader has been removed.")
+				return
+			}
+			if handler.client == nil || !handler.client.IsConnected() {
+				// drop requests while not connected to WhatsApp
+				break
+			}
+			setting := purple_icons_setting(handler.account)
+			if setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_NO) {
+				// chosen since they were asked for
+				break
+			}
+			// small previews or big original pictures
+			preview := setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_PREVIEW)
+			// kept until WhatsApp answers it: back in the queue it would be lost if that is full
+			again = errors.Is(handler.update_profile_picture(pdr, preview, log), whatsmeow.ErrIQRateOverLimit)
+			if again {
+				time.Sleep(profile_picture_long_pause)
+			} else {
+				time.Sleep(profile_picture_pause)
+			}
 		}
 	}
 }
