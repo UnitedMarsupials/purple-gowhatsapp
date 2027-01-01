@@ -754,8 +754,16 @@ func set_verdict(cmessage *C.struct_gowhatsapp_message, found verdict) {
 	}
 }
 
+// which profile pictures to download, if any
+func purple_icons_setting(account *PurpleAccount) string {
+	if C.gowhatsapp_account_exists(account) == 1 {
+		return C.GoString(C.gowhatsapp_icons_setting(account))
+	}
+	return C.GoString(C.GOWHATSAPP_ICONS_CHOICE_NO)
+}
+
 /*
- * Forwards a downloaded profile picture to purple.
+ * Forwards a downloaded profile picture to purple; one of no bytes takes the contact's away.
  */
 func purple_set_profile_picture(account *PurpleAccount, who string, data []byte, picture_date string, picture_id string) {
 	cmessage := C.struct_gowhatsapp_message{
@@ -766,6 +774,19 @@ func purple_set_profile_picture(account *PurpleAccount, who string, data []byte,
 		text:      C.CString(picture_date),
 		blob:      C.CBytes(data),
 		blobsize:  C.size_t(len(data)),
+	}
+	C.gowhatsapp_process_message_bridge(cmessage)
+}
+
+/*
+ * Tells why a contact's picture downloaded is not shown; the one before it stays.
+ */
+func purple_withhold_profile_picture(account *PurpleAccount, who string, note string) {
+	cmessage := C.struct_gowhatsapp_message{
+		account:   account,
+		msgtype:   C.char(C.gowhatsapp_message_type_profile_picture),
+		remoteJid: C.CString(who),
+		name:      C.CString(note),
 	}
 	C.gowhatsapp_process_message_bridge(cmessage)
 }

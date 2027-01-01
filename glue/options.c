@@ -146,8 +146,10 @@ gowhatsapp_add_account_options(GList *account_options)
         
     {
         GList *choices = NULL;
-        choices = add_choice(choices, "no", GOWHATSAPP_ICONS_CHOICE_NO);
-        choices = add_choice(choices, "preview", GOWHATSAPP_ICONS_CHOICE_PREVIEW);
+        // the first is the default
+        gboolean shown = !purple_strequal(gowhatsapp_icons_default(), GOWHATSAPP_ICONS_CHOICE_NO);
+        choices = add_choice(choices, shown ? "preview" : "no", shown ? GOWHATSAPP_ICONS_CHOICE_PREVIEW : GOWHATSAPP_ICONS_CHOICE_NO);
+        choices = add_choice(choices, shown ? "no" : "preview", shown ? GOWHATSAPP_ICONS_CHOICE_NO : GOWHATSAPP_ICONS_CHOICE_PREVIEW);
         choices = add_choice(choices, "original", GOWHATSAPP_ICONS_CHOICE_ORIGINAL);
         option = purple_account_option_list_new( // MEMCHECK: account_options takes ownership
             "Download user profile pictures",

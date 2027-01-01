@@ -5,13 +5,13 @@ package main
 */
 import "C"
 import (
-	"bytes"
 	"context"
-	"io"
-	"net/http"
+	"errors"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
+	waLog "go.mau.fi/whatsmeow/util/log"
 )
 
 type ProfilePictureRequest struct {
@@ -21,8 +21,7 @@ type ProfilePictureRequest struct {
 }
 
 func (handler *Handler) request_profile_picture(jid types.JID, picture_date string, picture_id string) {
-	setting := purple_get_string(handler.account, C.GOWHATSAPP_ICONS_OPTION, C.GOWHATSAPP_ICONS_CHOICE_NO)
-	if setting != C.GoString(C.GOWHATSAPP_ICONS_CHOICE_NO) {
+	if purple_icons_setting(handler.account) != C.GoString(C.GOWHATSAPP_ICONS_CHOICE_NO) {
 		select {
 		case handler.pictureRequests <- ProfilePictureRequest{jid: jid, picture_date: picture_date, picture_id: picture_id}:
 			// do nothing
@@ -31,6 +30,15 @@ func (handler *Handler) request_profile_picture(jid types.JID, picture_date stri
 		}
 	}
 }
+
+// the longest side of a contact's picture given to purple as it came; WhatsApp's are 640 by 640
+const profile_picture_size = 640
+
+// between two contacts asked about: as the account connects, all of them are, hundreds maybe
+const profile_picture_pause = time.Second
+
+// before the next, once WhatsApp finds them too many
+const profile_picture_long_pause = 5 * time.Minute
 
 /*
  * Background worker for downloading contact profile pictures
@@ -42,8 +50,14 @@ func (handler *Handler) profile_picture_downloader() {
 		// TODO: protect against concurrent invocation
 		return
 	}
-	handler.httpClient = &http.Client{}
 	log := handler.log.Sub("Profile")
+	client, err := info_http_client(handler.proxy_address)
+	if err != nil {
+		// the error has the address, maybe with a password
+		log.Warnf("The proxy's address is not to be used, no profile pictures are downloaded.")
+		return
+	}
+	handler.httpClient = client
 	emptyRequest := ProfilePictureRequest{}
 	for pdr := range handler.pictureRequests {
 		if pdr == emptyRequest {
@@ -51,58 +65,75 @@ func (handler *Handler) profile_picture_downloader() {
 			log.Infof("WhatsApp session disconnected. Profile picture downloader is shutting down.")
 			return
 		}
-		if handler.httpClient == nil {
-			log.Infof("Profile picture downloader has been removed.")
-			return
+		for again := true; again; {
+			if handler.httpClient == nil {
+				log.Infof("Profile picture downloader has been removed.")
+				return
+			}
+			if handler.client == nil || !handler.client.IsConnected() {
+				// drop requests while not connected to WhatsApp
+				break
+			}
+			setting := purple_icons_setting(handler.account)
+			if setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_NO) {
+				// chosen since they were asked for
+				break
+			}
+			// small previews or big original pictures
+			preview := setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_PREVIEW)
+			// kept until WhatsApp answers it: back in the queue it would be lost if that is full
+			again = errors.Is(handler.update_profile_picture(pdr, preview, log), whatsmeow.ErrIQRateOverLimit)
+			if again {
+				time.Sleep(profile_picture_long_pause)
+			} else {
+				time.Sleep(profile_picture_pause)
+			}
 		}
-		if handler.client == nil || !handler.client.IsConnected() {
-			// drop requests while not connected to WhatsApp
-			continue
-		}
-		// check the settings for whether the user wants small previews or big original pictures
-		// NOTE: apart from PREVIEW, there is not only ORIGINAL, but also NO.
-		// NO is not accounted for here since in that case, this function should not even be executed.
-		setting := purple_get_string(handler.account, C.GOWHATSAPP_ICONS_OPTION, C.GOWHATSAPP_ICONS_CHOICE_PREVIEW)
-		want_preview := setting == C.GoString(C.GOWHATSAPP_ICONS_CHOICE_PREVIEW)
-		ppi, _ := handler.client.GetProfilePictureInfo(
-			context.TODO(),
-			handler.pnToLid(pdr.jid, "requesting profile picture"), &whatsmeow.GetProfilePictureParams{
-				Preview:     want_preview,
-				ExistingID:  pdr.picture_id,
-				IsCommunity: false, // TODO: find out if we do or do not want this
-			},
-		)
-		if ppi == nil {
-			// no (updated) picture available for this contact
-			continue
-		}
-		req, err := http.NewRequest("GET", ppi.URL, nil)
-		if err != nil {
-			log.Warnf("Unable to construct request for profile pictore for %s: %#v", pdr.jid.ToNonAD().String(), err)
-			continue
-		}
-		if pdr.picture_date != "" {
-			// include date of local picture in request
-			// NOTE: this should no longer be necessary since we include the ExistingID in GetProfilePictureParams now
-			req.Header.Add("If-Modified-Since", pdr.picture_date)
-		}
-		resp, err := handler.httpClient.Do(req)
-		if err != nil {
-			log.Warnf("Error downloading profile picture for %s: %#v", pdr.jid.ToNonAD().String(), err)
-			continue
-		}
-		if resp.StatusCode == 304 { // not modified
-			continue
-		}
-		var b bytes.Buffer
-		_, err = io.Copy(&b, resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			log.Warnf("Error while transferring profile picture for %s: %#v", pdr.jid.ToNonAD().String(), err)
-			continue
-		}
-		purple_set_profile_picture(handler.account, pdr.jid.ToNonAD().String(), b.Bytes(), resp.Header.Get("Last-Modified"), ppi.ID)
 	}
+}
+
+/*
+ * Asks for a contact's picture, and gives it to purple if it is another than the one there, or
+ * takes that away if the contact has none any more. The error is WhatsApp's answer, if one.
+ */
+func (handler *Handler) update_profile_picture(pdr ProfilePictureRequest, preview bool, log waLog.Logger) error {
+	who := pdr.jid.ToNonAD().String()
+	ppi, err := handler.client.GetProfilePictureInfo(
+		context.TODO(),
+		handler.pnToLid(pdr.jid, "requesting profile picture"), &whatsmeow.GetProfilePictureParams{
+			Preview:     preview,
+			ExistingID:  pdr.picture_id,
+			IsCommunity: false, // TODO: find out if we do or do not want this
+		},
+	)
+	if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) || errors.Is(err, whatsmeow.ErrProfilePictureUnauthorized) {
+		// taken away, or hidden from us: not shown any more, as on the phone
+		purple_set_profile_picture(handler.account, who, nil, "", "")
+		return err
+	}
+	if err != nil || ppi == nil || ppi.URL == "" {
+		// no (updated) picture available for this contact
+		return err
+	}
+	data, picture_date, err := download_picture(handler.httpClient, ppi.URL, pdr.picture_date)
+	if err != nil {
+		log.Warnf("Error downloading profile picture for %s: %v", who, err)
+		if errors.Is(err, picture_too_long) {
+			purple_withhold_profile_picture(handler.account, who, err.Error())
+		}
+		return nil
+	}
+	if data == nil {
+		return nil // not modified
+	}
+	picture, withheld := inspected_picture(data, profile_picture_size)
+	if picture == nil {
+		log.Warnf("The profile picture of %s is not shown: %s.", who, withheld)
+		purple_withhold_profile_picture(handler.account, who, withheld)
+		return nil
+	}
+	purple_set_profile_picture(handler.account, who, picture, picture_date, ppi.ID)
+	return nil
 }
 
 func (handler *Handler) lidToPn(jid types.JID, application_context string) types.JID {

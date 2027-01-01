@@ -107,11 +107,15 @@
 * `get-icons` string choice  
   Every time the plug-in connects, profile pictures are updated:
   
-    * `no`: They are not (default).
-    * `preview`: The small thumbnail is downloaded from the WhatsApp servers.
+    * `no`: They are not (default, but in Pidgin).
+    * `preview`: The small thumbnail is downloaded from the WhatsApp servers (default in Pidgin).
     * `original`: The original picture is downloaded from the WhatsApp servers.
     
-  Also updates the profile picture when the contact changes it. May incur serious hiccups.
+  Also updates the profile picture when the contact changes it. The contacts are asked about one a
+  second, so as not to be taken for a harvester of pictures: hundreds of them take minutes.
+  A picture is inspected as a file sent to a chat is, and decoded by the plug-in, before purple gets
+  it, as it came. Of one not shown, as it is really something else, or damaged, the contact's
+  tooltip tells.
 
 * `ignore-status-broadcast` bool  
   If set to true (default: false), your contact's status broadcasts are ignored.

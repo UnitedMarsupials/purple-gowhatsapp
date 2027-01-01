@@ -134,6 +134,7 @@ extern char ** gowhatsapp_blist_aliases(PurpleAccount *account);
 
 // for checking if the account exists before trying to read settings from it
 extern int gowhatsapp_account_exists(PurpleAccount *account);
+extern const char *gowhatsapp_icons_setting(PurpleAccount *account);
 
 // whether Pidgin's conversation window shows media, other forms of them included (see glue/pidgin_ui.c)
 extern gboolean gowhatsapp_pidgin_ui_available(void);
