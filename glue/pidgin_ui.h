@@ -33,12 +33,13 @@ gboolean gowhatsapp_pidgin_ui_available(void);
 // Pictures are shown no taller than so many lines of the conversation's text, nor wider than it
 #define GOWHATSAPP_PICTURE_LINES 23
 #define GOWHATSAPP_DEFAULT_LINE_HEIGHT 16 // where the conversation's font is not known yet
-// where the conversation's width is not known yet, pictures are no wider than so many times the height they may have
-#define GOWHATSAPP_PICTURE_UNMEASURED_WIDTH 3
+// a picture which would lose no more than so many percent of its size is not shrunk: that would only blur it
+#define GOWHATSAPP_PICTURE_SPARED 11
 // a picture more than so many times as big, either way, as the biggest the font allows (as many lines
 // tall, three times as wide), which its file says it is, is not decoded at all, however big the window:
 // gdk-pixbuf decodes all but JPEG in full before shrinking it
 #define GOWHATSAPP_PICTURE_SHRINK_MAX 17
+#define GOWHATSAPP_PICTURE_SHRINK_WIDER 3
 // a picture's file is given to its loader so much at a time, an animation's frames counted after each
 #define GOWHATSAPP_PICTURE_CHUNK (64 * 1024)
 // an animation (GIF or WebP, as gdk-pixbuf has them) is shown only from a file no bigger than this
@@ -49,7 +50,7 @@ gboolean gowhatsapp_pidgin_ui_available(void);
 // The biggest a picture is shown in this conversation
 void gowhatsapp_pidgin_picture_limits(PurpleConversation *conv, int *width, int *height);
 
-// Shrinks a size to fit the limits, keeping its shape; one within them is left as it is
+// Shrinks a size to fit the limits, keeping its shape; one within them, or all but, is left as it is
 void gowhatsapp_fit_size(int *width, int *height, int max_width, int max_height);
 
 // Decodes the picture in the file with the loader of the type given only, in the size it is shown in (shrink) or its own; FALSE if it is no such picture, or too big
