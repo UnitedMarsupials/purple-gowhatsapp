@@ -1025,7 +1025,19 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     item->caption = g_strdup(gwamsg->text);
     gboolean automatic = downloads_media(account, gwamsg->remoteJid, gwamsg->isGroup);
 
+    // a picture, a video's cover, or a document's preview, such as its first page, if its sender's app made one
+    gboolean pictured = picture || item->type == gowhatsapp_attachment_type_video || item->type == gowhatsapp_attachment_type_preview || (item->type == gowhatsapp_attachment_type_document && gwamsg->blob != NULL);
     PurpleConversation *conv = find_conversation(account, gwamsg->remoteJid, gwamsg->isGroup);
+    if (conv == NULL && pictured) {
+        // opened now, as writing the message would: the size of the picture goes by its font, and
+        // the message could not be held from the log (see below) while opening it
+        if (gwamsg->isGroup) {
+            gowhatsapp_enter_group_chat(purple_account_get_connection(account), gwamsg->remoteJid, NULL);
+        } else {
+            purple_conversation_new(PURPLE_CONV_TYPE_IM, account, gwamsg->remoteJid);
+        }
+        conv = find_conversation(account, gwamsg->remoteJid, gwamsg->isGroup);
+    }
     // a picture downloaded before is shown as it is, at once, decoded as its sender says it is
     GdkPixbuf *still = NULL;
     GdkPixbufAnimation *animation = NULL;
@@ -1035,8 +1047,8 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
         item->downloaded = g_strdup(gwamsg->local_path);
         set_shown(item, still, animation);
     }
-    // the stand-in, of a picture to come or shown over it, or a video's cover, or a document's preview, such as its first page, if its sender's app made one
-    if (picture || item->type == gowhatsapp_attachment_type_video || item->type == gowhatsapp_attachment_type_preview || (item->type == gowhatsapp_attachment_type_document && gwamsg->blob != NULL)) {
+    // the stand-in, of a picture to come or shown over it, or the cover or preview
+    if (pictured) {
         GdkPixbuf *thumbnail = pixbuf_from_rgba(gwamsg->blob, gwamsg->blobsize, gwamsg->thumbnailWidth, gwamsg->thumbnailHeight);
         item->standin_id = make_standin(conv, thumbnail, gwamsg->width, gwamsg->height, picture,
             picture || item->type == gowhatsapp_attachment_type_video || item->type == gowhatsapp_attachment_type_preview, item->type == gowhatsapp_attachment_type_sticker);
@@ -1060,18 +1072,8 @@ void gowhatsapp_show_media(gowhatsapp_message_t *gwamsg) {
     item->waits_picture = automatic && item->standin_id && picture;
     // logged with the picture, rather than its stand-in, once it is here; one here already is logged with it at once
     // Held from the log while the conversation is written to, as Pidgin writes a message flagged
-    // PURPLE_MESSAGE_NO_LOG without its header (time, sender). A message opening its conversation
-    // could not be held so, logged as it was shown, with its stand-in: its conversation is opened
-    // first, as writing the message would.
-    PurpleConversation *logged = find_conversation(account, gwamsg->remoteJid, gwamsg->isGroup);
-    if (logged == NULL && (item->waits_picture || item->shown)) {
-        if (gwamsg->isGroup) {
-            gowhatsapp_enter_group_chat(purple_account_get_connection(account), gwamsg->remoteJid, NULL);
-        } else {
-            purple_conversation_new(PURPLE_CONV_TYPE_IM, account, gwamsg->remoteJid);
-        }
-        logged = find_conversation(account, gwamsg->remoteJid, gwamsg->isGroup);
-    }
+    // PURPLE_MESSAGE_NO_LOG without its header (time, sender).
+    PurpleConversation *logged = conv;
     item->log_pending = (item->waits_picture || item->shown) && logged != NULL && logged->logging;
     item->log_who_always = g_strdup(gwamsg->isGroup ? gwamsg->senderJid : gwamsg->remoteJid);
     item->sent = purple_strequal(purple_account_get_username(account), gwamsg->senderJid);

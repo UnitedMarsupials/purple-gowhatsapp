@@ -58,6 +58,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"runtime"
 	"sync"
 	"unsafe"
 )
@@ -93,14 +94,24 @@ func identify(path string, data []byte) (string, string) {
 		guessed = mime_base(C.GoString(mimetype))
 		C.g_free(C.gpointer(mimetype))
 	}
+	return settle_type(guessed, data, runtime.GOOS), ""
+}
+
+// settle_type makes the most of what GIO guessed: a program is told where GIO tells none, and that GIO on
+// Windows knows no type is not taken for a finding
+func settle_type(guessed string, data []byte, system string) string {
 	if guessed == "" || is_generic(guessed) || guessed == "text/plain" {
 		// nothing GIO is sure of, or only that it is some data or text, as on Windows, where it looks at no
 		// contents: a program still shows by its first bytes, as tdlib-purple tells it too
 		if program := program_by_start(data); program != "" {
-			return program, ""
+			return program
 		}
 	}
-	return guessed, ""
+	if system == "windows" && is_generic(guessed) {
+		// said there of anything but text, pictures too
+		return ""
+	}
+	return guessed
 }
 
 // type_is_a tells whether the type is the other, or a kind of it (as a Word document is a ZIP
@@ -134,6 +145,9 @@ func program_by_start(data []byte) string {
 		return "application/x-mach-binary"
 	case bytes.HasPrefix(data, []byte("#!")):
 		return "application/x-shellscript"
+	case bytes.HasPrefix(data, []byte("L\x00\x00\x00\x01\x14\x02\x00")):
+		// a shortcut of Windows, which may start any program
+		return "application/x-ms-shortcut"
 	}
 	return ""
 }
