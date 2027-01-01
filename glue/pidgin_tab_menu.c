@@ -1,4 +1,5 @@
 #include "pidgin_tab_menu.h"
+#include "pidgin_check_items.h"
 #include "gowhatsapp.h"
 
 #ifdef GOWHATSAPP_PIDGIN_UI
@@ -52,6 +53,7 @@ typedef struct {
     char *name;
     gboolean is_chat;
     GList *path; // of char *
+    gpointer checked; // the data of an item with a check box, as shown; they stay as long as the plug-in does
 } tab_pick;
 
 static void tab_pick_free(gpointer data, GClosure *closure) {
@@ -118,7 +120,8 @@ static void tab_item_picked(GtkWidget *item, gpointer data) {
         level = found->children;
     }
     if (found != NULL && found->callback != NULL) {
-        ((void (*)(PurpleBlistNode *, gpointer))found->callback)(node, found->data);
+        // the setting may have changed since the menu opened: what the box shown promised is done
+        ((void (*)(PurpleBlistNode *, gpointer))found->callback)(node, pick->checked != NULL ? pick->checked : found->data);
     }
     menu_free(menu);
 }
@@ -153,7 +156,11 @@ static void add_items(GtkWidget *gtk_menu, gint *position, GList *menu, PurpleCo
             continue;
         }
         g_hash_table_insert(seen, action->label, action->label);
-        GtkWidget *item = p_gtk_menu_item_new_with_label(action->label);
+        GtkWidget *item = gowhatsapp_pidgin_check_widget(action->label, action->data);
+        gboolean with_box = item != NULL;
+        if (!with_box) {
+            item = p_gtk_menu_item_new_with_label(action->label);
+        }
         GList *item_path = NULL;
         for (GList *p = path; p != NULL; p = p->next) {
             item_path = g_list_append(item_path, g_strdup(p->data));
@@ -171,6 +178,7 @@ static void add_items(GtkWidget *gtk_menu, gint *position, GList *menu, PurpleCo
             pick->name = g_strdup(purple_conversation_get_name(conv));
             pick->is_chat = purple_conversation_get_type(conv) == PURPLE_CONV_TYPE_CHAT;
             pick->path = item_path;
+            pick->checked = with_box ? action->data : NULL;
             g_signal_connect_data(G_OBJECT(item), "activate", G_CALLBACK(tab_item_picked), pick, tab_pick_free, 0);
         } else {
             p_gtk_widget_set_sensitive(item, FALSE);

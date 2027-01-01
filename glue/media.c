@@ -16,6 +16,7 @@
  */
 
 #include "gowhatsapp.h"
+#include "pidgin_check_items.h"
 #include "constants.h"
 #include "libwhatsmeow.h"
 #include "pidgin_progress.h"
@@ -1441,21 +1442,18 @@ void gowhatsapp_media_variant_added(gowhatsapp_message_t *gwamsg, gboolean old) 
 static void toggle_downloads(PurpleBlistNode *node, gpointer data) {
     PurpleAccount *account = NULL;
     const char *chat = NULL;
-    gboolean isGroup = FALSE;
     if (PURPLE_BLIST_NODE_IS_BUDDY(node)) {
         account = purple_buddy_get_account((PurpleBuddy *)node);
         chat = purple_buddy_get_name((PurpleBuddy *)node);
     } else if (PURPLE_BLIST_NODE_IS_CHAT(node)) {
         account = purple_chat_get_account((PurpleChat *)node);
         chat = g_hash_table_lookup(purple_chat_get_components((PurpleChat *)node), "name");
-        isGroup = TRUE;
     }
     if (account == NULL || chat == NULL) {
         return;
     }
-    gboolean was = downloads_media(account, chat, isGroup);
-    purple_blist_node_set_int(node, GOWHATSAPP_DOWNLOAD_MEDIA_NODE_KEY, was ? DOWNLOAD_NEVER : DOWNLOAD_ALWAYS);
-    if (was) {
+    purple_blist_node_set_int(node, GOWHATSAPP_DOWNLOAD_MEDIA_NODE_KEY, gowhatsapp_check_value(data));
+    if (gowhatsapp_check_value(data) == DOWNLOAD_NEVER) {
         return;
     }
     // the conversation's pictures still shown as stand-ins are fetched now
@@ -1492,8 +1490,9 @@ GList *gowhatsapp_blist_node_menu(PurpleBlistNode *node) {
     if (account == NULL || chat == NULL) {
         return NULL;
     }
-    const char *label = downloads_media(account, chat, isGroup) ? "Stop downloading media automatically" : "Download media automatically";
-    PurpleMenuAction *action = purple_menu_action_new(label, PURPLE_CALLBACK(toggle_downloads), NULL, NULL);
+    static const gowhatsapp_check_item on = {TRUE, "Uncheck to download photos and stickers only when clicked", DOWNLOAD_NEVER};
+    static const gowhatsapp_check_item off = {FALSE, "Check to download photos and stickers as they come", DOWNLOAD_ALWAYS};
+    PurpleMenuAction *action = gowhatsapp_check_action("Download media automatically", downloads_media(account, chat, isGroup) ? &on : &off, PURPLE_CALLBACK(toggle_downloads));
     GList *menu = g_list_append(NULL, action);
     PurpleMenuAction *poll = gowhatsapp_poll_menu_action(node);
     if (poll != NULL) {

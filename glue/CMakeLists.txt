@@ -48,6 +48,8 @@ add_library(${TARGET_NAME} SHARED
     "pidgin_paste.c"
     "pidgin_paste.h"
     "wa_links.c"
+    "pidgin_check_items.c"
+    "pidgin_check_items.h"
     "pidgin_tab_menu.c"
     "pidgin_tab_menu.h"
     "member_mute.c"
