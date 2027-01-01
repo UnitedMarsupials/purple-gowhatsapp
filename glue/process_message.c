@@ -35,6 +35,7 @@ static gboolean gowhatsapp_message_is_old(gowhatsapp_message_t *gwamsg) {
 static void gowhatsapp_connection_set_online(PurpleConnection *connection) {
     PurpleAccount *account = purple_connection_get_account(connection);
     WhatsappProtocolData *wpd = (WhatsappProtocolData *)purple_connection_get_protocol_data(connection);
+    gowhatsapp_assume_all_mobile(account);
     purple_connection_set_state(connection, PURPLE_CONNECTION_CONNECTED);
     gowhatsapp_title_group_chats(account);
 
@@ -42,8 +43,8 @@ static void gowhatsapp_connection_set_online(PurpleConnection *connection) {
         wpd->history_requests_from = time(NULL) + GOWHATSAPP_HISTORY_GRACE_SECONDS;
     }
 
-    // display all buddies as "away"
-    gowhatsapp_for_all_buddies(account, gowhatsapp_assume_buddy_away);
+    // display all buddies as "away", a few at a time
+    gowhatsapp_assume_all_away(account);
     // set own presence (and subscribe for presence updates so buddies may displayed as "online")
     gowhatsapp_set_presence(account, purple_account_get_active_status(account));
 
